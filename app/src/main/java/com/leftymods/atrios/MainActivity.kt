@@ -142,7 +142,7 @@ private enum class SettingsPage(val title: String, val subtitle: String, val ico
     WIFI("Wi-Fi и сеть", "Текущая сеть и подключение к другой", Icons.Rounded.Wifi),
     BLUETOOTH("Bluetooth", "Видимость и сопряжение", Icons.Rounded.Bluetooth),
     ASSISTANT("Голосовой стек OVOS", "Управление установленными Rust-плагинами", Icons.Rounded.AutoAwesome),
-    PLUGINS("Плагины OVOS", "Активация, распознавание речи и другие модули", Icons.Rounded.Extension),
+    PLUGINS("Плагины Atri", "Активация, распознавание речи и другие модули", Icons.Rounded.Extension),
     SOUND("Звук и индикация", "Громкость, эквалайзер, дисплей и кольцо", Icons.Rounded.GraphicEq),
     WEATHER("Погода", "Город и сведения для голосового ответа", Icons.Rounded.WbSunny),
     QUALITY("Качество музыки", "Поток Яндекс Музыки для следующих треков", Icons.Rounded.MusicNote),
@@ -1519,9 +1519,9 @@ fun AtriOSApp(
                                                         !ovosPluginSupport -> {
                                                             Surface(shape = RoundedCornerShape(20.dp), color = OledCard) {
                                                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                                    Text("OVOS runtime не найден", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                                                    Text("Atri Runtime не найден", color = Color.White, fontWeight = FontWeight.SemiBold)
                                                                     Text(
-                                                                        "Установите beta-OTA с локальным MessageBus и менеджером плагинов. Новые модули должны приходить только в подписанных обновлениях.",
+                                                                        "Установите beta-OTA с локальным Atri Bus и менеджером плагинов. Новые модули должны приходить только в подписанных обновлениях.",
                                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                         fontSize = 13.sp
                                                                     )
@@ -1533,7 +1533,7 @@ fun AtriOSApp(
                                                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                                     Text("Плагины пока не установлены", color = Color.White, fontWeight = FontWeight.SemiBold)
                                                                     Text(
-                                                                        "После переноса сервисов OVOS сюда появятся модули активации, VAD, STT, TTS и обработки намерений.",
+                                                                        "Здесь отображаются нативные сервисы Atri: модули активации, VAD, STT, TTS и обработки намерений.",
                                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                         fontSize = 13.sp
                                                                     )
