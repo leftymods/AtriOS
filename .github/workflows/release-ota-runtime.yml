@@ -72,7 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$OTA_SIGNING_KEY" || { echo 'OTA_SIGNING_KEY secret is required'; exit 1; }
-          VER="${RELEASE_TAG#v}"
+          VER="$(echo "${RELEASE_TAG#v}" | sed -E 's/-beta\././; s/-rc\././; s/[^0-9.].*$//')"
           umask 077
           printf '%s\n' "$OTA_SIGNING_KEY" > "$RUNNER_TEMP/ota-signing.pem"
           trap 'rm -f -- "$RUNNER_TEMP/ota-signing.pem"' EXIT
