@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "ovos-dinkum-listener",
-  "name": "OVOS Dinkum Listener (AEC + VAD + Vosk)",
+  "name": "Atri Listener (AEC + VAD + Vosk)",
   "version": "0.1.0",
   "api_version": 1,
   "binary": "ovos-dinkum-listener",

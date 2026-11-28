@@ -40,13 +40,116 @@ pub fn scale_wav_pcm(wav: &mut [u8], gain: f32) {
     }
 }
 
-fn trigger_light(args: &[&str]) {
-    let _ = Command::new("/usr/lib/atrios/light")
-        .args(args)
+fn set_visual_state(ring_args: &[&str], screen_args: &[&str], mode: &str) {
+    let _ = std::fs::create_dir_all("/var/run/atrios");
+    let _ = std::fs::write("/var/run/atrios/screen_mode", mode);
+    // Kill any lingering long-running `light ring <anim>` child before switching ring state
+    let _ = Command::new("/usr/bin/pkill")
+        .args(["-f", "/usr/lib/atrios/light ring"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .status();
+    if ring_args.first() == Some(&"off") {
+        let _ = Command::new("/usr/lib/atrios/light")
+            .arg("ring")
+            .args(ring_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    } else {
+        let _ = Command::new("/usr/lib/atrios/light")
+            .arg("ring")
+            .args(ring_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+    let _ = Command::new("/usr/lib/atrios/light")
+        .arg("screen")
+        .args(screen_args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn try_voice_pack_wav(utterance: &str) -> Option<Vec<u8>> {
+    // Use high-quality pre-recorded Russian voice clips in /usr/share/atrios/voice/
+    // for "Сейчас H часов M минут" when available, falling back to espeak-ng otherwise.
+    let lower = utterance.trim().to_lowercase();
+    let rest = lower.strip_prefix("сейчас ")?;
+    let parts: Vec<&str> = rest.split_whitespace().collect();
+    if parts.len() < 4 { return None; }
+    let h: u32 = parts[0].parse().ok()?;
+    let m: u32 = parts[2].parse().ok()?;
+    if h > 23 || m > 59 { return None; }
+    let base = std::path::Path::new("/usr/share/atrios/voice");
+    let mut clips: Vec<String> = vec!["lead_now".into()];
+    let push_num = |n: u32, fem: bool, out: &mut Vec<String>| -> bool {
+        if n < 20 {
+            let k = match (n, fem) {
+                (1, true) => "n_1f".to_string(),
+                (2, true) => "n_2f".to_string(),
+                _ => format!("n_{n}"),
+            };
+            out.push(k);
+            true
+        } else {
+            let tens = (n / 10) * 10;
+            let ones = n % 10;
+            out.push(format!("n_{tens}"));
+            if ones > 0 {
+                let k = match (ones, fem) {
+                    (1, true) => "n_1f".to_string(),
+                    (2, true) => "n_2f".to_string(),
+                    _ => format!("n_{ones}"),
+                };
+                out.push(k);
+            }
+            true
+        }
+    };
+    push_num(h, false, &mut clips);
+    let h_unit = match (h % 10, h % 100) {
+        (1, x) if x != 11 => "u_hour_1",
+        (2..=4, x) if !(12..=14).contains(&x) => "u_hour_2",
+        _ => "u_hour_5",
+    };
+    clips.push(h_unit.into());
+    push_num(m, true, &mut clips);
+    let m_unit = match (m % 10, m % 100) {
+        (1, x) if x != 11 => "u_min_1",
+        (2..=4, x) if !(12..=14).contains(&x) => "u_min_2",
+        _ => "u_min_5",
+    };
+    clips.push(m_unit.into());
+
+    let mut pcm = Vec::new();
+    for c in clips {
+        let p = base.join(format!("{c}.wav"));
+        let data = std::fs::read(p).ok()?;
+        if data.len() <= 44 { return None; }
+        pcm.extend_from_slice(&data[44..]);
+    }
+    let data_len = pcm.len() as u32;
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&16000u32.to_le_bytes());
+    wav.extend_from_slice(&32000u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    Some(wav)
 }
 
 struct TtsAudioPlugin {
@@ -105,20 +208,27 @@ impl TtsAudioPlugin {
                 MSG_AUDIO_OUTPUT_START,
                 json!({"whisper": whisper}),
             ));
-            trigger_light(&["ring", "amber_green", "60"]);
-            trigger_light(&["screen", "eyes", "speaking:default"]);
+            set_visual_state(&["amber_green", "60"], &["eyes", "speaking:default"], "ai");
 
             let voice = if whisper { "ru+whisper" } else { "ru" };
-            let synth = Command::new("/usr/bin/espeak-ng")
-                .args(["-v", voice, "-s", &speed, "--stdout", &utterance])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .output();
+            let wav_result: Result<Vec<u8>, String> = if let Some(vp) = try_voice_pack_wav(&utterance) {
+                Ok(vp)
+            } else {
+                match Command::new("/usr/bin/espeak-ng")
+                    .args(["-v", voice, "-s", &speed, "--stdout", &utterance])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .output()
+                {
+                    Ok(out) if out.status.success() && out.stdout.len() > 44 => Ok(out.stdout),
+                    Ok(out) => Err(format!("espeak-ng exited {}", out.status)),
+                    Err(e) => Err(format!("espeak-ng failed: {e}")),
+                }
+            };
 
-            match synth {
-                Ok(out) if out.status.success() && out.stdout.len() > 44 => {
-                    let mut wav = out.stdout;
+            match wav_result {
+                Ok(mut wav) => {
                     if whisper {
                         scale_wav_pcm(&mut wav, 0.35);
                     }
@@ -189,21 +299,14 @@ impl TtsAudioPlugin {
                         }
                     }
                 }
-                Ok(out) => {
-                    let msg = format!("espeak-ng exited {}", out.status);
-                    error!("{msg}");
-                    let _ = sender.emit(OvosMessage::plugin_error("ovos-tts-audio", msg));
-                }
-                Err(e) => {
-                    let msg = format!("espeak-ng failed: {e}");
+                Err(msg) => {
                     error!("{msg}");
                     let _ = sender.emit(OvosMessage::plugin_error("ovos-tts-audio", msg));
                 }
             }
 
             let _ = sender.emit(OvosMessage::new(MSG_AUDIO_OUTPUT_END, json!({})));
-            trigger_light(&["ring", "off"]);
-            trigger_light(&["screen", "clock"]);
+            set_visual_state(&["off"], &["clock"], "clock");
         });
     }
 }
@@ -218,8 +321,7 @@ impl OvosPlugin for TtsAudioPlugin {
             MSG_STOP => {
                 info!("ovos-tts-audio: received mycroft.stop -> interrupting playback");
                 self.stop_playback();
-                trigger_light(&["ring", "off"]);
-                trigger_light(&["screen", "clock"]);
+                set_visual_state(&["off"], &["clock"], "clock");
                 vec![OvosMessage::new(MSG_AUDIO_OUTPUT_END, json!({"stopped": true}))]
             }
             MSG_WAKEWORD => {

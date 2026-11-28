@@ -263,6 +263,35 @@ pub fn push_bounded_utterance(buf: &mut Vec<u8>, chunk: &[u8]) -> bool {
 }
 
 fn trigger_light(args: &[&str]) {
+    let _ = std::fs::create_dir_all("/var/run/atrios");
+    if args.first() == Some(&"ring") {
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", "/usr/lib/atrios/light ring"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if args.get(1) == Some(&"off") {
+            let _ = Command::new("/usr/lib/atrios/light")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            return;
+        }
+    }
+    if args.first() == Some(&"screen") {
+        let mode = if args.get(1) == Some(&"clock") { "clock" } else { "ai" };
+        let _ = std::fs::write("/var/run/atrios/screen_mode", mode);
+        let _ = Command::new("/usr/lib/atrios/light")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        return;
+    }
     let _ = Command::new("/usr/lib/atrios/light")
         .args(args)
         .stdin(Stdio::null())
