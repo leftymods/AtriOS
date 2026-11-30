@@ -29,7 +29,7 @@ const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_PLUGIN_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PLUGINS: usize = 32;
 const ALLOWED_CAPABILITIES: &[&str] = &[
-    "audio.capture", "audio.playback", "wake_word", "vad", "stt", "tts",
+    "audio.capture", "audio.playback", "wake_word", "command_spotter", "vad", "stt", "tts",
     "intent", "persona", "transformer", "word_correction",
 ];
 
@@ -842,7 +842,7 @@ mod tests {
             version: "0.1.0".into(),
             api_version: 1,
             binary: "ovos-dinkum-listener".into(),
-            capabilities: vec!["audio.capture".into(), "vad".into(), "wake_word".into(), "stt".into()],
+            capabilities: vec!["audio.capture".into(), "vad".into(), "wake_word".into(), "command_spotter".into(), "stt".into()],
             default_enabled: true,
             settings: Vec::new(),
         }
