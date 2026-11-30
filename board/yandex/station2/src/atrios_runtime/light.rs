@@ -1715,6 +1715,43 @@ fn screen_error(variant: &str, brightness: u8) {
     }
 }
 
+fn screen_heard(confidence: Option<u8>, duration: f64, brightness: u8) {
+    let mut buf = vec![0u8; SCR_SIZE];
+    let draw_centered = |buf: &mut [u8], text: &str, y0: isize| {
+        let chars: Vec<char> = text.chars().collect();
+        let width = chars.len().saturating_mul(6).saturating_sub(1);
+        let x0 = (SCR_W.saturating_sub(width) / 2) as isize;
+        for (idx, ch) in chars.iter().enumerate() {
+            for (row, bits) in font_5x7(*ch).iter().enumerate() {
+                for col in 0..5usize {
+                    if ((bits >> (4 - col)) & 1) != 0 {
+                        screen_set_pixel(buf, x0 + (idx * 6 + col) as isize, y0 + row as isize, brightness);
+                    }
+                }
+            }
+        }
+    };
+    draw_centered(&mut buf, "ATRI", 0);
+    if let Some(score) = confidence {
+        let score = score.min(100);
+        draw_centered(&mut buf, &format!("{score}%"), 8);
+        let filled = SCR_W * score as usize / 100;
+        for x in 0..SCR_W {
+            screen_set_pixel(&mut buf, x as isize, 15, if x < filled { brightness } else { brightness / 5 });
+        }
+    } else {
+        draw_centered(&mut buf, "OK", 8);
+    }
+    screen_send_frame(&buf);
+    println!("[Screen] Wake word heard; Vosk confidence={confidence:?}%.");
+    let duration = if duration.is_finite() { duration.clamp(0.2, 5.0) } else { 2.0 };
+    thread::sleep(Duration::from_secs_f64(duration));
+    if fs::read_to_string(SCREEN_MODE_FILE).map(|s| s.trim() == "wake_quality").unwrap_or(false) {
+        let _ = fs::write(SCREEN_MODE_FILE, "clock");
+        screen_send_frame(&render_clock_frame(&format_local("%H:%M", None), is_bt_active(), brightness));
+    }
+}
+
 fn screen_ticker(text: &str, brightness: u8) {
     let s = format!(" {} ", text.to_ascii_uppercase());
     let chars: Vec<char> = s.chars().collect();
@@ -1753,6 +1790,13 @@ fn ring_fill(r: u8, g: u8, b: u8) {
     }
     ring_send_frame(&frame);
     println!("[Ring] Filled RGB({r}, {g}, {b}).");
+}
+
+fn ring_green_for(duration: f64) {
+    let duration = if duration.is_finite() { duration.clamp(0.1, 30.0) } else { 2.0 };
+    ring_fill(0, 255, 0);
+    thread::sleep(Duration::from_secs_f64(duration));
+    ring_fill(0, 0, 0);
 }
 
 fn ring_amber(duration: f64) {
@@ -1924,7 +1968,13 @@ pub fn run(args: &[String]) -> i32 {
                 "off" | "clear" => ring_fill(0, 0, 0),
                 "red" => ring_fill(255, 0, 0),
                 "blue" => ring_fill(0, 0, 255),
-                "green" => ring_fill(0, 255, 0),
+                "green" => {
+                    if let Some(duration) = vals.first().and_then(|s| s.parse::<f64>().ok()) {
+                        ring_green_for(duration);
+                    } else {
+                        ring_fill(0, 255, 0);
+                    }
+                }
                 "rainbow" => ring_rainbow(),
                 "amber" => ring_amber(vals.first().and_then(|s| s.parse().ok()).unwrap_or(8.0)),
                 "amber_thinking" => ring_amber_thinking(vals.first().and_then(|s| s.parse().ok()).unwrap_or(30.0)),
@@ -1988,6 +2038,11 @@ fn run_screen_action(act: &str, vals: &[&str], b: u8) -> i32 {
         }
         "error" => screen_error(vals.first().copied().unwrap_or("default"), b),
         "ticker" => screen_ticker(&if vals.is_empty() { "ATRIOS".into() } else { vals.join(" ") }, b),
+        "heard" => {
+            let confidence = vals.first().and_then(|s| s.parse::<u8>().ok());
+            let duration = vals.get(1).and_then(|s| s.parse::<f64>().ok()).unwrap_or(2.0);
+            screen_heard(confidence, duration, b);
+        }
         "timer_set" => {
             let secs = vals.first().and_then(|s| s.parse::<u64>().ok()).unwrap_or(60);
             screen_timer_popup(secs, b);

@@ -262,6 +262,16 @@ impl VoskEngine {
         if rec_fast.is_null() || rec_full.is_null() {
             return Err("failed to create Vosk recognizers".into());
         }
+        let set_words_name = CString::new("vosk_recognizer_set_words").unwrap();
+        let set_words_ptr = unsafe { dlsym(handle, set_words_name.as_ptr()) };
+        if !set_words_ptr.is_null() {
+            let set_words: unsafe extern "C" fn(*mut c_void, c_int) =
+                unsafe { std::mem::transmute_copy(&set_words_ptr) };
+            unsafe {
+                set_words(rec_fast, 1);
+                set_words(rec_full, 1);
+            }
+        }
         Ok(Self {
             model,
             rec_fast,
@@ -272,34 +282,54 @@ impl VoskEngine {
         })
     }
 
-    fn decode(&mut self, rec: *mut c_void, pcm: &[u8]) -> String {
+    fn decode_with_confidence(&mut self, rec: *mut c_void, pcm: &[u8]) -> (String, Option<f32>) {
         if pcm.is_empty() {
-            return String::new();
+            return (String::new(), None);
         }
         unsafe {
             (self.reset)(rec);
             (self.accept)(rec, pcm.as_ptr() as *const c_char, pcm.len() as c_int);
             let raw = (self.final_res)(rec);
             if raw.is_null() {
-                return String::new();
+                return (String::new(), None);
             }
             let s = CStr::from_ptr(raw).to_string_lossy();
-            serde_json::from_str::<serde_json::Value>(&s)
-                .ok()
-                .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(str::to_string))
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&s) else {
+                return (String::new(), None);
+            };
+            let text = value.get("text")
+                .and_then(|t| t.as_str())
                 .unwrap_or_default()
                 .trim()
-                .to_string()
+                .to_string();
+            let scores = value.get("result")
+                .and_then(|r| r.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|word| word.get("conf").and_then(|c| c.as_f64()))
+                .filter(|score| score.is_finite())
+                .map(|score| score.clamp(0.0, 1.0) as f32);
+            let (sum, count) = scores.fold((0.0f32, 0u32), |(sum, n), score| (sum + score, n + 1));
+            let confidence = (count > 0).then_some(sum / count as f32);
+            (text, confidence)
         }
     }
 
-    fn decode_fast(&mut self, pcm: &[u8]) -> String {
+    fn decode(&mut self, rec: *mut c_void, pcm: &[u8]) -> String {
+        self.decode_with_confidence(rec, pcm).0
+    }
+
+    fn decode_fast_with_confidence(&mut self, pcm: &[u8]) -> (String, Option<f32>) {
         let _ = self.model;
-        self.decode(self.rec_fast, pcm)
+        self.decode_with_confidence(self.rec_fast, pcm)
     }
 
     fn decode_full(&mut self, pcm: &[u8]) -> String {
         self.decode(self.rec_full, pcm)
+    }
+
+    fn decode_full_with_confidence(&mut self, pcm: &[u8]) -> (String, Option<f32>) {
+        self.decode_with_confidence(self.rec_full, pcm)
     }
 }
 
@@ -420,14 +450,24 @@ fn trigger_light(args: &[&str]) {
         }
     }
     if args.first() == Some(&"screen") {
-        let mode = if args.get(1) == Some(&"clock") { "clock" } else { "ai" };
+        let mode = match args.get(1).copied() {
+            Some("clock") => "clock",
+            Some("heard") => "wake_quality",
+            _ => "ai",
+        };
         let _ = std::fs::write("/var/run/atrios/screen_mode", mode);
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", "/usr/lib/atrios/light screen"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
         let _ = Command::new("/usr/lib/atrios/light")
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .spawn();
         return;
     }
     let _ = Command::new("/usr/lib/atrios/light")
@@ -721,14 +761,14 @@ fn spawn_audio_loop(
 
                 let is_whisper = !use_bnr && peak_rms < 1100.0;
                 let t0 = Instant::now();
-                let mut text = if active_until.is_some() {
-                    vosk.decode_full(&utt)
+                let (mut text, mut confidence) = if active_until.is_some() {
+                    vosk.decode_full_with_confidence(&utt)
                 } else {
-                    vosk.decode_fast(&utt)
+                    vosk.decode_fast_with_confidence(&utt)
                 };
                 if text.is_empty() && whisper_enabled && is_whisper {
                     let boosted = boost_whisper_pcm(&utt);
-                    text = vosk.decode_full(&boosted);
+                    (text, confidence) = vosk.decode_full_with_confidence(&boosted);
                 }
                 let stt_ms = t0.elapsed().as_millis() as u64;
                 let clean = normalize_ru(&text.replace("[unk]", ""));
@@ -835,30 +875,32 @@ fn spawn_audio_loop(
 
                 let (matched, exact, rest) = match_wake(&clean, &custom_wake);
                 if matched {
-                    let confirmed_rest = if exact && rest.is_empty() {
-                        Some(String::new())
+                    let (confirmed_rest, confirmed_confidence) = if exact && rest.is_empty() {
+                        (Some(String::new()), confidence)
                     } else {
-                        let full = normalize_ru(&vosk.decode_full(&utt));
+                        let (full_text, full_confidence) = vosk.decode_full_with_confidence(&utt);
+                        let full = normalize_ru(&full_text);
                         let (fm, _, frest) = match_wake(&full, &custom_wake);
-                        if fm { Some(frest) } else { None }
+                        (if fm { Some(frest) } else { None }, full_confidence.or(confidence))
                     };
                     if let Some(cmd_rest) = confirmed_rest {
-                        info!(%clean, %cmd_rest, stt_ms, is_whisper, "ovos-dinkum-listener: wake confirmed");
+                        info!(%clean, %cmd_rest, stt_ms, is_whisper, confidence = ?confirmed_confidence, "ovos-dinkum-listener: wake confirmed");
                         let _ = sender.emit(OvosMessage::new(
                             MSG_WAKEWORD,
                             json!({"wake_word": custom_wake, "whisper": is_whisper}),
                         ));
+                        let quality = confirmed_confidence
+                            .map(|score| format!("{}", (score * 100.0).round().clamp(0.0, 100.0) as u8))
+                            .unwrap_or_else(|| "OK".into());
+                        trigger_light(&["ring", "green", "2"]);
+                        trigger_light(&["screen", "heard", quality.as_str(), "2"]);
                         if cmd_rest.is_empty() {
                             active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
-                            trigger_light(&["ring", "amber", "30"]);
-                            trigger_light(&["screen", "eyes", "listening"]);
                             let _ = sender.emit(OvosMessage::new(
                                 MSG_RECORD_BEGIN,
                                 json!({"whisper": is_whisper, "mode": "active"}),
                             ));
                         } else {
-                            trigger_light(&["ring", "amber_thinking", "30"]);
-                            trigger_light(&["screen", "eyes", "thinking"]);
                             let _ = sender.emit(OvosMessage::new(
                                 MSG_UTTERANCE,
                                 json!({
