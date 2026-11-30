@@ -106,6 +106,7 @@ fi
 if [ "${MOD_OVOS:-false}" = "true" ]; then
     OVOS_ARGS=(--stage-dir "$STAGE_DIR")
     [ "$NATIVE_BUILD" -eq 1 ] && OVOS_ARGS+=(--native)
+    [ "$BOARD" = "yndxsttion53" ] && OVOS_ARGS+=(--station-spotter)
     bash "$PROJECT_ROOT/scripts/build_ovos_runtime.sh" "${OVOS_ARGS[@]}"
 else
     echo "[modules] skipped OVOS Rust services (MOD_OVOS=${MOD_OVOS:-false})"

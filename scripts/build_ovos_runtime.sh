@@ -4,13 +4,15 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE_DIR=""
 NATIVE_BUILD=0
+STATION_SPOTTER=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --stage-dir) STAGE_DIR="$2"; shift 2 ;;
     --native) NATIVE_BUILD=1; shift ;;
+    --station-spotter) STATION_SPOTTER=1; shift ;;
     -h|--help)
-      echo "Usage: $0 --stage-dir <dir> [--native]"
+      echo "Usage: $0 --stage-dir <dir> [--native] [--station-spotter]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -65,5 +67,8 @@ install -m 644 "$PROJECT_ROOT/board/yandex/station2/src/ovos/PLUGIN_MANIFEST.md"
 install -m 644 "$PROJECT_ROOT/board/yandex/station2/src/ovos/messagebus/UPSTREAM.md" \
   "$STAGE_DIR/usr/share/doc/atrios/ovos/UPSTREAM.md"
 
+if [ "$STATION_SPOTTER" -eq 1 ]; then
+  bash "$PROJECT_ROOT/scripts/stage_station_command_spotter.sh" --stage-dir "$STAGE_DIR"
+fi
 chmod 755 "$STAGE_DIR/usr/lib/atrios/ovos-messagebus" "$STAGE_DIR/usr/lib/atrios/atrios-ovos-plugin-manager"
 echo "[ovos] staged OVOS Rust MessageBus and plugin manager"

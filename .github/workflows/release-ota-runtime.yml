@@ -26,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross libbluetooth-dev libsbc-dev openssl python3
-          rustup target add aarch64-unknown-linux-gnu
+          rustup target add aarch64-unknown-linux-gnu aarch64-linux-android
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
             cargo build --manifest-path board/yandex/station2/src/ovos/Cargo.toml \
               --workspace --release --locked --target aarch64-unknown-linux-gnu
@@ -43,6 +43,7 @@ jobs:
           aarch64-linux-gnu-gcc -O2 -I "$RUNNER_TEMP/bt-headers" bt_speaker_daemon.c -ldl -o "$RUNNER_TEMP/bt-speaker-daemon"
           cd "$GITHUB_WORKSPACE"
           AUDIO_NS_ENGINE=bnr bash scripts/build_audio_dsp.sh --board yndxsttion53 --output "$RUNNER_TEMP/atri-aec" --stage-dir "$RUNNER_TEMP/stage"
+          bash scripts/build_station_command_spotter.sh --output "$RUNNER_TEMP/atri-spotter-host"
       - name: Stage OVOS Rust services and plugin metadata
         run: |
           set -euo pipefail
@@ -65,6 +66,7 @@ jobs:
           install -m 644 board/yandex/station2/src/ovos/README.md "$STAGE/usr/share/doc/atrios/ovos/README.md"
           install -m 644 board/yandex/station2/src/ovos/PLUGIN_MANIFEST.md "$STAGE/usr/share/doc/atrios/ovos/PLUGIN_MANIFEST.md"
           install -m 644 board/yandex/station2/src/ovos/messagebus/UPSTREAM.md "$STAGE/usr/share/doc/atrios/ovos/UPSTREAM.md"
+          bash scripts/stage_station_command_spotter.sh --stage-dir "$STAGE" --host-binary "$RUNNER_TEMP/atri-spotter-host"
 
       - name: Stage pinned offline Russian Vosk runtime and model
         run: |

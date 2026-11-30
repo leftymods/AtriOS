@@ -157,7 +157,7 @@ case "$TARGET" in
         echo "System Profile:  ${ATRIOS_PROFILE:-full}"
         echo "RootFS Distro:   ${ROOTFS_DISTRO:-debian} (${ROOTFS_SUITE:-bookworm}, shell=${ROOTFS_SHELL:-fish})"
         echo "AtriOS Flavor:   ${ATRIOS_APP_FLAVOR:-full}"
-        echo "Audio DSP:       aec=${AUDIO_AEC_ENGINE:-pbfdaf}, ns=${AUDIO_NS_ENGINE:-gtcrn}, kalman=${AUDIO_ENABLE_STFT_KALMAN:-true}, mics=${AUDIO_VQE_MICS:-7}/${HW_MIC_CHANNELS:-8} (${HW_CAPTURE_DEVICE:-hw:0,3})"
+        echo "Audio DSP:       aec=${AUDIO_AEC_ENGINE:-pbfdaf}, ns=${AUDIO_NS_ENGINE:-gtcrn}, kalman=${AUDIO_ENABLE_STFT_KALMAN:-true}, mics=${AUDIO_VQE_MICS:-8}/${HW_MIC_CHANNELS:-8} (${HW_CAPTURE_DEVICE:-hw:0,3})"
         echo "Modules:         atriai=${MOD_ATRIAI:-true} ymusic=${MOD_YMUSIC:-true} bt=${MOD_BLUETOOTH:-true} pipewire=${MOD_PIPEWIRE:-true} display=${MOD_DISPLAY:-true} rotary=${MOD_ROTARY:-true} light=${MOD_LIGHT:-true} zigbee=${MOD_ZIGBEE:-true} ota=${MOD_OTA:-true}"
         echo "U-Boot Config:   $UBOOT_DEFCONFIG"
         echo "Kernel Config:   $KERNEL_DEFCONFIG"

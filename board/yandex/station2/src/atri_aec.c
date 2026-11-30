@@ -3,7 +3,7 @@
  *
  * Pipeline (informed by yandexstation_2 CIRC_6_PLUS_1_R425 preset):
  *   arecord (hw:0,3, 48 kHz, 8ch S32_LE PDM mics)
- *     -> channels 0..6 (7 physical mics), 48 kHz LPF + decimate 48k -> 16k
+ *     -> channels 0..7 (8 physical mics), 48 kHz LPF + decimate 48k -> 16k
  *     -> 4th-order 192 Hz Butterworth HPF per mic (kills DC/hum/rumble)
  *     -> per-channel VQE MicChooser; single health-selected omni capsule (HEALTHIEST)
  *     -> NLMS echo cancellation with double-talk protection
@@ -35,7 +35,7 @@
 #define ATRIOS_CAP_CH 8
 #endif
 #ifndef ATRIOS_VQE_MICS
-#define ATRIOS_VQE_MICS 7
+#define ATRIOS_VQE_MICS 8
 #endif
 #ifndef ATRIOS_AEC_PBFDAF
 #define ATRIOS_AEC_PBFDAF 1

@@ -6,10 +6,11 @@ use atrios_ovos_plugin_sdk::{
 use serde_json::json;
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString};
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::raw::{c_char, c_float, c_int, c_void};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
@@ -31,6 +32,132 @@ const VOSK_MODEL_PATHS: &[&str] = &[
     "/usr/share/atrios/models/vosk-model-small-ru",
     "/var/lib/atrios/models/vosk-model-small-ru",
 ];
+
+const STATION_SPOTTER_BIN: &str = "/usr/lib/atrios/atri-spotter-host";
+const STATION_SPOTTER_LIBRARY_DIR: &str = "/usr/lib/atrios/android-runtime";
+
+struct StationCommandSpotter {
+    child: Child,
+    input: ChildStdin,
+    events: Receiver<String>,
+}
+
+impl StationCommandSpotter {
+    fn spawn() -> Result<Self, String> {
+        let mut child = Command::new(STATION_SPOTTER_BIN)
+            .env("LD_LIBRARY_PATH", STATION_SPOTTER_LIBRARY_DIR)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("station spotter spawn failed: {e}"))?;
+        let input = child.stdin.take().ok_or("station spotter stdin unavailable")?;
+        let stdout = child.stdout.take().ok_or("station spotter stdout unavailable")?;
+        let (tx, events) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if tx.send(line.trim().to_string()).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(format!("ERROR stdout: {e}"));
+                        break;
+                    }
+                }
+            }
+        });
+        match events.recv_timeout(Duration::from_secs(5)) {
+            Ok(line) if line == "READY" => {
+                info!("station command spotter loaded (OEM model, 16 kHz)");
+            }
+            Ok(line) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("station spotter startup failed: {line}"));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("station spotter did not become ready: {e}"));
+            }
+        }
+        Ok(Self { child, input, events })
+    }
+
+    fn poll(&mut self) -> (Vec<String>, bool) {
+        let mut lines = Vec::new();
+        let mut failed = false;
+        loop {
+            match self.events.try_recv() {
+                Ok(line) => {
+                    if line.starts_with("ERROR ") {
+                        failed = true;
+                    }
+                    lines.push(line);
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    failed = true;
+                    lines.push("ERROR host output closed".into());
+                    break;
+                }
+            }
+        }
+        if !failed {
+            match self.child.try_wait() {
+                Ok(Some(status)) => {
+                    failed = true;
+                    lines.push(format!("ERROR host exited ({status})"));
+                }
+                Err(e) => {
+                    failed = true;
+                    lines.push(format!("ERROR host status: {e}"));
+                }
+                Ok(None) => {}
+            }
+        }
+        (lines, failed)
+    }
+
+    fn feed(&mut self, frame: &[u8]) -> Result<(), String> {
+        self.input.write_all(frame).map_err(|e| format!("station spotter input failed: {e}"))?;
+        Ok(())
+    }
+}
+
+impl Drop for StationCommandSpotter {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+
+fn canonical_fast_command(text: &str) -> Option<&'static str> {
+    match normalize_ru(text).as_str() {
+        "стоп" | "хватит" | "замолчи" | "отмена" | "прекрати" => Some("стоп"),
+        "пауза" | "на паузу" | "поставь на паузу" => Some("пауза"),
+        "дальше" | "следующий" | "следующая" | "следующую" | "следующий трек" | "следующая песня" => Some("дальше"),
+        "назад" | "предыдущий" | "предыдущая" | "предыдущую" | "прошлый трек" | "прошлую песню" => Some("назад"),
+        "тише" | "потише" => Some("тише"),
+        "громче" | "погромче" => Some("громче"),
+        "продолжи" | "продолжай" | "играй" | "возобнови" => Some("продолжи"),
+        _ => None,
+    }
+}
+
+fn recent_command_matches(recent: &Option<(String, Instant)>, text: &str) -> bool {
+    let Some((command, at)) = recent else { return false };
+    at.elapsed() <= Duration::from_millis(1800)
+        && canonical_fast_command(text).map(|c| c == command).unwrap_or(false)
+}
 
 const FAST_GRAMMAR: &str = r#"["атри", "а три", "алиса", "стоп", "хватит", "замолчи", "отмена", "тише", "потише", "громче", "погромче", "дальше", "следующий", "назад", "пауза", "продолжи", "играй", "привет", "время", "[unk]"]"#;
 
@@ -364,6 +491,23 @@ fn spawn_audio_loop(
                 .get("whisper_enabled")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
+            let station_spotter_enabled = settings
+                .get("station_command_spotter_enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+
+            let mut command_spotter = if station_spotter_enabled {
+                match StationCommandSpotter::spawn() {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        warn!(%e, "OEM command spotter unavailable; Vosk quick-command fallback remains active");
+                        let _ = sender.emit(OvosMessage::plugin_error("ovos-dinkum-listener", e));
+                        None
+                    }
+                }
+            } else {
+                None
+            };
 
             let mut child = match Command::new("/usr/lib/atrios/atri-aec")
                 .arg("--dual-vqe")
@@ -395,6 +539,7 @@ fn spawn_audio_loop(
             let mut silence_frames: u32 = 0;
             let mut peak_rms: f32 = 0.0;
             let mut active_until: Option<Instant> = None;
+            let mut recent_station_command: Option<(String, Instant)> = None;
             let mut capture_ready_sent = false;
 
             loop {
@@ -435,6 +580,72 @@ fn spawn_audio_loop(
                 let use_bnr = is_tts || music_active();
                 let mono = deinterleave_dual_vqe(&raw, use_bnr);
                 let rms = frame_rms(&mono);
+
+                let mut station_failure: Option<String> = None;
+                let mut station_hits = Vec::new();
+                if let Some(spotter) = command_spotter.as_mut() {
+                    let (lines, failed) = spotter.poll();
+                    for line in lines {
+                        if let Some(phrase) = line.strip_prefix("HIT ") {
+                            station_hits.push(phrase.to_string());
+                        } else if line.starts_with("ERROR ") {
+                            station_failure = Some(line);
+                        }
+                    }
+                    if failed && station_failure.is_none() {
+                        station_failure = Some("station spotter host exited".into());
+                    }
+                    if station_failure.is_none() {
+                        if let Err(e) = spotter.feed(&mono) {
+                            station_failure = Some(e);
+                        }
+                    }
+                }
+                if let Some(e) = station_failure {
+                    warn!(%e, "disabling OEM command spotter; Vosk fallback remains active");
+                    let _ = sender.emit(OvosMessage::plugin_error(
+                        "ovos-dinkum-listener",
+                        format!("OEM command spotter disabled: {e}"),
+                    ));
+                    command_spotter = None;
+                }
+
+                let mut immediate_stop = false;
+                for phrase in station_hits {
+                    let Some(command) = canonical_fast_command(&phrase) else { continue };
+                    // Keep playback leakage from executing ordinary shortcuts. Stop remains
+                    // available as the intentional immediate barge-in command.
+                    if is_tts && command != "стоп" {
+                        continue;
+                    }
+                    if command == "стоп" {
+                        info!(%phrase, "OEM command spotter: immediate stop");
+                        active_until = None;
+                        speaking = false;
+                        speech_hits = 0;
+                        silence_frames = 0;
+                        utt.clear();
+                        let _ = sender.emit(OvosMessage::stop());
+                        trigger_light(&["ring", "off"]);
+                        trigger_light(&["screen", "clock"]);
+                        immediate_stop = true;
+                        break;
+                    }
+                    info!(%phrase, command, "OEM command spotter: local quick command");
+                    recent_station_command = Some((command.to_string(), Instant::now()));
+                    let _ = sender.emit(OvosMessage::new(
+                        MSG_UTTERANCE,
+                        json!({
+                            "utterances": [command],
+                            "lang": "ru-ru",
+                            "quick_command": true,
+                            "spotter": "station_oem",
+                        }),
+                    ));
+                }
+                if immediate_stop {
+                    continue;
+                }
 
                 let start_thr = if use_bnr {
                     (noise_rms * 2.6).max(260.0)
@@ -550,6 +761,18 @@ fn spawn_audio_loop(
 
                 // 3. Active command window (already woke up)
                 if active_until.is_some() {
+                    if recent_command_matches(&recent_station_command, &clean) {
+                        recent_station_command = None;
+                        active_until = None;
+                        let _ = sender.emit(OvosMessage::new(
+                            MSG_RECORD_END,
+                            json!({"duration_ms": dur_ms, "peak_rms": peak_rms}),
+                        ));
+                        trigger_light(&["ring", "off"]);
+                        trigger_light(&["screen", "clock"]);
+                        utt.clear();
+                        continue;
+                    }
                     active_until = None;
                     let _ = sender.emit(OvosMessage::new(
                         MSG_RECORD_END,
@@ -575,6 +798,11 @@ fn spawn_audio_loop(
 
                 // 4. WakeSpotter mode: strict counter-activation for wake & quick commands
                 if is_quick_command(&clean) {
+                    if recent_command_matches(&recent_station_command, &clean) {
+                        recent_station_command = None;
+                        utt.clear();
+                        continue;
+                    }
                     let full = normalize_ru(&vosk.decode_full(&utt));
                     if is_quick_command(&full) || (is_whisper && is_quick_command(&clean)) {
                         let cmd_text = if is_quick_command(&full) { full } else { clean };

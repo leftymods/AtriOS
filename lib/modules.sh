@@ -59,6 +59,11 @@ prune_disabled_rootfs_modules() {
         _mod_rm "$stage_dir/usr/share/doc/atrios/ovos"
         _mod_rm "$stage_dir/usr/share/licenses/atrios/ovos-messagebus"
     fi
+    if _mod_is_false "${MOD_OVOS:-false}" || [ "${BOARD:-}" != "yndxsttion53" ]; then
+        _mod_rm "$stage_dir/usr/lib/atrios/atri-spotter-host"
+        _mod_rm "$stage_dir/usr/lib/atrios/android-runtime"
+        _mod_rm "$stage_dir/usr/share/atrios/models/spotter/command"
+    fi
 
     if _mod_is_false "${MOD_YMUSIC:-true}"; then
         _mod_rm "$stage_dir/usr/lib/atrios/ymusic"
@@ -162,7 +167,7 @@ write_modules_manifest() {
   "audio_dsp": {
     "capture_device": "${HW_CAPTURE_DEVICE:-hw:0,3}",
     "mic_channels": ${HW_MIC_CHANNELS:-8},
-    "vqe_mics": ${AUDIO_VQE_MICS:-7},
+    "vqe_mics": ${AUDIO_VQE_MICS:-8},
     "aec_engine": "${AUDIO_AEC_ENGINE:-pbfdaf}",
     "ns_engine": "${AUDIO_NS_ENGINE:-gtcrn}",
     "stft_kalman": ${AUDIO_ENABLE_STFT_KALMAN:-true}
