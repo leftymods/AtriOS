@@ -25,7 +25,7 @@ jobs:
       - name: Install aarch64 cross-compile toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross libbluetooth-dev libsbc-dev openssl python3
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross libbluetooth-dev libsbc-dev openssl python3
           rustup target add aarch64-unknown-linux-gnu
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
             cargo build --manifest-path board/yandex/station2/src/ovos/Cargo.toml \
@@ -54,7 +54,7 @@ jobs:
             "$STAGE/usr/share/doc/atrios/ovos" "$STAGE/etc/init.d"
           install -m 755 "$BIN/ovos_messagebus" "$STAGE/usr/lib/atrios/ovos-messagebus"
           install -m 755 "$BIN/atrios-ovos-plugin-manager" "$STAGE/usr/lib/atrios/atrios-ovos-plugin-manager"
-          for plug in ovos-dinkum-listener ovos-intent-router ovos-tts-audio; do
+          for plug in ovos-dinkum-listener ovos-intent-router ovos-persona ovos-tts-audio; do
             install -m 755 "$BIN/$plug" "$STAGE/usr/lib/atrios/ovos/plugins/$plug"
             install -m 644 "board/yandex/station2/src/ovos/plugins/$plug/manifest.json" "$STAGE/usr/share/atrios/ovos/plugins.d/$plug.json"
           done
@@ -65,6 +65,52 @@ jobs:
           install -m 644 board/yandex/station2/src/ovos/README.md "$STAGE/usr/share/doc/atrios/ovos/README.md"
           install -m 644 board/yandex/station2/src/ovos/PLUGIN_MANIFEST.md "$STAGE/usr/share/doc/atrios/ovos/PLUGIN_MANIFEST.md"
           install -m 644 board/yandex/station2/src/ovos/messagebus/UPSTREAM.md "$STAGE/usr/share/doc/atrios/ovos/UPSTREAM.md"
+
+      - name: Stage pinned offline Russian Vosk runtime and model
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/stage"
+          VOSK_VERSION=0.3.45
+          MODEL_VERSION=0.22
+          VOSK_ZIP="$RUNNER_TEMP/vosk-linux-aarch64-${VOSK_VERSION}.zip"
+          MODEL_ZIP="$RUNNER_TEMP/vosk-model-small-ru-${MODEL_VERSION}.zip"
+          curl -fL --retry 3 -o "$VOSK_ZIP" \
+            "https://github.com/alphacep/vosk-api/releases/download/v${VOSK_VERSION}/vosk-linux-aarch64-${VOSK_VERSION}.zip"
+          echo '45e95d37755deb07568e79497d7feba8c03aee5a9e071df29961aa023fd94541  '"$VOSK_ZIP" | sha256sum -c -
+          curl -fL --retry 3 -o "$MODEL_ZIP" \
+            "https://alphacephei.com/vosk/models/vosk-model-small-ru-${MODEL_VERSION}.zip"
+          echo '961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4  '"$MODEL_ZIP" | sha256sum -c -
+
+          VOSK_DIR="$RUNNER_TEMP/vosk-runtime"
+          MODEL_DIR="$RUNNER_TEMP/vosk-model"
+          mkdir -p "$VOSK_DIR" "$MODEL_DIR" \
+            "$STAGE/usr/lib/atrios" \
+            "$STAGE/usr/lib/atrios/vosk" \
+            "$STAGE/usr/share/atrios/models" \
+            "$STAGE/usr/share/licenses/atrios/vosk" \
+            "$STAGE/usr/share/doc/atrios/ovos"
+          unzip -q "$VOSK_ZIP" -d "$VOSK_DIR"
+          unzip -q "$MODEL_ZIP" -d "$MODEL_DIR"
+          install -m 755 "$VOSK_DIR/vosk-linux-aarch64-${VOSK_VERSION}/libvosk.so" \
+            "$STAGE/usr/lib/atrios/libvosk.so"
+          cp -a "$MODEL_DIR/vosk-model-small-ru-${MODEL_VERSION}" \
+            "$STAGE/usr/share/atrios/models/vosk-model-small-ru"
+          install -m 644 /usr/share/common-licenses/Apache-2.0 \
+            "$STAGE/usr/share/licenses/atrios/vosk/LICENSE"
+          runtime_path="$(aarch64-linux-gnu-gcc -print-file-name=libatomic.so.1)"
+          test -f "$runtime_path"
+          install -m 755 "$runtime_path" "$STAGE/usr/lib/atrios/vosk/libatomic.so.1"
+          install -D -m 644 /usr/share/doc/libatomic1-arm64-cross/copyright \
+            "$STAGE/usr/share/licenses/atrios/vosk/libatomic-copyright"
+          cat > "$STAGE/usr/share/doc/atrios/ovos/VOSK-ASSETS.txt" <<'EOF'
+          Vosk API v0.3.45 (AArch64 Linux) and vosk-model-small-ru-0.22 are
+          distributed under Apache-2.0. The binaries/model are downloaded from
+          the upstream project URLs in release-ota-runtime.yml and verified by
+          pinned SHA-256 before being placed in this signed OTA. The station
+          Buildroot image supplies libstdc++ and libgcc_s; this OTA includes the
+          AArch64 libatomic dependency in a private directory used by the listener.
+          The model is loaded from /usr/share/atrios/models/vosk-model-small-ru.
+          EOF
 
       - name: Build RSA-signed OTA bundle for yndxsttion53
         env:

@@ -6,5 +6,16 @@
   "api_version": 1,
   "binary": "ovos-tts-audio",
   "capabilities": ["tts", "audio.playback"],
-  "default_enabled": true
+  "default_enabled": true,
+  "settings": [
+    {
+      "key": "speed",
+      "label": "Скорость синтеза речи",
+      "description": "Скорость локального резервного голоса.",
+      "kind": "integer",
+      "default": 155,
+      "min": 100,
+      "max": 220
+    }
+  ]
 }

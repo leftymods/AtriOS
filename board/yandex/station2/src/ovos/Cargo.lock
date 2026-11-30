@@ -12,12 +12,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "atrios-ovos-ai-client"
+version = "0.1.0"
+
+[[package]]
 name = "atrios-ovos-plugin-manager"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
 ]
@@ -323,9 +329,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ovos-persona"
+version = "0.1.0"
+dependencies = [
+ "atrios-ovos-ai-client",
+ "atrios-ovos-plugin-sdk",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "ovos-tts-audio"
 version = "0.1.0"
 dependencies = [
+ "atrios-ovos-ai-client",
  "atrios-ovos-plugin-sdk",
  "serde_json",
  "tokio",

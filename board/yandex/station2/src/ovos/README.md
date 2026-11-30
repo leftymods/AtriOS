@@ -1,24 +1,33 @@
-# OVOS Rust runtime for AtriOS beta
+# Atri voice runtime (OVOS-compatible Rust services)
 
-This workspace contains the OVOS MessageBus implementation and a Rust-only service
-plugin foundation for the AArch64 station image.
+This workspace builds the voice-assistant runtime for the AArch64 station image.
+The product/runtime is Atri; OVOS identifies the compatible message format and
+the upstream architecture being ported. The voice stack and station plugins run
+as Rust services; Python OVOS packages are not executed on the station.
 
 The MessageBus source is vendored from
 OscillateLabsLLC/ovos-rust-messagebus, a Rust implementation linked by the official
 OpenVoiceOS ovos-messagebus project. Its upstream Apache-2.0 license and project
 documentation are kept in messagebus/.
 
-This is the transport and plugin-supervision foundation, not a complete voice
-assistant. No wake-word, VAD, STT, TTS, or intent plugin has been ported yet, and
-the new bus is not connected to the station microphone pipeline.
+The signed beta OTA installs a loopback-only WebSocket bus, a Rust supervisor,
+and four independent Rust service plugins. Together they cover audio capture,
+wake phrase, VAD, local STT, local intents/skills, HTTPS Persona, TTS, audio
+playback, and station indicators. The listener consumes `atri-aec --dual-vqe`
+at 16 kHz and emits OVOS-compatible wake-word, recording, utterance,
+audio-output, and stop events. Free-form text goes to the configured HTTPS
+`/chat` endpoint; speech comes from `/tts` or local eSpeak fallback.
 
-The Rust plugin manager follows the service boundary used by OVOS: plugins are
-separate bus-connected services. It does not load Python entry points, install
-code from the network, or execute files from writable directories. Each plugin
-must be shipped inside a signed OTA as a root-owned AArch64 ELF binary with a
-root-owned JSON manifest. The runtime state file lets the local app or an
-administrator enable and disable already installed plugins without downloading
-or executing new code.
+OTA builds stage the pinned AArch64 Vosk runtime and Russian small model in the
+signed bundle, so the listener does not silently depend on a manually installed
+model. The Vosk runtime/model and their Apache-2.0 license are documented in
+`VOSK-ASSETS.txt` on the device.
+
+Plugins are separate bus-connected services. The station manager validates
+root-owned manifests, setting types/ranges, and AArch64 ELF binaries. The app
+can toggle installed plugins, edit manifest-declared settings, and inspect
+readiness, restarts, and errors. Setting changes restart services that cache
+configuration. Code is installed only through a verified signed OTA.
 
 A plugin process runs with the firmware's service privileges. The manifest
 capability list describes which OVOS role it provides; it is not a Linux

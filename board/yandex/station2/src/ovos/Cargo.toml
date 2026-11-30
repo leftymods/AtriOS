@@ -4,7 +4,9 @@ members = [
     "messagebus",
     "plugin-manager",
     "plugin-sdk",
+    "ai-client",
     "plugins/ovos-dinkum-listener",
     "plugins/ovos-intent-router",
+    "plugins/ovos-persona",
     "plugins/ovos-tts-audio",
 ]

@@ -1,9 +1,22 @@
-OVOS Rust plugins are packaged in signed OTA releases.
+# Atri Rust voice services
 
-Each plugin needs a root-owned AArch64 executable in:
-  /usr/lib/atrios/ovos/plugins/
+The beta OTA currently packages four native AArch64 Rust plugin services:
 
-and a root-owned JSON manifest in:
-  /usr/share/atrios/ovos/plugins.d/
+| Service | Role |
+|---|---|
+| `ovos-dinkum-listener` | Reads the station VQE stream; handles wake phrase, VAD and local Russian Vosk STT. |
+| `ovos-intent-router` | Routes quick controls and local skills; sends unmatched text to Persona. |
+| `ovos-persona` | Sends free-form text to the configured public HTTPS Atri AI endpoint. |
+| `ovos-tts-audio` | Synthesizes speech from HTTPS TTS or local eSpeak and controls playback/indicators. |
 
-The station does not download or execute plugins from the network.
+They communicate through the local WebSocket MessageBus using OVOS-compatible
+message envelopes. The complete pipeline is therefore local through wake,
+speech capture, recognition and local commands; open-ended answers and the
+optional high-quality voice use the configured HTTPS service. No Python
+runtime or Python plugin executes on the station.
+
+The app's **Settings → Atri voice stack → Modules and plugins** page reads each
+signed manifest, shows live readiness/restarts/errors, toggles installed
+services and renders each plugin's declared settings. The manager validates
+every submitted value and restarts services to apply settings. New executable
+modules are delivered by signed OTA updates only.

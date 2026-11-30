@@ -24,6 +24,7 @@ pub const MSG_SPEAK: &str = "speak";
 pub const MSG_STOP: &str = "mycroft.stop";
 pub const MSG_PLUGIN_STATUS: &str = "ovos.plugin.status";
 pub const MSG_PLUGIN_ERROR: &str = "ovos.plugin.error";
+pub const MSG_PERSONA_QUERY: &str = "ovos.persona.query";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct OvosMessage {
@@ -80,6 +81,17 @@ impl OvosMessage {
             MSG_PLUGIN_ERROR,
             json!({
                 "plugin_id": plugin_id,
+                "error": error.into(),
+            }),
+        )
+    }
+
+    pub fn plugin_status(plugin_id: &str, ready: bool, error: impl Into<String>) -> Self {
+        Self::new(
+            MSG_PLUGIN_STATUS,
+            json!({
+                "plugin_id": plugin_id,
+                "ready": ready,
                 "error": error.into(),
             }),
         )

@@ -347,6 +347,7 @@ fn spawn_audio_loop(
             }
             Err(e) => {
                 error!("ovos-dinkum-listener: {e}");
+                let _ = sender.emit(OvosMessage::plugin_status("ovos-dinkum-listener", false, e.clone()));
                 let _ = sender.emit(OvosMessage::plugin_error("ovos-dinkum-listener", e));
                 return;
             }
@@ -394,6 +395,7 @@ fn spawn_audio_loop(
             let mut silence_frames: u32 = 0;
             let mut peak_rms: f32 = 0.0;
             let mut active_until: Option<Instant> = None;
+            let mut capture_ready_sent = false;
 
             loop {
                 if stop_requested.swap(false, Ordering::SeqCst) {
@@ -412,9 +414,22 @@ fn spawn_audio_loop(
                 }
                 if stdout.read_exact(&mut raw).is_err() {
                     warn!("atri-aec stream ended; restarting capture");
+                    let _ = sender.emit(OvosMessage::plugin_status(
+                        "ovos-dinkum-listener",
+                        false,
+                        "atri-aec audio stream ended",
+                    ));
+                    let _ = sender.emit(OvosMessage::plugin_error(
+                        "ovos-dinkum-listener",
+                        "atri-aec audio stream ended",
+                    ));
                     let _ = child.kill();
                     let _ = child.wait();
                     break;
+                }
+                if !capture_ready_sent {
+                    let _ = sender.emit(OvosMessage::plugin_status("ovos-dinkum-listener", true, ""));
+                    capture_ready_sent = true;
                 }
                 let is_tts = tts_speaking.load(Ordering::Relaxed);
                 let use_bnr = is_tts || music_active();

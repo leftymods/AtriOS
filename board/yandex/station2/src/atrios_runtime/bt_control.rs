@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::Write;
 use std::os::raw::{c_int, c_void};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -780,13 +781,23 @@ fn set_ovos_plugin_setting(
             && s.as_bytes()[0].is_ascii_alphanumeric()
             && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
     };
-    if !valid_tok(id, 64) || !valid_tok(key, 64) || val.len() > 256 {
+    if !valid_tok(id, 64) || !valid_tok(key, 64) || val.len() > 4096 {
         return Err("Invalid OVOS plugin setting parameters".into());
     }
-    let output = Command::new("/usr/lib/atrios/atrios-ovos-plugin-manager")
-        .args(["--set-setting", id, key, val])
-        .stdin(Stdio::null())
-        .output()
+    // Keep secret settings out of argv, where they would be visible through
+    // /proc while the short-lived root manager process is running.
+    let mut child = Command::new(OVOS_PLUGIN_MANAGER)
+        .args(["--set-setting-stdin", id, key])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not update OVOS plugin setting: {error}"))?;
+    let mut input = child.stdin.take().ok_or("Could not open plugin setting input")?;
+    input.write_all(val.as_bytes())
+        .map_err(|error| format!("Could not send plugin setting: {error}"))?;
+    drop(input);
+    let output = child.wait_with_output()
         .map_err(|error| format!("Could not update OVOS plugin setting: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

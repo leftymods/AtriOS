@@ -6,5 +6,25 @@
   "api_version": 1,
   "binary": "ovos-dinkum-listener",
   "capabilities": ["audio.capture", "vad", "wake_word", "stt"],
-  "default_enabled": true
+  "default_enabled": true,
+  "settings": [
+    {
+      "key": "whisper_enabled",
+      "label": "Распознавать шёпот",
+      "description": "Учитывать тихую и шёпотную речь при локальном распознавании.",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "wake_word",
+      "label": "Слово активации",
+      "description": "Слово, с которого Atri начинает слушать команду.",
+      "kind": "choice",
+      "default": "атри",
+      "choices": [
+        { "value": "атри", "label": "Атри" },
+        { "value": "алиса", "label": "Алиса" }
+      ]
+    }
+  ]
 }

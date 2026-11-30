@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use futures_util::StreamExt;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 use std::error::Error;
@@ -13,6 +14,7 @@ use tokio::process::Command;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{interval, sleep, Instant};
+use tokio_tungstenite::{connect_async, tungstenite::Message};
 use tracing::{error, info, warn};
 
 const REGISTRY_DIR: &str = "/usr/share/atrios/ovos/plugins.d";
@@ -28,12 +30,12 @@ const MAX_PLUGIN_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PLUGINS: usize = 32;
 const ALLOWED_CAPABILITIES: &[&str] = &[
     "audio.capture", "audio.playback", "wake_word", "vad", "stt", "tts",
-    "intent", "transformer", "word_correction",
+    "intent", "persona", "transformer", "word_correction",
 ];
 
 type AppResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
     schema: u32,
@@ -44,6 +46,46 @@ struct Manifest {
     binary: String,
     capabilities: Vec<String>,
     default_enabled: bool,
+    #[serde(default)]
+    settings: Vec<PluginSetting>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct PluginSetting {
+    key: String,
+    label: String,
+    #[serde(default)]
+    description: String,
+    kind: SettingKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_length: Option<usize>,
+    #[serde(default)]
+    choices: Vec<SettingChoice>,
+    #[serde(default)]
+    secret: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum SettingKind {
+    Boolean,
+    Integer,
+    Choice,
+    Text,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct SettingChoice {
+    value: String,
+    label: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -63,6 +105,8 @@ struct Plugin {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 struct RuntimePluginStatus {
     running: bool,
+    #[serde(default)]
+    ready: bool,
     restarts: u32,
     #[serde(default)]
     last_error: String,
@@ -70,7 +114,7 @@ struct RuntimePluginStatus {
     updated_unix: u64,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 struct PluginSettingsStore {
     schema: u32,
     #[serde(default)]
@@ -99,6 +143,52 @@ fn validate_manifest_fields(manifest: &Manifest) -> Result<(), String> {
     if unique_caps.len() != manifest.capabilities.len() {
         return Err("duplicate capability".into());
     }
+    let mut setting_keys = BTreeSet::new();
+    for setting in &manifest.settings {
+        if !valid_token(&setting.key, 64) || setting.label.trim().is_empty()
+            || setting.label.len() > 128 || setting.description.len() > 256
+            || !setting_keys.insert(setting.key.as_str())
+            || (setting.secret && setting.default.as_ref().is_some_and(|v| !v.as_str().unwrap_or("").is_empty()))
+        {
+            return Err("invalid, duplicate or unsafe plugin setting metadata".into());
+        }
+        match setting.kind {
+            SettingKind::Boolean => {
+                if setting.min.is_some() || setting.max.is_some() || !setting.choices.is_empty()
+                    || setting.max_length.is_some()
+                    || setting.default.as_ref().is_some_and(|v| !v.is_boolean())
+                { return Err(format!("invalid boolean setting {}", setting.key)); }
+            }
+            SettingKind::Integer => {
+                let (Some(min), Some(max)) = (setting.min, setting.max) else {
+                    return Err(format!("integer setting {} needs min and max", setting.key));
+                };
+                if min > max || !setting.choices.is_empty() || setting.max_length.is_some()
+                    || setting.default.as_ref().is_some_and(|v| {
+                        v.as_i64().is_none_or(|n| n < min || n > max)
+                    })
+                { return Err(format!("invalid integer setting {}", setting.key)); }
+            }
+            SettingKind::Choice => {
+                let mut values = BTreeSet::new();
+                if setting.choices.is_empty() || setting.min.is_some() || setting.max.is_some() || setting.max_length.is_some()
+                    || setting.choices.iter().any(|c| {
+                        c.value.is_empty() || c.value.len() > 128 || c.label.trim().is_empty()
+                            || c.label.len() > 128 || !values.insert(c.value.as_str())
+                    })
+                    || setting.default.as_ref().is_some_and(|v| {
+                        v.as_str().is_none_or(|s| !values.contains(s))
+                    })
+                { return Err(format!("invalid choice setting {}", setting.key)); }
+            }
+            SettingKind::Text => {
+                if setting.min.is_some() || setting.max.is_some() || !setting.choices.is_empty()
+                    || setting.max_length.is_some_and(|n| n == 0 || n > 4096)
+                    || setting.default.as_ref().is_some_and(|v| v.as_str().is_none_or(|s| s.len() > setting.max_length.unwrap_or(256)))
+                { return Err(format!("invalid text setting {}", setting.key)); }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -120,8 +210,17 @@ fn write_runtime_status(map: &BTreeMap<String, RuntimePluginStatus>) {
 }
 
 fn read_settings() -> PluginSettingsStore {
-    fs::read_to_string(SETTINGS_FILE)
-        .ok()
+    let path = Path::new(SETTINGS_FILE);
+    let raw = fs::symlink_metadata(path).ok().and_then(|metadata| {
+        if metadata.file_type().is_file() && metadata.uid() == 0
+            && metadata.mode() & 0o077 == 0 && metadata.len() <= MAX_MANIFEST_BYTES
+        {
+            fs::read_to_string(path).ok()
+        } else {
+            None
+        }
+    });
+    raw
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or(PluginSettingsStore { schema: 1, plugins: BTreeMap::new() })
 }
@@ -144,21 +243,43 @@ fn write_settings(store: &PluginSettingsStore) -> AppResult<()> {
 fn set_plugin_setting(id: &str, key: &str, raw_value: &str) -> AppResult<()> {
     if !valid_token(id, 64) { return Err("invalid plugin id".into()); }
     if !valid_token(key, 64) { return Err("invalid setting key".into()); }
-    if raw_value.len() > 256 { return Err("setting value too long".into()); }
+    if raw_value.len() > 4096 { return Err("setting value too long".into()); }
+    let plugins = load_registry()?;
+    let plugin = plugins.iter().find(|plugin| plugin.manifest.id == id)
+        .ok_or_else(|| format!("plugin {id} is not installed"))?;
+    let definition = plugin.manifest.settings.iter().find(|setting| setting.key == key)
+        .ok_or_else(|| format!("setting {id}.{key} is not supported"))?;
+    let parsed: serde_json::Value = match definition.kind {
+        SettingKind::Boolean => match raw_value {
+            "true" => serde_json::Value::Bool(true),
+            "false" => serde_json::Value::Bool(false),
+            _ => return Err(format!("setting {key} expects true or false").into()),
+        },
+        SettingKind::Integer => {
+            let value = raw_value.parse::<i64>().map_err(|_| format!("setting {key} expects an integer"))?;
+            if value < definition.min.unwrap_or(i64::MIN) || value > definition.max.unwrap_or(i64::MAX) {
+                return Err(format!("setting {key} is outside its allowed range").into());
+            }
+            serde_json::Value::Number(value.into())
+        }
+        SettingKind::Choice => {
+            if !definition.choices.iter().any(|choice| choice.value == raw_value) {
+                return Err(format!("unsupported value for setting {key}").into());
+            }
+            serde_json::Value::String(raw_value.to_string())
+        }
+        SettingKind::Text => {
+            if raw_value.len() > definition.max_length.unwrap_or(256) || raw_value.contains('\0') {
+                return Err(format!("setting {key} is too long or contains invalid characters").into());
+            }
+            serde_json::Value::String(raw_value.to_string())
+        }
+    };
     let mut store = read_settings();
     store.schema = 1;
-    let parsed: serde_json::Value = match raw_value {
-        "true" => serde_json::Value::Bool(true),
-        "false" => serde_json::Value::Bool(false),
-        _ => if let Ok(n) = raw_value.parse::<i64>() {
-            serde_json::Value::Number(n.into())
-        } else {
-            serde_json::Value::String(raw_value.to_string())
-        },
-    };
     store.plugins.entry(id.to_string()).or_default().insert(key.to_string(), parsed);
     write_settings(&store)?;
-    println!("Updated setting {id}.{key}={raw_value}");
+    println!("Updated setting {id}.{key}");
     Ok(())
 }
 
@@ -282,21 +403,8 @@ fn load_registry() -> AppResult<Vec<Plugin>> {
                 }
                 secure_root_file(&path, &metadata, MAX_MANIFEST_BYTES)?;
                 let manifest: Manifest = serde_json::from_reader(File::open(&path)?)?;
-                if manifest.schema != 1 || manifest.api_version != PLUGIN_API_VERSION {
-                    return Err(format!("{} has an unsupported schema or plugin API version", path.display()).into());
-                }
-                if !valid_token(&manifest.id, 64) || manifest.name.trim().is_empty()
-                    || manifest.name.len() > 128 || manifest.version.trim().is_empty()
-                    || manifest.version.len() > 64 {
-                    return Err(format!("{} has invalid plugin metadata", path.display()).into());
-                }
-                if manifest.capabilities.iter().any(|cap| !ALLOWED_CAPABILITIES.contains(&cap.as_str())) {
-                    return Err(format!("{} requests an unknown capability", path.display()).into());
-                }
-                let unique_caps: BTreeSet<_> = manifest.capabilities.iter().collect();
-                if unique_caps.len() != manifest.capabilities.len() {
-                    return Err(format!("{} repeats a capability", path.display()).into());
-                }
+                validate_manifest_fields(&manifest)
+                    .map_err(|problem| format!("{}: {problem}", path.display()))?;
                 let binary = resolve_binary(&manifest.binary)?;
                 if manifests.len() >= MAX_PLUGINS {
                     return Err(format!("plugin count exceeds the limit of {MAX_PLUGINS}").into());
@@ -388,11 +496,23 @@ fn print_plugins_json(plugins: &[Plugin]) {
             "version": plugin.manifest.version,
             "api_version": plugin.manifest.api_version,
             "capabilities": plugin.manifest.capabilities,
+            "setting_schema": plugin.manifest.settings,
             "enabled": plugin.enabled,
             "running": rt.running,
+            "ready": rt.ready,
             "restarts": rt.restarts,
             "last_error": rt.last_error,
-            "settings": cfg
+            "settings": plugin.manifest.settings.iter().filter_map(|setting| {
+                let value = cfg.get(&setting.key)?;
+                let safe_value = if setting.secret && !value.as_str().unwrap_or("").is_empty() {
+                    serde_json::Value::String("••••••••".into())
+                } else if setting.secret {
+                    serde_json::Value::String(String::new())
+                } else {
+                    value.clone()
+                };
+                Some((setting.key.clone(), safe_value))
+            }).collect::<serde_json::Map<String, serde_json::Value>>()
         })
     }).collect();
     println!("{}", serde_json::json!({
@@ -430,6 +550,7 @@ fn update_status(
     if let Ok(mut guard) = state.lock() {
         let entry = guard.entry(id.to_string()).or_default();
         entry.running = running;
+        entry.ready = false;
         if inc_restart {
             entry.restarts = entry.restarts.saturating_add(1);
         }
@@ -443,6 +564,87 @@ fn update_status(
             .map(|d| d.as_secs())
             .unwrap_or(0);
         write_runtime_status(&guard);
+    }
+}
+
+fn apply_bus_health_event(state: &Arc<Mutex<BTreeMap<String, RuntimePluginStatus>>>, raw: &str) {
+    let Ok(message) = serde_json::from_str::<serde_json::Value>(raw) else { return; };
+    let kind = message.get("type").and_then(serde_json::Value::as_str).unwrap_or("");
+    if kind != "ovos.plugin.status" && kind != "ovos.plugin.error" { return; }
+    let Some(data) = message.get("data") else { return; };
+    let Some(id) = data.get("plugin_id").and_then(serde_json::Value::as_str) else { return; };
+    let source = message.get("context").and_then(|c| c.get("source")).and_then(serde_json::Value::as_str);
+    if source != Some(id) || !valid_token(id, 64) { return; }
+    let reported_error = data.get("error").and_then(serde_json::Value::as_str).unwrap_or("");
+    let bounded_error = if reported_error.len() > 512 {
+        let mut end = 512;
+        while !reported_error.is_char_boundary(end) { end -= 1; }
+        reported_error[..end].to_string()
+    } else {
+        reported_error.to_string()
+    };
+    if let Ok(mut guard) = state.lock() {
+        let entry = guard.entry(id.to_string()).or_default();
+        entry.running = true;
+        entry.updated_unix = SystemTime::now().duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs()).unwrap_or(0);
+        if kind == "ovos.plugin.error" {
+            entry.ready = false;
+            if !bounded_error.is_empty() { entry.last_error = bounded_error; }
+        } else {
+            entry.ready = data.get("ready").and_then(serde_json::Value::as_bool).unwrap_or(false);
+            if entry.ready {
+                entry.last_error.clear();
+            } else if !bounded_error.is_empty() {
+                entry.last_error = bounded_error;
+            }
+        }
+        write_runtime_status(&guard);
+    }
+}
+
+async fn monitor_plugin_health(
+    state: Arc<Mutex<BTreeMap<String, RuntimePluginStatus>>>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let url = format!("ws://{BUS_HOST}:{BUS_PORT}/core");
+    let mut delay = 1u64;
+    loop {
+        if *shutdown.borrow() { return; }
+        let connected = tokio::select! {
+            result = connect_async(&url) => result,
+            result = shutdown.changed() => {
+                if result.is_ok() && *shutdown.borrow() { return; }
+                continue;
+            }
+        };
+        match connected {
+            Ok((mut socket, _)) => {
+                info!("OVOS plugin health event monitor connected");
+                delay = 1;
+                loop {
+                    let next = tokio::select! {
+                        result = socket.next() => result,
+                        result = shutdown.changed() => {
+                            if result.is_ok() && *shutdown.borrow() { return; }
+                            continue;
+                        }
+                    };
+                    match next {
+                        Some(Ok(Message::Text(text))) => apply_bus_health_event(&state, text.as_str()),
+                        Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                        _ => {}
+                    }
+                }
+                warn!("OVOS plugin health event monitor disconnected");
+            }
+            Err(error) => warn!(%error, "cannot connect OVOS plugin health event monitor"),
+        }
+        tokio::select! {
+            _ = sleep(Duration::from_secs(delay)) => {},
+            result = shutdown.changed() => { if result.is_ok() && *shutdown.borrow() { return; } }
+        }
+        delay = (delay * 2).min(30);
     }
 }
 
@@ -467,6 +669,9 @@ async fn supervise_plugin(
             .stdout(std::process::Stdio::inherit())
             .stderr(std::process::Stdio::inherit())
             .kill_on_drop(true);
+        if plugin.manifest.id == "ovos-dinkum-listener" {
+            command.env("LD_LIBRARY_PATH", "/usr/lib/atrios/vosk");
+        }
         let mut child = match command.spawn() {
             Ok(child) => {
                 info!(plugin = %plugin.manifest.id, "started OVOS Rust plugin");
@@ -535,9 +740,11 @@ async fn run_daemon() -> AppResult<()> {
         }
     }
     let mut active = load_registry()?.into_iter().filter(|plugin| plugin.enabled).collect::<Vec<_>>();
+    let mut active_settings = read_settings();
     info!(count = active.len(), "OVOS Rust plugin supervisor ready");
     let (mut shutdown_tx, initial_rx) = watch::channel(false);
     let status_map = Arc::new(Mutex::new(BTreeMap::<String, RuntimePluginStatus>::new()));
+    let health_task = tokio::spawn(monitor_plugin_health(Arc::clone(&status_map), initial_rx.clone()));
     let mut tasks = JoinSet::new();
     for plugin in &active { tasks.spawn(supervise_plugin(plugin.clone(), initial_rx.clone(), Arc::clone(&status_map))); }
 
@@ -550,6 +757,7 @@ async fn run_daemon() -> AppResult<()> {
                 result?;
                 let _ = shutdown_tx.send(true);
                 while tasks.join_next().await.is_some() {}
+                let _ = health_task.await;
                 return Ok(());
             }
             _ = reload.tick() => {
@@ -561,7 +769,9 @@ async fn run_daemon() -> AppResult<()> {
                         previous.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
                         let before: Vec<_> = previous.iter().map(|p| (&p.manifest, &p.binary)).collect();
                         let after: Vec<_> = current.iter().map(|p| (&p.manifest, &p.binary)).collect();
-                        if before != after {
+                        let current_settings = read_settings();
+                        let settings_changed = current_settings != active_settings;
+                        if before != after || settings_changed {
                             let _ = shutdown_tx.send(true);
                             while tasks.join_next().await.is_some() {}
                             let (new_tx, new_rx) = watch::channel(false);
@@ -569,8 +779,9 @@ async fn run_daemon() -> AppResult<()> {
                                 tasks.spawn(supervise_plugin(plugin.clone(), new_rx.clone(), Arc::clone(&status_map)));
                             }
                             active = current;
+                            active_settings = current_settings;
                             shutdown_tx = new_tx;
-                            info!(count = active.len(), "reloaded OVOS Rust plugin set");
+                            info!(count = active.len(), settings_changed, "reloaded Atri Rust plugin set");
                         }
                     }
                     Err(error) => error!(%error, "plugin registry reload rejected; retaining current plugins"),
@@ -604,6 +815,14 @@ async fn main() -> AppResult<()> {
             change_state(id, arg == "--enable"),
         [arg, id, key, val] if arg == "--set-setting" =>
             set_plugin_setting(id, key, val),
+        [arg, id, key] if arg == "--set-setting-stdin" => {
+            let mut raw = String::new();
+            std::io::stdin().take(4097).read_to_string(&mut raw)?;
+            if raw.len() > 4096 {
+                return Err("setting value too long".into());
+            }
+            set_plugin_setting(id, key, &raw)
+        }
         _ => {
             eprintln!("Usage: atrios-ovos-plugin-manager [run|--list|--validate|--enable ID|--disable ID]");
             std::process::exit(2);
@@ -625,6 +844,7 @@ mod tests {
             binary: "ovos-dinkum-listener".into(),
             capabilities: vec!["audio.capture".into(), "vad".into(), "wake_word".into(), "stt".into()],
             default_enabled: true,
+            settings: Vec::new(),
         }
     }
 

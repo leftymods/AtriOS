@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "ovos-persona",
+  "name": "Atri Persona (HTTPS AI)",
+  "version": "0.1.0",
+  "api_version": 1,
+  "binary": "ovos-persona",
+  "capabilities": ["persona", "transformer"],
+  "default_enabled": true,
+  "settings": [
+    {
+      "key": "endpoint",
+      "label": "HTTPS API",
+      "description": "Публичный HTTPS адрес сервера Atri AI. Пустое поле использует сервер по умолчанию.",
+      "kind": "text",
+      "default": "",
+      "max_length": 256
+    },
+    {
+      "key": "api_token",
+      "label": "Токен API",
+      "description": "Хранится на колонке и скрыт в ответах менеджера.",
+      "kind": "text",
+      "default": "",
+      "secret": true,
+      "max_length": 4096
+    }
+  ]
+}

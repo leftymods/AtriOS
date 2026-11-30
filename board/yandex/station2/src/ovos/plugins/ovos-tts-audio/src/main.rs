@@ -3,6 +3,7 @@ use atrios_ovos_plugin_sdk::{
     MSG_AUDIO_OUTPUT_END, MSG_AUDIO_OUTPUT_START, MSG_SPEAK, MSG_STOP,
     MSG_WAKEWORD,
 };
+use atrios_ovos_ai_client::AiClient;
 use serde_json::json;
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
@@ -187,7 +188,7 @@ impl TtsAudioPlugin {
         });
     }
 
-    fn speak_async(&self, utterance: String, whisper: bool) {
+    fn speak_async(&self, utterance: String, whisper: bool, emotion: String) {
         self.stop_playback();
         self.cancelled.store(false, Ordering::SeqCst);
         let sender = self.sender.clone();
@@ -203,6 +204,7 @@ impl TtsAudioPlugin {
                 .unwrap_or(155)
                 .clamp(100, 220)
                 .to_string();
+            let cancel_request = || cancelled.load(Ordering::SeqCst);
 
             let _ = sender.emit(OvosMessage::new(
                 MSG_AUDIO_OUTPUT_START,
@@ -214,16 +216,40 @@ impl TtsAudioPlugin {
             let wav_result: Result<Vec<u8>, String> = if let Some(vp) = try_voice_pack_wav(&utterance) {
                 Ok(vp)
             } else {
-                match Command::new("/usr/bin/espeak-ng")
-                    .args(["-v", voice, "-s", &speed, "--stdout", &utterance])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .output()
-                {
-                    Ok(out) if out.status.success() && out.stdout.len() > 44 => Ok(out.stdout),
-                    Ok(out) => Err(format!("espeak-ng exited {}", out.status)),
-                    Err(e) => Err(format!("espeak-ng failed: {e}")),
+                let remote = AiClient::load().and_then(|client| {
+                    client.synthesize_cancellable(&utterance, &emotion, &cancel_request)
+                });
+                match remote {
+                    Ok(wav) => Ok(wav),
+                    Err(remote_error) if !cancelled.load(Ordering::SeqCst) => {
+                        let mut local_error = String::from("no local speech synthesizer found");
+                        let mut local_wav = None;
+                        for (program, local_voice) in [
+                            ("/usr/bin/espeak-ng", voice),
+                            ("/usr/bin/espeak", "ru"),
+                        ] {
+                            match Command::new(program)
+                                .args(["-v", local_voice, "-s", &speed, "--stdout", &utterance])
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::piped())
+                                .stderr(Stdio::null())
+                                .output()
+                            {
+                                Ok(out) if out.status.success() && out.stdout.len() > 44 => {
+                                    local_wav = Some(out.stdout);
+                                    break;
+                                }
+                                Ok(out) => local_error = format!("{program} exited {}", out.status),
+                                Err(e) => local_error = format!("{program} failed: {e}"),
+                            }
+                        }
+                        if let Some(wav) = local_wav {
+                            Ok(wav)
+                        } else {
+                            Err(format!("HTTPS TTS failed ({remote_error}); local fallback failed ({local_error})"))
+                        }
+                    }
+                    Err(remote_error) => Err(remote_error),
                 }
             };
 
@@ -346,8 +372,15 @@ impl OvosPlugin for TtsAudioPlugin {
                     .get("whisper")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
+                let emotion = message
+                    .data
+                    .get("emotion")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| v.len() <= 32)
+                    .unwrap_or("neutral")
+                    .to_string();
                 if !utterance.is_empty() {
-                    self.speak_async(utterance, whisper);
+                    self.speak_async(utterance, whisper, emotion);
                 }
                 Vec::new()
             }
@@ -364,6 +397,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         )
         .init();
     let (sender, rx) = bus_channel();
+    if std::path::Path::new("/usr/bin/aplay").is_file() {
+        let _ = sender.emit(OvosMessage::plugin_status("ovos-tts-audio", true, ""));
+    } else {
+        let _ = sender.emit(OvosMessage::plugin_status("ovos-tts-audio", false, "aplay is missing"));
+        let _ = sender.emit(OvosMessage::plugin_error("ovos-tts-audio", "aplay is missing"));
+    }
     let plugin = TtsAudioPlugin {
         sender,
         active_child: Arc::new(Mutex::new(None)),

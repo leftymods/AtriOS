@@ -1,5 +1,6 @@
 use atrios_ovos_plugin_sdk::{
-    bus_channel, run_service_plugin, BusSender, OvosMessage, OvosPlugin, MSG_STOP, MSG_UTTERANCE,
+    bus_channel, run_service_plugin, BusSender, OvosMessage, OvosPlugin, MSG_PERSONA_QUERY,
+    MSG_STOP, MSG_UTTERANCE,
 };
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -220,7 +221,14 @@ impl OvosPlugin for IntentRouterPlugin {
                 if quick {
                     Vec::new()
                 } else {
-                    vec![OvosMessage::speak("Не поняла команду", "ru-ru", whisper)]
+                    vec![OvosMessage::new(
+                        MSG_PERSONA_QUERY,
+                        serde_json::json!({
+                            "utterance": utterance,
+                            "lang": "ru-ru",
+                            "whisper": whisper,
+                        }),
+                    )]
                 }
             }
         }

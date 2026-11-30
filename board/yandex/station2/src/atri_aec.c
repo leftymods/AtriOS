@@ -5,7 +5,7 @@
  *   arecord (hw:0,3, 48 kHz, 8ch S32_LE PDM mics)
  *     -> channels 0..6 (7 physical mics), 48 kHz LPF + decimate 48k -> 16k
  *     -> 4th-order 192 Hz Butterworth HPF per mic (kills DC/hum/rumble)
- *     -> per-channel VQE MicChooser; single best-SNR capsule during speech
+ *     -> per-channel VQE MicChooser; single health-selected omni capsule (HEALTHIEST)
  *     -> NLMS echo cancellation with double-talk protection
  *     -> STFT-Kalman echo suppression -> GTCRN (or fallback spectral BNR) -> AGC/limiter
  *     -> 16 kHz mono S16_LE on stdout
@@ -111,6 +111,9 @@ static inline void gtcrn_ns_shutdown(void) {}
 #define TAPS      2048
 #define HN        (TAPS + 8192)
 #define ENV_HOP   160                       /* 10 ms */
+#define MIC_HEALTH_RMS_RATIO 0.80f          /* documented Yandex detector threshold */
+#define MIC_HEALTH_RMS_WINDOWS 25           /* documented Yandex detector persistence */
+#define MIC_SWITCH_SCORE_DELTA 0.05f        /* local fallback; OEM preset value is opaque */
 #define ENV_N     400                       /* 4 s of envelope history */
 #define NR_HOPS   48                        /* 480 ms (7680 samples @ 16 kHz) */
 #define MAXLAG    60                        /* 600 ms */
@@ -333,8 +336,32 @@ static float g_lp34[VQE_MICS];
 static double g_msq_acc[VQE_MICS];
 static float g_m_ema[VQE_MICS];
 static float g_m_noise[VQE_MICS];
-static float g_m_weight[VQE_MICS];
+static float g_m_health[VQE_MICS];
+static float g_m_echo_corr[VQE_MICS];
+static double g_m_ref_cross[VQE_MICS];
+static double g_m_ref_energy[VQE_MICS];
+static double g_ref_energy;
+static uint8_t g_m_weak_rms_windows[VQE_MICS];
+static int g_mic_pending = -1;
+static unsigned int g_mic_pending_windows = 0;
+static int g_mic_xfade_from = 0;
+static unsigned int g_mic_xfade_remaining = 0;
 static int g_best_mic = 0;
+
+/* Median across the array is robust to one failed or unusually loud capsule. */
+static float mic_median(const float *values) {
+    float sorted[VQE_MICS];
+    for (int i = 0; i < VQE_MICS; i++) {
+        float value = values[i];
+        int j = i;
+        while (j > 0 && sorted[j - 1] > value) {
+            sorted[j] = sorted[j - 1];
+            j--;
+        }
+        sorted[j] = value;
+    }
+    return sorted[VQE_MICS / 2];
+}
 
 /* ---- BNR + speech AGC state ---- */
 static float g_nr_hist[NR_HOPS];
@@ -500,7 +527,9 @@ static void write_stat(double ratio_db, int active) {
                 "\"modules\":{\"dev\":\"%s\",\"ch\":%d,\"mics\":%d,\"aec\":\"%s\",\"ns\":\"%s\",\"kalman\":%s},"
                 "\"gtcrn\":{\"enabled\":%s,\"active\":%s,\"mode\":\"%s\",\"hops\":%llu,"
                 "\"infer_ms_last\":%.3f,\"infer_ms_avg\":%.3f,\"infer_ms_max\":%.3f,"
-                "\"rtf_avg\":%.4f,\"rtf_max\":%.4f,\"queue_ms\":%.2f,\"deadline_misses\":%llu,\"rss_kb\":%ld}}\n",
+                "\"rtf_avg\":%.4f,\"rtf_max\":%.4f,\"queue_ms\":%.2f,\"deadline_misses\":%llu,\"rss_kb\":%ld},"
+                "\"mic_chooser\":{\"mode\":\"HEALTHIEST\",\"selected\":%d,\"health_model\":\"atri_local_proxy\","
+                "\"rms_ratio_threshold\":%.2f,\"rms_ratio_windows\":%u,\"switch_score_delta\":%.2f,\"health\":[",
                 ratio_db, g_snr_speech_db, lag_ms, g_best_mic,
                 g_barge_active ? "true" : "false",
                 active ? "true" : "false",
@@ -512,7 +541,20 @@ static void write_stat(double ratio_db, int active) {
                 (unsigned long long)gm.hops,
                 gm.infer_ms_last, gm.infer_ms_avg, gm.infer_ms_max,
                 gm.rtf_avg, gm.rtf_max, gm.queue_ms,
-                (unsigned long long)gm.deadline_misses, gm.rss_kb);
+                (unsigned long long)gm.deadline_misses, gm.rss_kb,
+                g_best_mic, MIC_HEALTH_RMS_RATIO, MIC_HEALTH_RMS_WINDOWS, MIC_SWITCH_SCORE_DELTA);
+        for (int m = 0; m < VQE_MICS; m++) {
+            fprintf(jf, "%s%.1f", m ? "," : "", g_m_health[m]);
+        }
+        fprintf(jf, "],\"echo_correlation\":[");
+        for (int m = 0; m < VQE_MICS; m++) {
+            fprintf(jf, "%s%.3f", m ? "," : "", g_m_echo_corr[m]);
+        }
+        fprintf(jf, "],\"weak_rms_windows\":[");
+        for (int m = 0; m < VQE_MICS; m++) {
+            fprintf(jf, "%s%u", m ? "," : "", (unsigned int)g_m_weak_rms_windows[m]);
+        }
+        fprintf(jf, "]}}\n");
         fclose(jf);
         rename(VQE_JSON ".tmp", VQE_JSON);
     }
@@ -575,7 +617,7 @@ int main(int argc, char **argv) {
 
     for (int m = 0; m < VQE_MICS; m++) {
         g_m_noise[m] = 30.0f;
-        g_m_weight[m] = 1.0f / (float)VQE_MICS;
+        g_m_health[m] = 50.0f;
     }
     for (int i = 0; i < NR_HOPS; i++) g_nr_hist[i] = 40.0f;
 
@@ -611,6 +653,7 @@ int main(int argc, char **argv) {
     int outn = 0;
     double pw_in = 0, pw_out = 0;
     int stat_cnt = 0, ref_active_cnt = 0;
+    int mic_ref_window_active = 0;
     long live_test_samples = (long)live_test_sec * SR;
     long live_done = 0;
 
@@ -648,11 +691,14 @@ int main(int argc, char **argv) {
                 g_lp34[m] += 0.58f * (x16 - g_lp34[m]);
                 g_msq_acc[m] += (double)g_lp34[m] * g_lp34[m];
             }
-            /* Listen across the array while idle; active speech selection below
-             * switches to one capsule to avoid uncalibrated phase cancellation. */
-            float mic = 0.0f;
-            for (int m = 0; m < VQE_MICS; m++) {
-                mic += g_m_weight[m] * s16[m];
+            /* HEALTHIEST omni path: use one calibrated capsule, never sum
+             * spatially separated channels without delay calibration. Crossfade
+             * one 10 ms window after a health-driven switch to avoid clicks. */
+            float mic = s16[g_best_mic];
+            if (g_mic_xfade_remaining > 0) {
+                float progress = 1.0f - (float)g_mic_xfade_remaining / (float)ENV_HOP;
+                mic = s16[g_mic_xfade_from] * (1.0f - progress) + mic * progress;
+                g_mic_xfade_remaining--;
             }
 
             long q = mp - g_delay;
@@ -660,6 +706,11 @@ int main(int argc, char **argv) {
             if (q >= 0 && q < g_wp && q > g_wp - RING) r = (float)g_ring[q & RMASK];
             float rraw = 0.f;
             if (mp >= 0 && mp < g_wp && mp > g_wp - RING) rraw = (float)g_ring[mp & RMASK];
+            g_ref_energy += (double)r * r;
+            for (int m = 0; m < VQE_MICS; m++) {
+                g_m_ref_cross[m] += (double)s16[m] * r;
+                g_m_ref_energy[m] += (double)s16[m] * s16[m];
+            }
 
             if (g_p >= HN) {
                 memmove(g_h, g_h + g_p - TAPS, TAPS * sizeof(float));
@@ -681,12 +732,14 @@ int main(int argc, char **argv) {
                 for (int t = 0; t < TAPS; t++) g_w[t] += g * x[t];
                 ref_active_cnt++;
                 blk_ref_active = 1;
+                mic_ref_window_active = 1;
             }
             blk_e[i] = e_nlms;
 #else
             if (active) {
                 ref_active_cnt++;
                 blk_ref_active = 1;
+                mic_ref_window_active = 1;
             }
             blk_e[i] = mic;
 #endif
@@ -696,14 +749,19 @@ int main(int argc, char **argv) {
             g_macc += fabsf(mic);
             g_racc_env += fabsf(rraw);
             if (++g_ecnt == ENV_HOP) {
-                /* Continuous per-channel SNR monitoring; speech uses the best capsule. */
-                int cand1 = g_best_mic;
-                float best_snr = -1.0f;
-                int healthy[VQE_MICS];
-                int healthy_cnt = 0;
+                /* HEALTHIEST: track each capsule's noise floor, speech SNR and
+                 * sustained RMS imbalance. The proprietary VQE exposes health
+                 * confidence but not its formula; this mirrors its documented
+                 * 0.8 RMS ratio / 25-window broken-mic detector. */
+                float level[VQE_MICS];
+                float noise[VQE_MICS];
+                float snr[VQE_MICS];
+                float max_snr = 0.0f;
+                float max_level = 0.0f;
                 for (int m = 0; m < VQE_MICS; m++) {
                     float mr = sqrtf((float)(g_msq_acc[m] / ENV_HOP));
                     g_msq_acc[m] = 0.0;
+                    level[m] = mr;
                     g_m_ema[m] = 0.85f * g_m_ema[m] + 0.15f * mr;
                     if (mr < g_m_noise[m]) {
                         g_m_noise[m] = 0.85f * g_m_noise[m] + 0.15f * mr;
@@ -712,43 +770,94 @@ int main(int argc, char **argv) {
                     }
                     if (g_m_noise[m] < 10.0f) g_m_noise[m] = 10.0f;
                     if (g_m_noise[m] > 2000.0f) g_m_noise[m] = 2000.0f;
-                    healthy[m] = (g_m_noise[m] < 1950.0f && (g_m_ema[m] >= 1.0f || g_ecount < 5)) ? 1 : 0;
-                    if (healthy[m]) {
-                        healthy_cnt++;
-                        float snr = g_m_ema[m] / (g_m_noise[m] + 1.0f);
-                        if (snr > best_snr) {
-                            best_snr = snr;
-                            cand1 = m;
-                        }
-                    }
+                    noise[m] = g_m_noise[m];
+                    snr[m] = g_m_ema[m] / (g_m_noise[m] + 1.0f);
+                    if (snr[m] > max_snr) max_snr = snr[m];
+                    if (g_m_ema[m] > max_level) max_level = g_m_ema[m];
                 }
-                /* Keep microphone weights fixed while speaker playback is active so
-                 * the acoustic transfer function stays stationary for PBFDAF AEC. */
-                int speech_now = (!blk_ref_active && best_snr >= 2.2f && g_m_ema[cand1] >= 45.0f);
-                if (speech_now) {
-                    if (g_m_ema[g_best_mic] < 1.0f || g_m_ema[cand1] > g_m_ema[g_best_mic] * 1.15f) {
-                        g_best_mic = cand1;
-                    }
-                }
-                float w_sum = 0.0f;
+                float ref_rms = sqrtf((float)(g_ref_energy / ENV_HOP));
+                int ref_corr_valid = mic_ref_window_active && ref_rms > 15.0f;
                 for (int m = 0; m < VQE_MICS; m++) {
-                    float tgt = 0.0f;
-                    if (speech_now) {
-                        /* Do not sum spatially separated capsules without delay
-                         * calibration: phase cancellation can erase speech bands. */
-                        if (m == g_best_mic) tgt = 1.0f;
-                    } else if (healthy_cnt > 0 && healthy[m]) {
-                        tgt = 1.0f / (float)healthy_cnt;
-                    } else if (m == g_best_mic) {
-                        tgt = 1.0f;
+                    double denom = sqrt(g_m_ref_energy[m] * g_ref_energy);
+                    float corr = denom > 1.0 ? (float)(fabs(g_m_ref_cross[m]) / denom) : 0.0f;
+                    if (corr > 1.0f) corr = 1.0f;
+                    if (ref_corr_valid) {
+                        g_m_echo_corr[m] = 0.80f * g_m_echo_corr[m] + 0.20f * corr;
+                    } else {
+                        g_m_echo_corr[m] *= 0.90f;
                     }
-                    float alpha = speech_now ? 1.0f : 0.05f;
-                    g_m_weight[m] += alpha * (tgt - g_m_weight[m]);
-                    w_sum += g_m_weight[m];
+                    g_m_ref_cross[m] = 0.0;
+                    g_m_ref_energy[m] = 0.0;
                 }
-                if (w_sum > 0.001f) {
-                    for (int m = 0; m < VQE_MICS; m++) g_m_weight[m] /= w_sum;
+                g_ref_energy = 0.0;
+                float median_level = mic_median(level);
+                float median_noise = mic_median(noise);
+                int scene_active = median_level > fmaxf(45.0f, median_noise * 1.4f);
+                int candidate = g_best_mic;
+                float best_score = -1.0f;
+                float scores[VQE_MICS];
+                for (int m = 0; m < VQE_MICS; m++) {
+                    if (scene_active && median_level > 1.0f &&
+                        level[m] < median_level * MIC_HEALTH_RMS_RATIO) {
+                        if (g_m_weak_rms_windows[m] < MIC_HEALTH_RMS_WINDOWS) g_m_weak_rms_windows[m]++;
+                    } else {
+                        g_m_weak_rms_windows[m] = 0;
+                    }
+                    float noise_quality = 1.5f - noise[m] / (median_noise + 1.0f);
+                    if (noise_quality < 0.0f) noise_quality = 0.0f;
+                    if (noise_quality > 1.0f) noise_quality = 1.0f;
+                    float snr_quality = snr[m] / (snr[m] + 2.2f);
+                    /* Prefer high speech SNR when someone is talking; at idle
+                     * prefer the quiet, stable capsule. */
+                    float score = (max_snr >= 2.2f && max_level >= 45.0f)
+                        ? (0.75f * snr_quality + 0.25f * noise_quality)
+                        : (0.30f * snr_quality + 0.70f * noise_quality);
+                    if (ref_corr_valid) {
+                        /* When playback is present, prefer a capsule carrying less
+                         * speaker-correlated energy during an emergency failover. */
+                        score *= 1.0f - 0.35f * g_m_echo_corr[m];
+                    }
+                    if (g_m_weak_rms_windows[m] >= MIC_HEALTH_RMS_WINDOWS) score *= 0.10f;
+                    scores[m] = score;
+                    g_m_health[m] = score * 100.0f;
+                    if (g_m_weak_rms_windows[m] < 25 && score > best_score) {
+                        candidate = m;
+                        best_score = score;
+                    }
                 }
+                int current_weak = g_m_weak_rms_windows[g_best_mic] >= MIC_HEALTH_RMS_WINDOWS;
+                int candidate_healthy = g_m_weak_rms_windows[candidate] < MIC_HEALTH_RMS_WINDOWS;
+                int forced_failover = current_weak && candidate_healthy && candidate != g_best_mic;
+                float current_score = scores[g_best_mic];
+                /* Match HEALTHIEST additive hysteresis; 0.05 is a local fallback,
+                 * since the stripped preset does not expose micSwitchThreshold. */
+                int clear_health_win = scores[candidate] > current_score + MIC_SWITCH_SCORE_DELTA;
+                if (forced_failover) {
+                    g_mic_xfade_from = g_best_mic;
+                    g_best_mic = candidate;
+                    g_mic_xfade_remaining = ENV_HOP;
+                    g_mic_pending = -1;
+                    g_mic_pending_windows = 0;
+                } else if (!mic_ref_window_active && candidate != g_best_mic && clear_health_win) {
+                    if (g_mic_pending == candidate) {
+                        g_mic_pending_windows++;
+                    } else {
+                        g_mic_pending = candidate;
+                        g_mic_pending_windows = 1;
+                    }
+                    /* Three 10 ms observations suppress selector chatter. */
+                    if (g_mic_pending_windows >= 3) {
+                        g_mic_xfade_from = g_best_mic;
+                        g_best_mic = candidate;
+                        g_mic_xfade_remaining = ENV_HOP;
+                        g_mic_pending = -1;
+                        g_mic_pending_windows = 0;
+                    }
+                } else {
+                    g_mic_pending = -1;
+                    g_mic_pending_windows = 0;
+                }
+                mic_ref_window_active = 0;
 
                 /* Update 480 ms stationary noise floor */
                 float hop_env = (float)(g_post_acc / ENV_HOP);

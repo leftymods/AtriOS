@@ -32,7 +32,16 @@ Python runtime.
   YNDX-0053 MAX `atri-aec --dual-vqe`, bounded ring-buffer VAD, Vosk wake-word
   + counter-activation + whisper recovery, and barge-in stop.
 - `plugins/ovos-intent-router`: native Rust Russian intent router for local
-  commands, volume, music control, timers, time, and stop/cancel.
+  commands, volume, music control, timers, time, and stop/cancel; unmatched
+  utterances are forwarded to Atri Persona.
+- `plugins/ovos-persona`: Atri HTTPS adapter using the OVOS message envelope;
+  sends free-form text only to the configured HTTPS AI service and returns a
+  standard `speak` event. The Persona implementation and its service API are
+  Atri-specific, not a Rust port of an upstream Python Persona package.
 - `plugins/ovos-tts-audio`: native Rust TTS/playback service using local voice
   pack + `espeak-ng` + `aplay` with whisper volume scaling and instant
   `mycroft.stop` cancellation.
+
+The four services cover the currently shipped Atri pipeline. This does not
+claim compatibility with every OVOS Python plugin or skill. New compatible
+roles must implement the Rust SDK and ship in a signed firmware OTA.
