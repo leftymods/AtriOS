@@ -127,10 +127,58 @@ static void eq_reload_if_changed(int sr) {
     eq_calc_coeffs(sr);
 }
 
+/*
+ * YMusic sends atri-mp3dec output to aplay at 44100 Hz. The AEC reference socket
+ * contract is 48 kHz stereo (the capture front-end downsamples by 3 to 16 kHz,
+ * matching the mic path). Resample the exact PCM sent to aplay as if it were
+ * 44.1 kHz; using MP3 frame info.hz here drifts against the fixed-rate sink.
+ */
+#define AEC_REF_SINK_RATE 44100.0
+#define AEC_REF_RATE 48000.0
+#define AEC_REF_MAX_FRAMES 4096
+static int16_t g_aec_ref_resampled[AEC_REF_MAX_FRAMES * 2];
+static double g_aec_ref_phase;
+static int16_t g_aec_ref_prev[2];
+static int g_aec_ref_resampler_ready;
+
+static size_t resample_aec_reference(const int16_t *stereo, size_t n_frames) {
+    if (!stereo || n_frames == 0) return 0;
+    const double step = AEC_REF_RATE / AEC_REF_SINK_RATE;
+    size_t out_frames = 0;
+    if (!g_aec_ref_resampler_ready) {
+        g_aec_ref_prev[0] = stereo[0];
+        g_aec_ref_prev[1] = stereo[1];
+        g_aec_ref_resampler_ready = 1;
+    }
+    for (size_t i = 0; i < n_frames; i++) {
+        const int16_t cur[2] = {stereo[i * 2], stereo[i * 2 + 1]};
+        g_aec_ref_phase += step;
+        while (g_aec_ref_phase >= 1.0 && out_frames < AEC_REF_MAX_FRAMES) {
+            double t = 1.0 - (g_aec_ref_phase - 1.0) / step;
+            if (t < 0.0) t = 0.0;
+            if (t > 1.0) t = 1.0;
+            for (int ch = 0; ch < 2; ch++) {
+                double sample = (double)g_aec_ref_prev[ch] +
+                    ((double)cur[ch] - (double)g_aec_ref_prev[ch]) * t;
+                long rounded = lround(sample);
+                if (rounded > 32767) rounded = 32767;
+                if (rounded < -32768) rounded = -32768;
+                g_aec_ref_resampled[out_frames * 2 + (size_t)ch] = (int16_t)rounded;
+            }
+            out_frames++;
+            g_aec_ref_phase -= 1.0;
+        }
+        g_aec_ref_prev[0] = cur[0];
+        g_aec_ref_prev[1] = cur[1];
+    }
+    return out_frames;
+}
+
 static void send_aec_ref(int fd, const struct sockaddr_un *addr, const int16_t *stereo, size_t n_frames) {
     if (fd < 0 || n_frames == 0) return;
-    const uint8_t *p = (const uint8_t *)stereo;
-    size_t rem = n_frames * 4;
+    size_t frames = resample_aec_reference(stereo, n_frames);
+    const uint8_t *p = (const uint8_t *)g_aec_ref_resampled;
+    size_t rem = frames * 4;
     while (rem > 0) {
         size_t chunk = (rem > 4096) ? 4096 : rem;
         (void)sendto(fd, p, chunk, MSG_DONTWAIT, (const struct sockaddr *)addr, sizeof(*addr));

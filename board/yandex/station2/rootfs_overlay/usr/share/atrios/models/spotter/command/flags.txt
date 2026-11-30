@@ -1,13 +1,14 @@
 am-batch-size 6
 am-type nnet
-commands 1:2:3:4:5:6:7:8:9:11:14:15:16:17:18:19:20:33:35:37,39:37,40:38,39:38,40
+commands 1:2:3:4:5:6:7:8:9:10:11:12:13:14:15:16:17:18,20:18,21:19,20:19,21:23,25:24,25:26:27
 dither 0.1
+dynamically-quantized-matmul true
 feat-frontend log-mel-fbank
 feat-pipeline 
 frame-shift 10
 frame-size 25
 hit-at-peak subhit
-interval-after-last-activation 25
+interval-after-last-activation 35
 mel-num-bins 40
 metric geometric
 need-priors false
@@ -16,10 +17,10 @@ nnet-representation float
 sample-rate 16000
 skip-rate 1
 spotter-type chen14
-subthresholds 0.353:0.122:0.00782:0.00951:0.00563:0.00441:0.0117:0.0191:0.085:0.156:0.166:0.0357:0.135:0.112:0.174:0.15:0.0254:0.16:0.217:0.604:0.0872:0.516:0.0747
-thresholds 0.353:0.122:0.00782:0.00951:0.00563:0.00441:0.0117:0.0191:0.085:0.156:0.166:0.445:0.135:0.112:0.174:0.15:0.0254:0.16:0.217:0.604:0.0872:0.516:0.0747
+subthresholds 0.451:0.257:0.0323:0.0284:0.0357:0.0132:0.0348:0.116:0.223:0.461:0.33:0.761:0.08:0.45:0.4:0.399:0.513:0.931:0.484:0.917:0.294:0.994:0.982:0.995:0.992
+thresholds 0.451:0.257:0.0323:0.0284:0.0357:0.0132:0.0348:0.116:0.223:0.461:0.33:0.761:0.08:0.45:0.4:0.399:0.513:0.931:0.484:0.917:0.294:0.994:0.982:0.995:0.992
 use-vad false
-version ru-RU-quasar-commands-24Aug23-11-25-quantize-stop-tuned-subthreshold
+version ru-RU-quasar-commands-30Apr25-21-00-stations-shrd-bt-likes-q16-rt-lower-fah
 w-max 60
-w-smooth 16
+w-smooth 8
 zeroing-confidence-buffer-after-hit true

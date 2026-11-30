@@ -149,6 +149,10 @@ fn canonical_fast_command(text: &str) -> Option<&'static str> {
         "тише" | "потише" => Some("тише"),
         "громче" | "погромче" => Some("громче"),
         "продолжи" | "продолжай" | "играй" | "возобнови" => Some("продолжи"),
+        "лайк" | "лайкни" | "нравится" => Some("лайк"),
+        "дизлайк" | "не нравится" => Some("дизлайк"),
+        "включи блютуз" | "блютуз включи" => Some("включи блютуз"),
+        "выключи блютуз" | "блютуз выключи" => Some("выключи блютуз"),
         _ => None,
     }
 }
@@ -159,7 +163,7 @@ fn recent_command_matches(recent: &Option<(String, Instant)>, text: &str) -> boo
         && canonical_fast_command(text).map(|c| c == command).unwrap_or(false)
 }
 
-const FAST_GRAMMAR: &str = r#"["атри", "а три", "алиса", "стоп", "хватит", "замолчи", "отмена", "тише", "потише", "громче", "погромче", "дальше", "следующий", "назад", "пауза", "продолжи", "играй", "привет", "время", "[unk]"]"#;
+const FAST_GRAMMAR: &str = r#"["атри", "а три", "алиса", "стоп", "хватит", "замолчи", "отмена", "тише", "потише", "громче", "погромче", "дальше", "следующий", "назад", "пауза", "продолжи", "играй", "лайк", "лайкни", "дизлайк", "нравится", "не нравится", "включи блютуз", "выключи блютуз", "привет", "время", "[unk]"]"#;
 
 const PRIMARY_WAKES: &[&str] = &["атри", "а три", "atri", "алиса", "alice"];
 const FUZZY_WAKES: &[&str] = &[
@@ -177,6 +181,13 @@ const QUICK_WORDS: &[&str] = &[
     "пауза",
     "продолжи",
     "играй",
+    "лайк",
+    "лайкни",
+    "нравится",
+    "дизлайк",
+    "не нравится",
+    "включи блютуз",
+    "выключи блютуз",
 ];
 
 extern "C" {
@@ -930,6 +941,14 @@ mod tests {
         }
         assert!(is_quick_command("тише"));
         assert!(is_quick_command("громче"));
+        assert!(is_quick_command("лайк"));
+        assert!(is_quick_command("дизлайк"));
+        assert_eq!(canonical_fast_command("лайк"), Some("лайк"));
+        assert_eq!(canonical_fast_command("дизлайк"), Some("дизлайк"));
+        assert_eq!(canonical_fast_command("не нравится"), Some("дизлайк"));
+        assert_eq!(canonical_fast_command("включи блютуз"), Some("включи блютуз"));
+        assert_eq!(canonical_fast_command("выключи блютуз"), Some("выключи блютуз"));
+        assert!(is_quick_command("включи блютуз"));
         assert!(is_stop_phrase("стоп"));
     }
 

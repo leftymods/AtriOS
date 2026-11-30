@@ -2,6 +2,7 @@ use atrios_ovos_plugin_sdk::{
     bus_channel, run_service_plugin, BusSender, OvosMessage, OvosPlugin, MSG_PERSONA_QUERY,
     MSG_STOP, MSG_UTTERANCE,
 };
+use std::os::unix::net::UnixDatagram;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -30,6 +31,59 @@ fn control_ymusic(arg: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+}
+
+fn control_bluetooth(enable: bool) {
+    std::thread::spawn(move || {
+        if !enable {
+            if let Ok(sock) = UnixDatagram::unbound() {
+                let _ = sock.send_to(b"pause", "/var/run/atrios/bt_cmd.sock");
+            }
+        }
+        let action = if enable { "on" } else { "off" };
+        let status = Command::new("/usr/lib/atrios/wireless")
+            .args(["bt", "speaker", action])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let succeeded = status.map(|s| s.success()).unwrap_or(false);
+        if enable && succeeded {
+            let _ = Command::new("/usr/lib/atrios/wireless")
+                .args(["bt", "pair", "120"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        } else if !enable && succeeded {
+            let _ = Command::new("/usr/lib/atrios/wireless")
+                .args(["bt", "hide"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    });
+}
+
+fn voice_preference_enabled(key: &str) -> bool {
+    std::fs::read_to_string("/var/lib/atrios/voice-preferences.json")
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|prefs| prefs.get(key).and_then(serde_json::Value::as_bool))
+        .unwrap_or(true)
+}
+
+fn quick_preference(intent: &RoutedIntent) -> Option<&'static str> {
+    match intent {
+        RoutedIntent::Stop => None,
+        RoutedIntent::VolumeDelta(_) => Some("quick_volume"),
+        RoutedIntent::Music("next" | "prev") => Some("quick_tracks"),
+        RoutedIntent::Music("like" | "dislike") => Some("quick_favorites"),
+        RoutedIntent::Music(_) => Some("quick_media"),
+        RoutedIntent::Bluetooth(_) => Some("quick_bluetooth"),
+        _ => None,
+    }
 }
 
 fn local_time_ru() -> String {
@@ -95,6 +149,7 @@ pub enum RoutedIntent {
     Stop,
     VolumeDelta(i32),
     Music(&'static str),
+    Bluetooth(bool),
     SpeakTime,
     SetTimer(u64),
     SpeakStatic(&'static str),
@@ -123,6 +178,18 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     }
     if t == "назад" || t == "предыдущий" {
         return RoutedIntent::Music("prev");
+    }
+    if matches!(t.as_str(), "лайк" | "лайкни" | "нравится" | "мне нравится" | "поставь лайк") {
+        return RoutedIntent::Music("like");
+    }
+    if matches!(t.as_str(), "дизлайк" | "не нравится" | "плохой трек") {
+        return RoutedIntent::Music("dislike");
+    }
+    if matches!(t.as_str(), "включи блютуз" | "блютуз включи") {
+        return RoutedIntent::Bluetooth(true);
+    }
+    if matches!(t.as_str(), "выключи блютуз" | "блютуз выключи") {
+        return RoutedIntent::Bluetooth(false);
     }
     if quick_only {
         return RoutedIntent::Fallback;
@@ -181,6 +248,10 @@ impl OvosPlugin for IntentRouterPlugin {
             .unwrap_or(false);
 
         let intent = route_russian_utterance(utterance, quick);
+        if quick && quick_preference(&intent).is_some_and(|key| !voice_preference_enabled(key)) {
+            info!(%utterance, ?intent, "ovos-intent-router: quick command disabled in voice preferences");
+            return Vec::new();
+        }
         info!(%utterance, ?intent, whisper, "ovos-intent-router: matched intent");
 
         match intent {
@@ -191,6 +262,10 @@ impl OvosPlugin for IntentRouterPlugin {
             }
             RoutedIntent::Music(cmd) => {
                 control_ymusic(cmd);
+                Vec::new()
+            }
+            RoutedIntent::Bluetooth(enable) => {
+                control_bluetooth(enable);
                 Vec::new()
             }
             RoutedIntent::SpeakTime => vec![OvosMessage::speak(local_time_ru(), "ru-ru", whisper)],
@@ -260,6 +335,13 @@ mod tests {
         assert_eq!(route_russian_utterance("тише", true), RoutedIntent::VolumeDelta(-10));
         assert_eq!(route_russian_utterance("громче", true), RoutedIntent::VolumeDelta(10));
         assert_eq!(route_russian_utterance("дальше", true), RoutedIntent::Music("next"));
+        assert_eq!(route_russian_utterance("лайк", true), RoutedIntent::Music("like"));
+        assert_eq!(route_russian_utterance("дизлайк", true), RoutedIntent::Music("dislike"));
+        assert_eq!(route_russian_utterance("не нравится", true), RoutedIntent::Music("dislike"));
+        assert_eq!(route_russian_utterance("включи блютуз", true), RoutedIntent::Bluetooth(true));
+        assert_eq!(route_russian_utterance("выключи блютуз", true), RoutedIntent::Bluetooth(false));
+        assert_eq!(quick_preference(&RoutedIntent::Music("like")), Some("quick_favorites"));
+        assert_eq!(quick_preference(&RoutedIntent::Bluetooth(true)), Some("quick_bluetooth"));
         assert_eq!(route_russian_utterance("который час", false), RoutedIntent::SpeakTime);
         assert_eq!(route_russian_utterance("поставь таймер на 5 минут", false), RoutedIntent::SetTimer(300));
         assert_eq!(route_russian_utterance("поставь таймер на 10 секунд", false), RoutedIntent::SetTimer(10));
