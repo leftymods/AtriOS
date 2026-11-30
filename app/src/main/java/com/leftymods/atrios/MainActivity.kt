@@ -80,6 +80,7 @@ import com.leftymods.atrios.model.YMusicCollection
 import com.leftymods.atrios.model.YMusicOrb
 import com.leftymods.atrios.model.YMusicTrack
 import com.leftymods.atrios.model.OvosPluginInfo
+import com.leftymods.atrios.model.PluginSettingInfo
 import com.leftymods.atrios.ui.MusicQualityCard
 import com.leftymods.atrios.ui.RoomCard
 import com.leftymods.atrios.ui.WeatherCard
@@ -141,8 +142,8 @@ private enum class SettingsPage(val title: String, val subtitle: String, val ico
     ROOT("Настройки", "", Icons.Rounded.Tune),
     WIFI("Wi-Fi и сеть", "Текущая сеть и подключение к другой", Icons.Rounded.Wifi),
     BLUETOOTH("Bluetooth", "Видимость и сопряжение", Icons.Rounded.Bluetooth),
-    ASSISTANT("Голосовой стек OVOS", "Управление установленными Rust-плагинами", Icons.Rounded.AutoAwesome),
-    PLUGINS("Плагины Atri", "Активация, распознавание речи и другие модули", Icons.Rounded.Extension),
+    ASSISTANT("Голосовой стек Atri", "Модули активации, речи и диалога", Icons.Rounded.AutoAwesome),
+    PLUGINS("Модули и плагины", "Настройка и состояние голосовых служб", Icons.Rounded.Extension),
     SOUND("Звук и индикация", "Громкость, эквалайзер, дисплей и кольцо", Icons.Rounded.GraphicEq),
     WEATHER("Погода", "Город и сведения для голосового ответа", Icons.Rounded.WbSunny),
     QUALITY("Качество музыки", "Поток Яндекс Музыки для следующих треков", Icons.Rounded.MusicNote),
@@ -160,6 +161,106 @@ private enum class SettingsPage(val title: String, val subtitle: String, val ico
             DEBUG -> ABOUT
             else -> ROOT
         }
+}
+
+@Composable
+private fun AtriPluginSetting(
+    plugin: OvosPluginInfo,
+    setting: PluginSettingInfo,
+    enabled: Boolean,
+    onChange: (String) -> Unit
+) {
+    val stored = plugin.settings[setting.key]
+    val effective = stored ?: setting.defaultValue
+    when (setting.kind) {
+        "boolean" -> {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(setting.label, color = Color.White, fontSize = 14.sp)
+                    if (setting.description.isNotBlank()) Text(setting.description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                }
+                Switch(checked = effective == "true", onCheckedChange = { onChange(it.toString()) }, enabled = enabled)
+            }
+        }
+        "integer" -> {
+            val min = (setting.min ?: 0).toFloat()
+            val max = (setting.max ?: 100).toFloat().coerceAtLeast(min + 1f)
+            var sliderValue by remember(plugin.id, setting.key, effective) {
+                mutableStateOf((effective.toFloatOrNull() ?: min).coerceIn(min, max))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(setting.label, color = Color.White, fontSize = 14.sp)
+                    Text(sliderValue.toInt().toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                }
+                if (setting.description.isNotBlank()) Text(setting.description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { sliderValue = it },
+                    onValueChangeFinished = { onChange(sliderValue.toInt().toString()) },
+                    valueRange = min..max,
+                    enabled = enabled
+                )
+            }
+        }
+        "choice" -> {
+            var expanded by remember(plugin.id, setting.key) { mutableStateOf(false) }
+            val selected = setting.choices.firstOrNull { it.value == effective }?.label ?: effective
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(setting.label, color = Color.White, fontSize = 14.sp)
+                if (setting.description.isNotBlank()) Text(setting.description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                Box {
+                    OutlinedButton(onClick = { expanded = true }, enabled = enabled) {
+                        Text(selected)
+                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        setting.choices.forEach { choice ->
+                            DropdownMenuItem(
+                                text = { Text(choice.label) },
+                                onClick = { expanded = false; onChange(choice.value) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        else -> {
+            val shownValue = if (setting.secret) "" else effective
+            var draft by remember(plugin.id, setting.key, shownValue) { mutableStateOf(shownValue) }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it.take(setting.maxLength ?: 256) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(setting.label) },
+                    supportingText = {
+                        when {
+                            setting.secret && !effective.isNullOrBlank() -> Text("Секрет сохранён на колонке. Поле оставлено пустым.")
+                            setting.description.isNotBlank() -> Text(setting.description)
+                        }
+                    },
+                    singleLine = true,
+                    visualTransformation = if (setting.secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                    enabled = enabled,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onChange(draft); draft = "" },
+                        enabled = enabled && draft.isNotBlank()
+                    ) { Text("Сохранить") }
+                    if (setting.secret && !effective.isNullOrBlank()) {
+                        TextButton(onClick = { onChange(""); draft = "" }, enabled = enabled) { Text("Очистить") }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1367,7 +1468,7 @@ fun AtriOSApp(
                                             SettingsPage.BLUETOOTH to status.bluetoothVisibility
                                         ),
                                         "Управление колонкой" to listOf(
-                                            SettingsPage.ASSISTANT to if (ovosPluginSupport) "OVOS · ${ovosPlugins.size} модулей" else "Голосовые плагины beta-прошивки",
+                                            SettingsPage.ASSISTANT to if (ovosPluginSupport) "Atri · ${ovosPlugins.size} модулей" else "Компоненты голосового стека",
                                             SettingsPage.SOUND to "Громкость, эквалайзер, дисплей и кольцо",
                                             SettingsPage.WEATHER to status.weather?.city.orEmpty().ifBlank { "Город и голосовой ответ" }
                                         ),
@@ -1495,14 +1596,26 @@ fun AtriOSApp(
                                         SettingsPage.PLUGINS -> {
                                             item {
                                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.End
-                                                    ) {
-                                                        TextButton(onClick = { client.requestOvosPlugins() }) {
-                                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                            Spacer(Modifier.width(6.dp))
-                                                            Text("Обновить список")
+                                                    Surface(shape = RoundedCornerShape(18.dp), color = OledCardHigh) {
+                                                        Row(
+                                                            Modifier.fillMaxWidth().padding(14.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                                Text("Службы Atri", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                                                val readyCount = ovosPlugins.count { it.enabled && it.running && it.ready && it.lastError.isEmpty() }
+                                                                Text(
+                                                                    if (ovosPluginSupport) "Готовы $readyCount из ${ovosPlugins.size}" else "Нет соединения с менеджером",
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    fontSize = 12.sp
+                                                                )
+                                                            }
+                                                            TextButton(onClick = { client.requestOvosPlugins() }) {
+                                                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                                Spacer(Modifier.width(6.dp))
+                                                                Text("Обновить")
+                                                            }
                                                         }
                                                     }
                                                     if (client.isRelayActive()) {
@@ -1521,7 +1634,7 @@ fun AtriOSApp(
                                                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                                     Text("Atri Runtime не найден", color = Color.White, fontWeight = FontWeight.SemiBold)
                                                                     Text(
-                                                                        "Установите beta-OTA с локальным Atri Bus и менеджером плагинов. Новые модули должны приходить только в подписанных обновлениях.",
+                                                                        "Установите прошивку Atri с локальной шиной и менеджером модулей. Исполняемый код поступает только в подписанных OTA-обновлениях.",
                                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                         fontSize = 13.sp
                                                                     )
@@ -1576,6 +1689,7 @@ fun AtriOSApp(
                                                                                     "stt" -> "Распознавание речи"
                                                                                     "tts" -> "Синтез речи"
                                                                                     "intent" -> "Намерения"
+                                                                                    "persona" -> "ИИ-персона"
                                                                                     "transformer" -> "Обработка текста"
                                                                                     "word_correction" -> "Коррекция слов"
                                                                                     else -> cap
@@ -1587,12 +1701,14 @@ fun AtriOSApp(
                                                                     }
                                                                     val runtimeText = when {
                                                                         !plugin.enabled -> "Отключён"
-                                                                        plugin.running -> "Работает" + if (plugin.restarts > 0) " · перезапусков: ${plugin.restarts}" else ""
-                                                                        else -> "Разрешён к запуску (ожидание)"
+                                                                        plugin.lastError.isNotEmpty() -> "Не готов"
+                                                                        !plugin.running -> "Ожидает запуска"
+                                                                        !plugin.ready -> "Запускается"
+                                                                        else -> "Работает" + if (plugin.restarts > 0) " · перезапусков: ${plugin.restarts}" else ""
                                                                     }
                                                                     Text(
                                                                         runtimeText,
-                                                                        color = if (plugin.running) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        color = if (plugin.running && plugin.ready && plugin.lastError.isEmpty()) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
                                                                         fontSize = 12.sp
                                                                     )
                                                                     if (plugin.lastError.isNotEmpty()) {
@@ -1602,46 +1718,20 @@ fun AtriOSApp(
                                                                             fontSize = 12.sp
                                                                         )
                                                                     }
-                                                                    if (plugin.id == "ovos-dinkum-listener") {
-                                                                        val whisperOn = plugin.settings["whisper_enabled"] != "false"
-                                                                        Row(
-                                                                            modifier = Modifier.fillMaxWidth(),
-                                                                            verticalAlignment = Alignment.CenterVertically,
-                                                                            horizontalArrangement = Arrangement.SpaceBetween
-                                                                        ) {
-                                                                            Text("Распознавание шёпота", color = Color.White, fontSize = 13.sp)
-                                                                            Switch(
-                                                                                checked = whisperOn,
-                                                                                onCheckedChange = {
-                                                                                    client.setOvosPluginSetting(plugin.id, "whisper_enabled", it.toString())
-                                                                                },
-                                                                                enabled = !client.isRelayActive()
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                    if (plugin.id == "ovos-tts-audio") {
-                                                                        val fastSpeech = (plugin.settings["speed"]?.toIntOrNull() ?: 155) >= 175
-                                                                        Row(
-                                                                            modifier = Modifier.fillMaxWidth(),
-                                                                            verticalAlignment = Alignment.CenterVertically,
-                                                                            horizontalArrangement = Arrangement.SpaceBetween
-                                                                        ) {
-                                                                            Text("Ускоренная речь TTS", color = Color.White, fontSize = 13.sp)
-                                                                            Switch(
-                                                                                checked = fastSpeech,
-                                                                                onCheckedChange = {
-                                                                                    client.setOvosPluginSetting(plugin.id, "speed", if (it) "180" else "155")
-                                                                                },
-                                                                                enabled = !client.isRelayActive()
-                                                                            )
-                                                                        }
+                                                                    plugin.settingSchema.forEach { setting ->
+                                                                        AtriPluginSetting(
+                                                                            plugin = plugin,
+                                                                            setting = setting,
+                                                                            enabled = !client.isRelayActive() && plugin.enabled,
+                                                                            onChange = { value -> client.setOvosPluginSetting(plugin.id, setting.key, value) }
+                                                                        )
                                                                     }
                                                                 }
                                                             }
                                                         }
                                                     }
                                                     Text(
-                                                        "Плагины — нативные Rust-сервисы из проверенных OTA. Настройка здесь включает уже установленный модуль, но не скачивает код.",
+                                                        "Каждый модуль показывает готовность и ошибку запуска. Настройки берутся из манифеста; новые версии и плагины устанавливаются только подписанным OTA-пакетом.",
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         fontSize = 12.sp
                                                     )

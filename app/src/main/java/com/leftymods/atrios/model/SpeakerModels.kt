@@ -10,9 +10,11 @@ data class OvosPluginInfo(
     val capabilities: List<String>,
     val enabled: Boolean,
     val running: Boolean = false,
+    val ready: Boolean = false,
     val restarts: Int = 0,
     val lastError: String = "",
-    val settings: Map<String, String> = emptyMap()
+    val settings: Map<String, String> = emptyMap(),
+    val settingSchema: List<PluginSettingInfo> = emptyList()
 ) {
     companion object {
         fun fromJsonArray(array: JSONArray?): List<OvosPluginInfo> {
@@ -23,6 +25,7 @@ data class OvosPluginInfo(
                     val id = item.optString("id").trim()
                     if (id.isEmpty()) continue
                     val caps = item.optJSONArray("capabilities") ?: JSONArray()
+                    val schema = item.optJSONArray("setting_schema") ?: JSONArray()
                     val cfgObj = item.optJSONObject("settings")
                     val cfgMap = buildMap {
                         if (cfgObj != null) {
@@ -45,15 +48,57 @@ data class OvosPluginInfo(
                         },
                         enabled = item.optBoolean("enabled", false),
                         running = item.optBoolean("running", false),
+                        ready = item.optBoolean("ready", false),
                         restarts = item.optInt("restarts", 0),
                         lastError = item.optString("last_error", "").trim(),
-                        settings = cfgMap
+                        settings = cfgMap,
+                        settingSchema = buildList {
+                            for (i in 0 until schema.length()) {
+                                val entry = schema.optJSONObject(i) ?: continue
+                                val key = entry.optString("key").trim()
+                                if (key.isEmpty()) continue
+                                val choices = entry.optJSONArray("choices") ?: JSONArray()
+                                add(PluginSettingInfo(
+                                    key = key,
+                                    label = entry.optString("label", key),
+                                    description = entry.optString("description", ""),
+                                    kind = entry.optString("kind", "text"),
+                                    defaultValue = entry.opt("default")?.toString() ?: "",
+                                    min = if (entry.has("min")) entry.optInt("min") else null,
+                                    max = if (entry.has("max")) entry.optInt("max") else null,
+                                    maxLength = if (entry.has("max_length")) entry.optInt("max_length") else null,
+                                    secret = entry.optBoolean("secret", false),
+                                    choices = buildList {
+                                        for (choiceIndex in 0 until choices.length()) {
+                                            val choice = choices.optJSONObject(choiceIndex) ?: continue
+                                            val value = choice.optString("value")
+                                            if (value.isNotEmpty()) add(PluginSettingChoice(value, choice.optString("label", value)))
+                                        }
+                                    }
+                                ))
+                            }
+                        }
                     ))
                 }
             }
         }
     }
 }
+
+data class PluginSettingInfo(
+    val key: String,
+    val label: String,
+    val description: String,
+    val kind: String,
+    val defaultValue: String,
+    val min: Int?,
+    val max: Int?,
+    val maxLength: Int?,
+    val secret: Boolean,
+    val choices: List<PluginSettingChoice>
+)
+
+data class PluginSettingChoice(val value: String, val label: String)
 
 data class DeviceCapabilities(
     val hasLedMatrix: Boolean = true,
