@@ -163,7 +163,14 @@ fn recent_command_matches(recent: &Option<(String, Instant)>, text: &str) -> boo
         && canonical_fast_command(text).map(|c| c == command).unwrap_or(false)
 }
 
-const FAST_GRAMMAR: &str = r#"["атри", "а три", "алиса", "стоп", "хватит", "замолчи", "отмена", "тише", "потише", "громче", "погромче", "дальше", "следующий", "назад", "пауза", "продолжи", "играй", "лайк", "лайкни", "дизлайк", "нравится", "не нравится", "включи блютуз", "выключи блютуз", "привет", "время", "[unk]"]"#;
+const FAST_GRAMMAR: &str = r#"[
+    "атри", "а три", "atri", "алиса", "alice",
+    "атриум", "атри ум", "а три ум", "натрий", "астры", "утро", "отряд", "смотри",
+    "атли", "отли", "отри", "атре", "атрий", "атрия", "арти", "адри", "одри", "атры",
+    "стоп", "хватит", "замолчи", "отмена", "тише", "потише", "громче", "погромче",
+    "дальше", "следующий", "назад", "пауза", "продолжи", "играй", "лайк", "лайкни",
+    "дизлайк", "нравится", "не нравится", "включи блютуз", "выключи блютуз", "привет", "время", "[unk]"
+]"#;
 
 const PRIMARY_WAKES: &[&str] = &["атри", "а три", "atri", "алиса", "alice"];
 const FUZZY_WAKES: &[&str] = &[
@@ -196,6 +203,8 @@ extern "C" {
 }
 const RTLD_NOW: c_int = 2;
 
+type VoskResultFn = unsafe extern "C" fn(*mut c_void) -> *const c_char;
+
 struct VoskEngine {
     model: *mut c_void,
     rec_fast: *mut c_void,
@@ -203,6 +212,12 @@ struct VoskEngine {
     accept: unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_int,
     final_res: unsafe extern "C" fn(*mut c_void) -> *const c_char,
     reset: unsafe extern "C" fn(*mut c_void),
+    result_res: Option<VoskResultFn>,
+    partial_res: Option<VoskResultFn>,
+    fast_stream_text: String,
+    fast_stream_confidence_sum: f32,
+    fast_stream_confidence_count: u32,
+    fast_stream_incomplete: bool,
 }
 
 unsafe impl Send for VoskEngine {}
@@ -241,6 +256,20 @@ impl VoskEngine {
         let accept = unsafe { std::mem::transmute(sym!("vosk_recognizer_accept_waveform")) };
         let final_res = unsafe { std::mem::transmute(sym!("vosk_recognizer_final_result")) };
         let reset = unsafe { std::mem::transmute(sym!("vosk_recognizer_reset")) };
+        let result_name = CString::new("vosk_recognizer_result").unwrap();
+        let result_ptr = unsafe { dlsym(handle, result_name.as_ptr()) };
+        let result_res = if result_ptr.is_null() {
+            None
+        } else {
+            Some(unsafe { std::mem::transmute_copy(&result_ptr) })
+        };
+        let partial_name = CString::new("vosk_recognizer_partial_result").unwrap();
+        let partial_ptr = unsafe { dlsym(handle, partial_name.as_ptr()) };
+        let partial_res = if partial_ptr.is_null() {
+            None
+        } else {
+            Some(unsafe { std::mem::transmute_copy(&partial_ptr) })
+        };
 
         unsafe { set_log(-1) };
         let mut model = std::ptr::null_mut();
@@ -279,6 +308,12 @@ impl VoskEngine {
             accept,
             final_res,
             reset,
+            result_res,
+            partial_res,
+            fast_stream_text: String::new(),
+            fast_stream_confidence_sum: 0.0,
+            fast_stream_confidence_count: 0,
+            fast_stream_incomplete: false,
         })
     }
 
@@ -289,30 +324,71 @@ impl VoskEngine {
         unsafe {
             (self.reset)(rec);
             (self.accept)(rec, pcm.as_ptr() as *const c_char, pcm.len() as c_int);
-            let raw = (self.final_res)(rec);
-            if raw.is_null() {
-                return (String::new(), None);
-            }
-            let s = CStr::from_ptr(raw).to_string_lossy();
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&s) else {
-                return (String::new(), None);
-            };
-            let text = value.get("text")
-                .and_then(|t| t.as_str())
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            let scores = value.get("result")
-                .and_then(|r| r.as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(|word| word.get("conf").and_then(|c| c.as_f64()))
-                .filter(|score| score.is_finite())
-                .map(|score| score.clamp(0.0, 1.0) as f32);
-            let (sum, count) = scores.fold((0.0f32, 0u32), |(sum, n), score| (sum + score, n + 1));
-            let confidence = (count > 0).then_some(sum / count as f32);
-            (text, confidence)
+            parse_vosk_output((self.final_res)(rec), "text")
         }
+    }
+
+    fn reset_fast_stream(&mut self) {
+        unsafe { (self.reset)(self.rec_fast) };
+        self.fast_stream_text.clear();
+        self.fast_stream_confidence_sum = 0.0;
+        self.fast_stream_confidence_count = 0;
+        self.fast_stream_incomplete = self.partial_res.is_none();
+    }
+
+    fn feed_fast_stream(&mut self, pcm: &[u8]) -> Option<String> {
+        if pcm.is_empty() {
+            return None;
+        }
+        let partial = self.partial_res?;
+        let accepted = unsafe {
+            (self.accept)(self.rec_fast, pcm.as_ptr() as *const c_char, pcm.len() as c_int)
+        };
+        if accepted < 0 {
+            self.fast_stream_incomplete = true;
+            return None;
+        }
+        if accepted > 0 {
+            if let Some(result) = self.result_res {
+                let (text, confidence) = unsafe {
+                    parse_vosk_output(result(self.rec_fast), "text")
+                };
+                append_stream_segment(&mut self.fast_stream_text, &text);
+                if let Some(score) = confidence {
+                    self.fast_stream_confidence_sum += score;
+                    self.fast_stream_confidence_count += 1;
+                }
+            } else {
+                // If the Vosk build lacks per-segment results, use the one-shot path
+                // at the end instead of silently losing text before an endpoint.
+                self.fast_stream_incomplete = true;
+            }
+        }
+        let (partial_text, _) = unsafe { parse_vosk_output(partial(self.rec_fast), "partial") };
+        let mut live_text = self.fast_stream_text.clone();
+        append_stream_segment(&mut live_text, &partial_text);
+        Some(live_text)
+    }
+
+    fn finish_fast_stream(&mut self) -> Option<(String, Option<f32>)> {
+        if self.fast_stream_incomplete {
+            self.reset_fast_stream();
+            return None;
+        }
+        let (tail, tail_confidence) = unsafe {
+            parse_vosk_output((self.final_res)(self.rec_fast), "text")
+        };
+        append_stream_segment(&mut self.fast_stream_text, &tail);
+        if let Some(score) = tail_confidence {
+            self.fast_stream_confidence_sum += score;
+            self.fast_stream_confidence_count += 1;
+        }
+        let confidence = (self.fast_stream_confidence_count > 0).then(|| {
+            self.fast_stream_confidence_sum / self.fast_stream_confidence_count as f32
+        });
+        let result = (self.fast_stream_text.clone(), confidence);
+        self.reset_fast_stream();
+        Some(result)
     }
 
     fn decode(&mut self, rec: *mut c_void, pcm: &[u8]) -> String {
@@ -330,6 +406,39 @@ impl VoskEngine {
 
     fn decode_full_with_confidence(&mut self, pcm: &[u8]) -> (String, Option<f32>) {
         self.decode_with_confidence(self.rec_full, pcm)
+    }
+}
+
+unsafe fn parse_vosk_output(raw: *const c_char, text_field: &str) -> (String, Option<f32>) {
+    if raw.is_null() {
+        return (String::new(), None);
+    }
+    let raw_text = CStr::from_ptr(raw).to_string_lossy();
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw_text) else {
+        return (String::new(), None);
+    };
+    let text = value.get(text_field)
+        .and_then(|field| field.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let scores = value.get("result")
+        .and_then(|result| result.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|word| word.get("conf").and_then(|score| score.as_f64()))
+        .filter(|score| score.is_finite())
+        .map(|score| score.clamp(0.0, 1.0) as f32);
+    let (sum, count) = scores.fold((0.0f32, 0u32), |(sum, count), score| (sum + score, count + 1));
+    (text, (count > 0).then_some(sum / count as f32))
+}
+
+fn append_stream_segment(target: &mut String, segment: &str) {
+    if !segment.is_empty() {
+        if !target.is_empty() {
+            target.push(' ');
+        }
+        target.push_str(segment);
     }
 }
 
@@ -418,6 +527,77 @@ pub fn match_wake(text: &str, custom_wake: &str) -> (bool, bool, String) {
         }
     }
     (false, false, String::new())
+}
+
+fn match_configured_wake(text: &str, custom_wake: &str) -> (bool, String) {
+    let normalized = normalize_ru(&text.replace("[unk]", ""));
+    let configured = normalize_ru(custom_wake);
+    if normalized.is_empty() || configured.is_empty() {
+        return (false, String::new());
+    }
+    let aliases: &[&str] = match configured.as_str() {
+        "атри" => &["атри", "а три", "atri"],
+        "алиса" => &["алиса", "alice"],
+        _ => {
+            return wake_rest(&normalized, &configured)
+                .filter(|rest| !is_atrium_continuation(rest, &configured))
+                .map(|rest| (true, rest.to_string()))
+                .unwrap_or_else(|| (false, String::new()));
+        }
+    };
+    for alias in aliases {
+        if let Some(rest) = wake_rest(&normalized, alias) {
+            if is_atrium_continuation(rest, &configured) {
+                continue;
+            }
+            return (true, rest.to_string());
+        }
+    }
+    (false, String::new())
+}
+
+fn wake_rest<'a>(normalized: &'a str, alias: &str) -> Option<&'a str> {
+    if normalized == alias {
+        return Some("");
+    }
+    normalized.strip_prefix(alias)?.strip_prefix(' ').map(str::trim)
+}
+
+fn is_atrium_continuation(rest: &str, configured: &str) -> bool {
+    configured == "атри"
+        && matches!(rest.split_whitespace().next(), Some("ум" | "юм"))
+}
+
+fn is_configured_wake_only(text: &str, custom_wake: &str) -> bool {
+    let (matched, rest) = match_configured_wake(text, custom_wake);
+    matched && rest.is_empty()
+}
+
+fn is_wake_candidate_only(text: &str, custom_wake: &str) -> bool {
+    if is_configured_wake_only(text, custom_wake) {
+        return true;
+    }
+    let (matched, exact, rest) = match_wake(text, custom_wake);
+    matched && !exact && rest.is_empty()
+}
+
+fn update_partial_wake_hits(
+    partial: &str,
+    custom_wake: &str,
+    hits: &mut u8,
+    last_partial: &mut String,
+) {
+    let normalized = normalize_ru(&partial.replace("[unk]", ""));
+    if is_wake_candidate_only(&normalized, custom_wake) {
+        if *last_partial == normalized {
+            *hits = hits.saturating_add(1);
+        } else {
+            *hits = 1;
+        }
+    } else {
+        *hits = 0;
+    }
+    *last_partial = normalized;
 }
 
 pub fn push_bounded_utterance(buf: &mut Vec<u8>, chunk: &[u8]) -> bool {
@@ -596,6 +776,8 @@ fn spawn_audio_loop(
             let mut active_until: Option<Instant> = None;
             let mut recent_station_command: Option<(String, Instant)> = None;
             let mut capture_ready_sent = false;
+            let mut partial_wake_hits = 0u8;
+            let mut last_partial_wake = String::new();
 
             loop {
                 if stop_requested.swap(false, Ordering::SeqCst) {
@@ -726,6 +908,27 @@ fn spawn_audio_loop(
                                 push_bounded_utterance(&mut utt, pr);
                             }
                             push_bounded_utterance(&mut utt, &mono);
+                            partial_wake_hits = 0;
+                            last_partial_wake.clear();
+                            if wake_diagnostic_only {
+                                vosk.reset_fast_stream();
+                                for pr in &pre_roll {
+                                    let partial = vosk.feed_fast_stream(pr).unwrap_or_default();
+                                    update_partial_wake_hits(
+                                        &partial,
+                                        &custom_wake,
+                                        &mut partial_wake_hits,
+                                        &mut last_partial_wake,
+                                    );
+                                }
+                                let partial = vosk.feed_fast_stream(&mono).unwrap_or_default();
+                                update_partial_wake_hits(
+                                    &partial,
+                                    &custom_wake,
+                                    &mut partial_wake_hits,
+                                    &mut last_partial_wake,
+                                );
+                            }
                             if active_until.is_some() {
                                 let _ = sender.emit(OvosMessage::new(
                                     MSG_RECORD_BEGIN,
@@ -748,13 +951,31 @@ fn spawn_audio_loop(
                     peak_rms = rms;
                 }
                 let hit_max = push_bounded_utterance(&mut utt, &mono);
+                if wake_diagnostic_only {
+                    let partial = vosk.feed_fast_stream(&mono).unwrap_or_default();
+                    update_partial_wake_hits(
+                        &partial,
+                        &custom_wake,
+                        &mut partial_wake_hits,
+                        &mut last_partial_wake,
+                    );
+                }
                 if rms < keep_thr {
                     silence_frames += 1;
                 } else {
                     silence_frames = 0;
                 }
 
-                let end_frames = if active_until.is_some() { 14 } else { 11 }; // 352-448 ms
+                let wake_partial_stable = wake_diagnostic_only
+                    && partial_wake_hits >= 2
+                    && is_configured_wake_only(&last_partial_wake, &custom_wake);
+                let end_frames = if wake_partial_stable {
+                    if use_bnr { 3 } else { 2 } // 96 ms with music, 64 ms in quiet rooms.
+                } else if active_until.is_some() {
+                    14
+                } else {
+                    11
+                };
                 if !hit_max && silence_frames < end_frames {
                     continue;
                 }
@@ -768,8 +989,17 @@ fn spawn_audio_loop(
 
                 let is_whisper = !use_bnr && peak_rms < 1100.0;
                 let t0 = Instant::now();
+                let streamed_fast = if wake_diagnostic_only {
+                    vosk.finish_fast_stream()
+                } else {
+                    None
+                };
                 let (mut text, mut confidence) = if active_until.is_some() {
                     vosk.decode_full_with_confidence(&utt)
+                } else if let Some((stream_text, stream_confidence)) =
+                    streamed_fast.filter(|(stream_text, _)| !stream_text.trim().is_empty())
+                {
+                    (stream_text, stream_confidence)
                 } else {
                     vosk.decode_fast_with_confidence(&utt)
                 };
@@ -803,27 +1033,31 @@ fn spawn_audio_loop(
                 // not emit wake/utterance events, which would start chimes, thinking
                 // indicators, persona requests, or TTS output.
                 if wake_diagnostic_only {
-                    let (matched, exact, rest) = match_wake(&clean, &custom_wake);
-                    if matched {
-                        let (confirmed, wake_confidence) = if exact && rest.is_empty() {
-                            (true, confidence)
-                        } else {
+                    let (mut matched, mut rest) = match_configured_wake(&clean, &custom_wake);
+                    let mut wake_confidence = confidence;
+                    if !matched {
+                        let (candidate, exact, candidate_rest) = match_wake(&clean, &custom_wake);
+                        if candidate && !exact && candidate_rest.is_empty() {
                             let (full_text, full_confidence) =
                                 vosk.decode_full_with_confidence(&utt);
-                            let full = normalize_ru(&full_text);
-                            let (full_matched, _, _) = match_wake(&full, &custom_wake);
-                            (full_matched, full_confidence.or(confidence))
-                        };
-                        if confirmed {
-                            let quality = wake_confidence
-                                .map(|score| {
-                                    format!("{}", (score * 100.0).round().clamp(0.0, 100.0) as u8)
-                                })
-                                .unwrap_or_else(|| "OK".into());
-                            trigger_light(&["ring", "green", "2"]);
-                            trigger_light(&["screen", "heard", quality.as_str(), "2"]);
-                            info!(%clean, confidence = ?wake_confidence, "wake diagnostic: wake word confirmed");
+                            let (full_match, full_rest) =
+                                match_configured_wake(&full_text, &custom_wake);
+                            if full_match {
+                                matched = true;
+                                rest = full_rest;
+                                wake_confidence = full_confidence.or(confidence);
+                            }
                         }
+                    }
+                    if matched {
+                        let quality = wake_confidence
+                            .map(|score| {
+                                format!("{}", (score * 100.0).round().clamp(0.0, 100.0) as u8)
+                            })
+                            .unwrap_or_else(|| "OK".into());
+                        trigger_light(&["ring", "green", "2"]);
+                        trigger_light(&["screen", "heard", quality.as_str(), "2"]);
+                        info!(%clean, %rest, confidence = ?wake_confidence, "wake diagnostic: configured wake word confirmed");
                     }
                     utt.clear();
                     continue;
