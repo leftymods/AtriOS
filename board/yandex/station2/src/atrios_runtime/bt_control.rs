@@ -492,7 +492,7 @@ fn build_status_payload() -> Json {
     let (mem_tot, mem_free, mem_used) = get_mem_info();
     let (ip, ssid, wifi_conn) = get_wifi_info();
     let (ap, mm) = get_buttons_state();
-    let bt_spk = crate::light::is_bt_active() || !crate::tools::dbus_bluealsa_pcms().is_empty();
+    let bt_spk = crate::light::is_bt_active();
     let mut bt = std::collections::BTreeMap::from([
         ("adapter".into(), Json::Str("hci0".into())),
         ("name".into(), Json::Str(dev_name.clone())),

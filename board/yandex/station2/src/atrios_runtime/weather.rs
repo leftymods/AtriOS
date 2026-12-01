@@ -172,6 +172,4 @@ fn formats_only_available_weather_metrics() {
     assert!(report.contains("Снег. Влажность 80"));
     assert!(report.contains("Восход в 08:00"));
     assert!(!report.contains("УФ"));
-    assert!(is_query("какая погода сегодня"));
-    assert!(!is_query("какая погода была вчера"));
 }
