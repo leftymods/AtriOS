@@ -1731,7 +1731,7 @@ fn screen_heard(confidence: Option<u8>, duration: f64, brightness: u8) {
             }
         }
     };
-    draw_centered(&mut buf, "ATRI", 0);
+    draw_centered(&mut buf, "WAKE", 0);
     if let Some(score) = confidence {
         let score = score.min(100);
         draw_centered(&mut buf, &format!("{score}%"), 8);
@@ -1743,7 +1743,7 @@ fn screen_heard(confidence: Option<u8>, duration: f64, brightness: u8) {
         draw_centered(&mut buf, "OK", 8);
     }
     screen_send_frame(&buf);
-    println!("[Screen] Wake word heard; Vosk confidence={confidence:?}%.");
+    println!("[Screen] Wake word feedback; recognizer confidence={confidence:?}%.");
     let duration = if duration.is_finite() { duration.clamp(0.2, 5.0) } else { 2.0 };
     thread::sleep(Duration::from_secs_f64(duration));
     if fs::read_to_string(SCREEN_MODE_FILE).map(|s| s.trim() == "wake_quality").unwrap_or(false) {

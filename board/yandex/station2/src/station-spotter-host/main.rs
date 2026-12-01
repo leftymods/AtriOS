@@ -7,7 +7,8 @@ use core::ptr;
 
 const FRAME_BYTES: usize = 1024; // 512 mono S16 samples = 32 ms at 16 kHz.
 const OUTPUT_CAPACITY: usize = 160;
-const MODEL_DIR: &[u8] = b"/usr/share/atrios/models/spotter/command\0";
+const MODEL_DIR_ENV: &[u8] = b"ATRI_SPOTTER_MODEL_DIR\0";
+const DEFAULT_MODEL_DIR: &[u8] = b"/usr/share/atrios/models/spotter/command\0";
 
 #[repr(C)]
 struct SpotterError {
@@ -51,6 +52,7 @@ extern "C" {
 }
 
 extern "C" {
+    fn getenv(name: *const c_char) -> *const c_char;
     fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
     fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
     fn exit(status: c_int) -> !;
@@ -137,7 +139,13 @@ unsafe fn feed_and_drain(spotter: *mut Spotter, data: *const u8) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn _start() -> ! {
     let mut err: *mut SpotterError = ptr::null_mut();
-    let conf = spotter_conf_read(MODEL_DIR.as_ptr().cast(), &mut err);
+    let configured_model = getenv(MODEL_DIR_ENV.as_ptr().cast());
+    let model_dir = if configured_model.is_null() {
+        DEFAULT_MODEL_DIR.as_ptr().cast()
+    } else {
+        configured_model
+    };
+    let conf = spotter_conf_read(model_dir, &mut err);
     if conf.is_null() || !err.is_null() {
         let _ = emit_status(b"ERROR config\n");
         exit(2);

@@ -35,6 +35,9 @@ const VOSK_MODEL_PATHS: &[&str] = &[
 
 const STATION_SPOTTER_BIN: &str = "/usr/lib/atrios/atri-spotter-host";
 const STATION_SPOTTER_LIBRARY_DIR: &str = "/usr/lib/atrios/android-runtime";
+const STATION_COMMAND_MODEL_DIR: &str = "/usr/share/atrios/models/spotter/command";
+const STATION_ATRI_WAKE_MODEL_DIR: &str = "/usr/share/atrios/models/spotter/activation/atri";
+const STATION_ALISA_WAKE_MODEL_DIR: &str = "/usr/share/atrios/models/spotter/activation/alisa";
 
 struct StationCommandSpotter {
     child: Child,
@@ -44,8 +47,13 @@ struct StationCommandSpotter {
 
 impl StationCommandSpotter {
     fn spawn() -> Result<Self, String> {
+        Self::spawn_with_model(STATION_COMMAND_MODEL_DIR)
+    }
+
+    fn spawn_with_model(model_dir: &str) -> Result<Self, String> {
         let mut child = Command::new(STATION_SPOTTER_BIN)
             .env("LD_LIBRARY_PATH", STATION_SPOTTER_LIBRARY_DIR)
+            .env("ATRI_SPOTTER_MODEL_DIR", model_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -74,7 +82,7 @@ impl StationCommandSpotter {
         });
         match events.recv_timeout(Duration::from_secs(5)) {
             Ok(line) if line == "READY" => {
-                info!("station command spotter loaded (OEM model, 16 kHz)");
+                info!(model_dir, "OEM station spotter model loaded (16 kHz)");
             }
             Ok(line) => {
                 let _ = child.kill();
@@ -137,6 +145,14 @@ impl Drop for StationCommandSpotter {
             let _ = self.child.kill();
         }
         let _ = self.child.wait();
+    }
+}
+
+fn wake_spotter_model_dir(wake_word: &str) -> Option<&'static str> {
+    match normalize_ru(wake_word).as_str() {
+        "атри" => Some(STATION_ATRI_WAKE_MODEL_DIR),
+        "алиса" => Some(STATION_ALISA_WAKE_MODEL_DIR),
+        _ => None,
     }
 }
 
@@ -568,38 +584,6 @@ fn is_atrium_continuation(rest: &str, configured: &str) -> bool {
         && matches!(rest.split_whitespace().next(), Some("ум" | "юм"))
 }
 
-fn is_configured_wake_only(text: &str, custom_wake: &str) -> bool {
-    let (matched, rest) = match_configured_wake(text, custom_wake);
-    matched && rest.is_empty()
-}
-
-fn is_wake_candidate_only(text: &str, custom_wake: &str) -> bool {
-    if is_configured_wake_only(text, custom_wake) {
-        return true;
-    }
-    let (matched, exact, rest) = match_wake(text, custom_wake);
-    matched && !exact && rest.is_empty()
-}
-
-fn update_partial_wake_hits(
-    partial: &str,
-    custom_wake: &str,
-    hits: &mut u8,
-    last_partial: &mut String,
-) {
-    let normalized = normalize_ru(&partial.replace("[unk]", ""));
-    if is_wake_candidate_only(&normalized, custom_wake) {
-        if *last_partial == normalized {
-            *hits = hits.saturating_add(1);
-        } else {
-            *hits = 1;
-        }
-    } else {
-        *hits = 0;
-    }
-    *last_partial = normalized;
-}
-
 pub fn push_bounded_utterance(buf: &mut Vec<u8>, chunk: &[u8]) -> bool {
     let remaining = MAX_UTTERANCE_BYTES.saturating_sub(buf.len());
     if remaining == 0 {
@@ -698,16 +682,25 @@ fn spawn_audio_loop(
     stop_requested: Arc<AtomicBool>,
 ) {
     std::thread::spawn(move || {
-        let mut vosk = match VoskEngine::load() {
-            Ok(v) => {
-                info!("ovos-dinkum-listener: loaded Vosk Russian model");
-                v
-            }
-            Err(e) => {
-                error!("ovos-dinkum-listener: {e}");
-                let _ = sender.emit(OvosMessage::plugin_status("ovos-dinkum-listener", false, e.clone()));
-                let _ = sender.emit(OvosMessage::plugin_error("ovos-dinkum-listener", e));
-                return;
+        let startup_settings = load_plugin_settings("ovos-dinkum-listener");
+        let startup_diagnostic_only = startup_settings
+            .get("wake_diagnostic_only")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let mut vosk = if startup_diagnostic_only {
+            info!("wake diagnostic mode: Vosk STT is not loaded");
+            None
+        } else {
+            match VoskEngine::load() {
+                Ok(v) => {
+                    info!("ovos-dinkum-listener: loaded Vosk model for post-wake STT");
+                    Some(v)
+                }
+                Err(e) => {
+                    warn!(%e, "Vosk STT unavailable; OEM wake spotter remains independent");
+                    let _ = sender.emit(OvosMessage::plugin_error("ovos-dinkum-listener", e));
+                    None
+                }
             }
         };
 
@@ -716,7 +709,7 @@ fn spawn_audio_loop(
             let custom_wake = settings
                 .get("wake_word")
                 .and_then(|v| v.as_str())
-                .unwrap_or("атри")
+                .unwrap_or("алиса")
                 .to_string();
             let whisper_enabled = settings
                 .get("whisper_enabled")
@@ -730,6 +723,32 @@ fn spawn_audio_loop(
                 .get("wake_diagnostic_only")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
+
+            let wake_model_dir = wake_spotter_model_dir(&custom_wake);
+            let mut wake_spotter = match wake_model_dir {
+                Some(model_dir) if std::path::Path::new(model_dir).is_dir() => {
+                    match StationCommandSpotter::spawn_with_model(model_dir) {
+                        Ok(s) => Some(s),
+                        Err(e) => {
+                            warn!(%e, "OEM wake spotter failed to start; Vosk is not used as wake fallback");
+                            let _ = sender.emit(OvosMessage::plugin_error("ovos-dinkum-listener", e));
+                            None
+                        }
+                    }
+                }
+                Some(model_dir) => {
+                    let e = format!("OEM wake spotter model is missing: {model_dir}; no Vosk wake fallback is active");
+                    warn!(%e);
+                    let _ = sender.emit(OvosMessage::plugin_error("ovos-dinkum-listener", e));
+                    None
+                }
+                None => {
+                    let e = format!("no OEM wake spotter model is mapped for wake word {custom_wake}");
+                    warn!(%e);
+                    let _ = sender.emit(OvosMessage::plugin_error("ovos-dinkum-listener", e));
+                    None
+                }
+            };
 
             let mut command_spotter = if station_spotter_enabled {
                 match StationCommandSpotter::spawn() {
@@ -776,8 +795,6 @@ fn spawn_audio_loop(
             let mut active_until: Option<Instant> = None;
             let mut recent_station_command: Option<(String, Instant)> = None;
             let mut capture_ready_sent = false;
-            let mut partial_wake_hits = 0u8;
-            let mut last_partial_wake = String::new();
 
             loop {
                 if stop_requested.swap(false, Ordering::SeqCst) {
@@ -817,6 +834,71 @@ fn spawn_audio_loop(
                 let use_bnr = is_tts || music_active();
                 let mono = deinterleave_dual_vqe(&raw, use_bnr);
                 let rms = frame_rms(&mono);
+
+                let mut wake_hits = Vec::new();
+                let mut wake_failure: Option<String> = None;
+                if let Some(spotter) = wake_spotter.as_mut() {
+                    let (lines, failed) = spotter.poll();
+                    for line in lines {
+                        if let Some(phrase) = line.strip_prefix("HIT ") {
+                            wake_hits.push(phrase.to_string());
+                        } else if line.starts_with("ERROR ") {
+                            wake_failure = Some(line);
+                        }
+                    }
+                    if failed && wake_failure.is_none() {
+                        wake_failure = Some("OEM wake spotter host exited".into());
+                    }
+                    if wake_failure.is_none() {
+                        // The OEM activation spotter is bound to the station's
+                        // primary VQE channel (vqe_0). Keep this feed stable even
+                        // when command STT switches to BNR during playback.
+                        let wake_pcm = deinterleave_dual_vqe(&raw, false);
+                        if let Err(e) = spotter.feed(&wake_pcm) {
+                            wake_failure = Some(e);
+                        }
+                    }
+                }
+                if let Some(e) = wake_failure {
+                    warn!(%e, "disabling OEM wake spotter; Vosk wake fallback is disabled");
+                    let _ = sender.emit(OvosMessage::plugin_error(
+                        "ovos-dinkum-listener",
+                        format!("OEM wake spotter disabled: {e}"),
+                    ));
+                    wake_spotter = None;
+                }
+                for phrase in wake_hits {
+                    let phrase = normalize_ru(&phrase);
+                    let requested = normalize_ru(&custom_wake);
+                    if phrase.is_empty() || phrase != requested {
+                        warn!(%phrase, %requested, "ignored OEM wake event that does not match the configured wake word");
+                        continue;
+                    }
+                    info!(%phrase, "OEM station wake spotter hit");
+                    if wake_diagnostic_only {
+                        trigger_light(&["ring", "green", "2"]);
+                        trigger_light(&["screen", "heard", "OK", "2"]);
+                        continue;
+                    }
+                    let interrupted_tts = is_tts;
+                    if interrupted_tts {
+                        let _ = sender.emit(OvosMessage::stop());
+                    }
+                    if active_until.is_none() || interrupted_tts {
+                        active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
+                        let _ = sender.emit(OvosMessage::new(
+                            MSG_WAKEWORD,
+                            json!({"wake_word": custom_wake, "whisper": !use_bnr && rms < 1100.0}),
+                        ));
+                        let _ = sender.emit(OvosMessage::new(
+                            MSG_RECORD_BEGIN,
+                            json!({"mode": "active", "spotter": "station_oem"}),
+                        ));
+                        trigger_light(&["ring", "green", "2"]);
+                        trigger_light(&["screen", "heard", "OK", "2"]);
+                        trigger_light(&["screen", "eyes", "listening"]);
+                    }
+                }
 
                 let mut station_failure: Option<String> = None;
                 let mut station_hits = Vec::new();
@@ -908,32 +990,14 @@ fn spawn_audio_loop(
                                 push_bounded_utterance(&mut utt, pr);
                             }
                             push_bounded_utterance(&mut utt, &mono);
-                            partial_wake_hits = 0;
-                            last_partial_wake.clear();
-                            if wake_diagnostic_only {
-                                vosk.reset_fast_stream();
-                                for pr in &pre_roll {
-                                    let partial = vosk.feed_fast_stream(pr).unwrap_or_default();
-                                    update_partial_wake_hits(
-                                        &partial,
-                                        &custom_wake,
-                                        &mut partial_wake_hits,
-                                        &mut last_partial_wake,
-                                    );
+                            if !wake_diagnostic_only {
+                                if let Some(vosk_engine) = vosk.as_mut() {
+                                    vosk_engine.reset_fast_stream();
+                                    for pr in &pre_roll {
+                                        let _ = vosk_engine.feed_fast_stream(pr);
+                                    }
+                                    let _ = vosk_engine.feed_fast_stream(&mono);
                                 }
-                                let partial = vosk.feed_fast_stream(&mono).unwrap_or_default();
-                                update_partial_wake_hits(
-                                    &partial,
-                                    &custom_wake,
-                                    &mut partial_wake_hits,
-                                    &mut last_partial_wake,
-                                );
-                            }
-                            if active_until.is_some() {
-                                let _ = sender.emit(OvosMessage::new(
-                                    MSG_RECORD_BEGIN,
-                                    json!({"mode": "active"}),
-                                ));
                             }
                         }
                     } else {
@@ -951,14 +1015,10 @@ fn spawn_audio_loop(
                     peak_rms = rms;
                 }
                 let hit_max = push_bounded_utterance(&mut utt, &mono);
-                if wake_diagnostic_only {
-                    let partial = vosk.feed_fast_stream(&mono).unwrap_or_default();
-                    update_partial_wake_hits(
-                        &partial,
-                        &custom_wake,
-                        &mut partial_wake_hits,
-                        &mut last_partial_wake,
-                    );
+                if !wake_diagnostic_only {
+                    if let Some(vosk_engine) = vosk.as_mut() {
+                        let _ = vosk_engine.feed_fast_stream(&mono);
+                    }
                 }
                 if rms < keep_thr {
                     silence_frames += 1;
@@ -966,46 +1026,41 @@ fn spawn_audio_loop(
                     silence_frames = 0;
                 }
 
-                let wake_partial_stable = wake_diagnostic_only
-                    && partial_wake_hits >= 2
-                    && is_configured_wake_only(&last_partial_wake, &custom_wake);
-                let end_frames = if wake_partial_stable {
-                    if use_bnr { 3 } else { 2 } // 96 ms with music, 64 ms in quiet rooms.
-                } else if active_until.is_some() {
-                    14
-                } else {
-                    11
-                };
+                let end_frames = if active_until.is_some() { 14 } else { 11 };
                 if !hit_max && silence_frames < end_frames {
                     continue;
                 }
 
                 speaking = false;
+                if wake_diagnostic_only {
+                    utt.clear();
+                    continue;
+                }
                 let dur_ms = (utt.len() * 1000) / (SR * 2);
                 if dur_ms < 320 {
                     utt.clear();
                     continue;
                 }
 
+                let Some(vosk_engine) = vosk.as_mut() else {
+                    utt.clear();
+                    continue;
+                };
                 let is_whisper = !use_bnr && peak_rms < 1100.0;
                 let t0 = Instant::now();
-                let streamed_fast = if wake_diagnostic_only {
-                    vosk.finish_fast_stream()
-                } else {
-                    None
-                };
-                let (mut text, mut confidence) = if active_until.is_some() {
-                    vosk.decode_full_with_confidence(&utt)
+                let streamed_fast = vosk_engine.finish_fast_stream();
+                let (mut text, mut _confidence) = if active_until.is_some() {
+                    vosk_engine.decode_full_with_confidence(&utt)
                 } else if let Some((stream_text, stream_confidence)) =
                     streamed_fast.filter(|(stream_text, _)| !stream_text.trim().is_empty())
                 {
                     (stream_text, stream_confidence)
                 } else {
-                    vosk.decode_fast_with_confidence(&utt)
+                    vosk_engine.decode_fast_with_confidence(&utt)
                 };
                 if text.is_empty() && whisper_enabled && is_whisper {
                     let boosted = boost_whisper_pcm(&utt);
-                    (text, confidence) = vosk.decode_full_with_confidence(&boosted);
+                    (text, _confidence) = vosk_engine.decode_full_with_confidence(&boosted);
                 }
                 let stt_ms = t0.elapsed().as_millis() as u64;
                 let clean = normalize_ru(&text.replace("[unk]", ""));
@@ -1017,7 +1072,7 @@ fn spawn_audio_loop(
 
                 // 1. Instant stop / barge-in always wins
                 if is_stop_phrase(&clean) {
-                    let full_ok = vosk.decode_full(&utt);
+                    let full_ok = vosk_engine.decode_full(&utt);
                     if is_stop_phrase(&full_ok) || is_whisper {
                         info!(%clean, stt_ms, "ovos-dinkum-listener: instant stop/barge-in");
                         active_until = None;
@@ -1029,61 +1084,28 @@ fn spawn_audio_loop(
                     }
                 }
 
-                // Diagnostic mode keeps only wake-word feedback. It deliberately does
-                // not emit wake/utterance events, which would start chimes, thinking
-                // indicators, persona requests, or TTS output.
-                if wake_diagnostic_only {
-                    let (mut matched, mut rest) = match_configured_wake(&clean, &custom_wake);
-                    let mut wake_confidence = confidence;
-                    if !matched {
-                        let (candidate, exact, candidate_rest) = match_wake(&clean, &custom_wake);
-                        if candidate && !exact && candidate_rest.is_empty() {
-                            let (full_text, full_confidence) =
-                                vosk.decode_full_with_confidence(&utt);
-                            let (full_match, full_rest) =
-                                match_configured_wake(&full_text, &custom_wake);
-                            if full_match {
-                                matched = true;
-                                rest = full_rest;
-                                wake_confidence = full_confidence.or(confidence);
-                            }
-                        }
-                    }
-                    if matched {
-                        let quality = wake_confidence
-                            .map(|score| {
-                                format!("{}", (score * 100.0).round().clamp(0.0, 100.0) as u8)
-                            })
-                            .unwrap_or_else(|| "OK".into());
-                        trigger_light(&["ring", "green", "2"]);
-                        trigger_light(&["screen", "heard", quality.as_str(), "2"]);
-                        info!(%clean, %rest, confidence = ?wake_confidence, "wake diagnostic: configured wake word confirmed");
-                    }
-                    utt.clear();
-                    continue;
-                }
-
-                // 2. While TTS is speaking, only barge-in stop or explicit wake interrupts
+                // The OEM spotter handles wake and TTS barge-in before Vosk transcription.
                 if is_tts {
-                    let (matched, exact, _) = match_wake(&clean, &custom_wake);
-                    if matched && exact {
-                        info!(%clean, "ovos-dinkum-listener: wake barge-in during TTS");
-                        let _ = sender.emit(OvosMessage::stop());
-                        active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
-                        let _ = sender.emit(OvosMessage::new(
-                            MSG_WAKEWORD,
-                            json!({"wake_word": custom_wake, "whisper": is_whisper}),
-                        ));
-                        trigger_light(&["ring", "amber", "30"]);
-                        trigger_light(&["screen", "eyes", "listening"]);
-                    }
                     utt.clear();
                     continue;
                 }
 
-                // 3. Active command window (already woke up)
+                // Active command window begins only after an OEM wake-spotter event.
                 if active_until.is_some() {
-                    if recent_command_matches(&recent_station_command, &clean) {
+                    let (wake_prefix, wake_rest) = match_configured_wake(&clean, &custom_wake);
+                    let active_text = if wake_prefix { wake_rest } else { clean.clone() };
+                    if active_text.is_empty() {
+                        active_until = None;
+                        let _ = sender.emit(OvosMessage::new(
+                            MSG_RECORD_END,
+                            json!({"duration_ms": dur_ms, "peak_rms": peak_rms}),
+                        ));
+                        trigger_light(&["ring", "off"]);
+                        trigger_light(&["screen", "clock"]);
+                        utt.clear();
+                        continue;
+                    }
+                    if recent_command_matches(&recent_station_command, &active_text) {
                         recent_station_command = None;
                         active_until = None;
                         let _ = sender.emit(OvosMessage::new(
@@ -1102,11 +1124,11 @@ fn spawn_audio_loop(
                     ));
                     trigger_light(&["ring", "amber_thinking", "30"]);
                     trigger_light(&["screen", "eyes", "thinking"]);
-                    info!(%clean, stt_ms, is_whisper, "ovos-dinkum-listener: emitting active utterance");
+                    info!(text = %active_text, stt_ms, is_whisper, "ovos-dinkum-listener: emitting active utterance");
                     let _ = sender.emit(OvosMessage::new(
                         MSG_UTTERANCE,
                         json!({
-                            "utterances": [clean],
+                            "utterances": [active_text],
                             "lang": "ru-ru",
                             "whisper": is_whisper,
                             "stt_ms": stt_ms,
@@ -1118,14 +1140,14 @@ fn spawn_audio_loop(
                     continue;
                 }
 
-                // 4. WakeSpotter mode: strict counter-activation for wake & quick commands
+                // 4. Idle speech can still contain a standalone fast command.
                 if is_quick_command(&clean) {
                     if recent_command_matches(&recent_station_command, &clean) {
                         recent_station_command = None;
                         utt.clear();
                         continue;
                     }
-                    let full = normalize_ru(&vosk.decode_full(&utt));
+                    let full = normalize_ru(&vosk_engine.decode_full(&utt));
                     if is_quick_command(&full) || (is_whisper && is_quick_command(&clean)) {
                         let cmd_text = if is_quick_command(&full) { full } else { clean };
                         info!(%cmd_text, stt_ms, is_whisper, "ovos-dinkum-listener: quick command");
@@ -1144,46 +1166,6 @@ fn spawn_audio_loop(
                     continue;
                 }
 
-                let (matched, exact, rest) = match_wake(&clean, &custom_wake);
-                if matched {
-                    let (confirmed_rest, confirmed_confidence) = if exact && rest.is_empty() {
-                        (Some(String::new()), confidence)
-                    } else {
-                        let (full_text, full_confidence) = vosk.decode_full_with_confidence(&utt);
-                        let full = normalize_ru(&full_text);
-                        let (fm, _, frest) = match_wake(&full, &custom_wake);
-                        (if fm { Some(frest) } else { None }, full_confidence.or(confidence))
-                    };
-                    if let Some(cmd_rest) = confirmed_rest {
-                        info!(%clean, %cmd_rest, stt_ms, is_whisper, confidence = ?confirmed_confidence, "ovos-dinkum-listener: wake confirmed");
-                        let _ = sender.emit(OvosMessage::new(
-                            MSG_WAKEWORD,
-                            json!({"wake_word": custom_wake, "whisper": is_whisper}),
-                        ));
-                        let quality = confirmed_confidence
-                            .map(|score| format!("{}", (score * 100.0).round().clamp(0.0, 100.0) as u8))
-                            .unwrap_or_else(|| "OK".into());
-                        trigger_light(&["ring", "green", "2"]);
-                        trigger_light(&["screen", "heard", quality.as_str(), "2"]);
-                        if cmd_rest.is_empty() {
-                            active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
-                            let _ = sender.emit(OvosMessage::new(
-                                MSG_RECORD_BEGIN,
-                                json!({"whisper": is_whisper, "mode": "active"}),
-                            ));
-                        } else {
-                            let _ = sender.emit(OvosMessage::new(
-                                MSG_UTTERANCE,
-                                json!({
-                                    "utterances": [cmd_rest],
-                                    "lang": "ru-ru",
-                                    "whisper": is_whisper,
-                                    "stt_ms": stt_ms,
-                                }),
-                            ));
-                        }
-                    }
-                }
                 utt.clear();
             }
         }

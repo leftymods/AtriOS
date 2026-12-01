@@ -29,8 +29,8 @@ Python runtime.
 - `plugin-manager`: root-owned AArch64 manifest validator, process supervisor,
   runtime error telemetry, and mode-0600 settings store.
 - `plugins/ovos-dinkum-listener`: native Rust audio listener connected to
-  YNDX-0053 MAX `atri-aec --dual-vqe`, bounded ring-buffer VAD, Vosk wake-word
-  + counter-activation + whisper recovery, and barge-in stop.
+  YNDX-0053 MAX audio path, bounded ring-buffer VAD, OEM spotter wake-word,
+  Vosk post-wake STT with whisper recovery, and barge-in stop.
 - `plugins/ovos-intent-router`: native Rust Russian intent router for local
   commands, volume, music control, timers, time, and stop/cancel; unmatched
   utterances are forwarded to Atri Persona.

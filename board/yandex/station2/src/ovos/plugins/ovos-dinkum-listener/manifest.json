@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "ovos-dinkum-listener",
-  "name": "Atri Listener (Station Spotter + AEC + VAD + Vosk)",
+  "name": "Atri Listener (OEM Wake Spotter + AEC + VAD + Vosk STT)",
   "version": "0.1.0",
   "api_version": 1,
   "binary": "ovos-dinkum-listener",
@@ -11,7 +11,7 @@
     {
       "key": "wake_diagnostic_only",
       "label": "Только диагностика слова активации",
-      "description": "Показывать зелёное кольцо и оценку распознавания, не запускать голосовой диалог и ответ ассистента.",
+      "description": "Показывать зелёное кольцо и подтверждение OEM spotter; не запускать диалог и ответ ассистента. OEM API не выдаёт числовую уверенность модели.",
       "kind": "boolean",
       "default": true
     },
@@ -32,9 +32,9 @@
     {
       "key": "wake_word",
       "label": "Слово активации",
-      "description": "Слово, с которого Atri начинает слушать команду.",
+      "description": "Пробуждение проверяет OEM spotter станции. Для Атри нужна обученная OEM-модель в activation/atri; Vosk используется только для распознавания команды после пробуждения.",
       "kind": "choice",
-      "default": "атри",
+      "default": "алиса",
       "choices": [
         { "value": "атри", "label": "Атри" },
         { "value": "алиса", "label": "Алиса" }

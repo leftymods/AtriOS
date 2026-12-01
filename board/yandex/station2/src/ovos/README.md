@@ -32,3 +32,8 @@ configuration. Code is installed only through a verified signed OTA.
 A plugin process runs with the firmware's service privileges. The manifest
 capability list describes which OVOS role it provides; it is not a Linux
 sandbox. Only plugins shipped by a verified firmware package should be enabled.
+
+
+### Wake word on Station Max
+
+The default wake word is “Алиса”, detected by the bundled OEM Yandex Station spotter model. Vosk is used only to transcribe speech after a spotter hit. The OTA includes the original “Алиса” activation model but no trained “Атри” acoustic model. With “Атри” selected, wake detection fails closed and reports the missing model instead of falling back to Vosk. A compatible trained model must be installed at /usr/share/atrios/models/spotter/activation/atri.

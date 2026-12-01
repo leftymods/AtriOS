@@ -4,7 +4,7 @@ The beta OTA currently packages four native AArch64 Rust plugin services:
 
 | Service | Role |
 |---|---|
-| `ovos-dinkum-listener` | Reads the station VQE stream; handles wake phrase, VAD and local Russian Vosk STT. |
+| `ovos-dinkum-listener` | Reads the station VQE stream; OEM spotter detects wake, Vosk transcribes speech after wake. |
 | `ovos-intent-router` | Routes quick controls and local skills; sends unmatched text to Persona. |
 | `ovos-persona` | Sends free-form text to the configured public HTTPS Atri AI endpoint. |
 | `ovos-tts-audio` | Synthesizes speech from HTTPS TTS or local eSpeak and controls playback/indicators. |
