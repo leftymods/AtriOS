@@ -5,13 +5,19 @@
   "version": "0.1.0",
   "api_version": 1,
   "binary": "ovos-dinkum-listener",
-  "capabilities": ["audio.capture", "vad", "wake_word", "command_spotter", "stt"],
+  "capabilities": [
+    "audio.capture",
+    "vad",
+    "wake_word",
+    "command_spotter",
+    "stt"
+  ],
   "default_enabled": true,
   "settings": [
     {
       "key": "wake_diagnostic_only",
       "label": "Только диагностика слова активации",
-      "description": "Показывать зелёное кольцо и подтверждение OEM spotter; не запускать диалог и ответ ассистента. OEM API не выдаёт числовую уверенность модели.",
+      "description": "Показывать зелёное кольцо при срабатывании OEM spotter, не запуская диалог.",
       "kind": "boolean",
       "default": true
     },
@@ -32,12 +38,18 @@
     {
       "key": "wake_word",
       "label": "Слово активации",
-      "description": "Пробуждение проверяет OEM spotter станции. Для Атри нужна обученная OEM-модель в activation/atri; Vosk используется только для распознавания команды после пробуждения.",
+      "description": "Слово активации для OEM spotter (для Атри нужна модель в activation/atri).",
       "kind": "choice",
       "default": "алиса",
       "choices": [
-        { "value": "атри", "label": "Атри" },
-        { "value": "алиса", "label": "Алиса" }
+        {
+          "value": "атри",
+          "label": "Атри"
+        },
+        {
+          "value": "алиса",
+          "label": "Алиса"
+        }
       ]
     }
   ]

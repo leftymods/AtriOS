@@ -146,7 +146,7 @@ fn validate_manifest_fields(manifest: &Manifest) -> Result<(), String> {
     let mut setting_keys = BTreeSet::new();
     for setting in &manifest.settings {
         if !valid_token(&setting.key, 64) || setting.label.trim().is_empty()
-            || setting.label.len() > 128 || setting.description.len() > 256
+            || setting.label.chars().count() > 128 || setting.description.chars().count() > 256
             || !setting_keys.insert(setting.key.as_str())
             || (setting.secret && setting.default.as_ref().is_some_and(|v| !v.as_str().unwrap_or("").is_empty()))
         {
