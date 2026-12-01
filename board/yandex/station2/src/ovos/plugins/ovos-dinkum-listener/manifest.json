@@ -9,6 +9,13 @@
   "default_enabled": true,
   "settings": [
     {
+      "key": "wake_diagnostic_only",
+      "label": "Только диагностика слова активации",
+      "description": "Показывать зелёное кольцо и оценку распознавания, не запускать голосовой диалог и ответ ассистента.",
+      "kind": "boolean",
+      "default": true
+    },
+    {
       "key": "whisper_enabled",
       "label": "Распознавать шёпот",
       "description": "Учитывать тихую и шёпотную речь при локальном распознавании.",

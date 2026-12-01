@@ -546,6 +546,10 @@ fn spawn_audio_loop(
                 .get("station_command_spotter_enabled")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
+            let wake_diagnostic_only = settings
+                .get("wake_diagnostic_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
 
             let mut command_spotter = if station_spotter_enabled {
                 match StationCommandSpotter::spawn() {
@@ -682,6 +686,9 @@ fn spawn_audio_loop(
                         immediate_stop = true;
                         break;
                     }
+                    if wake_diagnostic_only {
+                        continue;
+                    }
                     info!(%phrase, command, "OEM command spotter: local quick command");
                     recent_station_command = Some((command.to_string(), Instant::now()));
                     let _ = sender.emit(OvosMessage::new(
@@ -790,6 +797,36 @@ fn spawn_audio_loop(
                         utt.clear();
                         continue;
                     }
+                }
+
+                // Diagnostic mode keeps only wake-word feedback. It deliberately does
+                // not emit wake/utterance events, which would start chimes, thinking
+                // indicators, persona requests, or TTS output.
+                if wake_diagnostic_only {
+                    let (matched, exact, rest) = match_wake(&clean, &custom_wake);
+                    if matched {
+                        let (confirmed, wake_confidence) = if exact && rest.is_empty() {
+                            (true, confidence)
+                        } else {
+                            let (full_text, full_confidence) =
+                                vosk.decode_full_with_confidence(&utt);
+                            let full = normalize_ru(&full_text);
+                            let (full_matched, _, _) = match_wake(&full, &custom_wake);
+                            (full_matched, full_confidence.or(confidence))
+                        };
+                        if confirmed {
+                            let quality = wake_confidence
+                                .map(|score| {
+                                    format!("{}", (score * 100.0).round().clamp(0.0, 100.0) as u8)
+                                })
+                                .unwrap_or_else(|| "OK".into());
+                            trigger_light(&["ring", "green", "2"]);
+                            trigger_light(&["screen", "heard", quality.as_str(), "2"]);
+                            info!(%clean, confidence = ?wake_confidence, "wake diagnostic: wake word confirmed");
+                        }
+                    }
+                    utt.clear();
+                    continue;
                 }
 
                 // 2. While TTS is speaking, only barge-in stop or explicit wake interrupts
