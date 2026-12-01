@@ -80,10 +80,6 @@ pub fn save(city: &str, extras: &Json) -> Result<(), String> {
         .map_err(|_| "Не удалось сохранить настройки погоды".into())
 }
 
-pub fn is_query(phrase: &str) -> bool {
-    matches!(phrase, "погода" | "погода сегодня" | "какая погода" | "какая сейчас погода"
-        | "какая погода сегодня" | "расскажи погоду" | "скажи погоду" | "прогноз погоды")
-}
 
 pub fn forecast(cancel: Option<&dyn Fn() -> bool>) -> Result<String, String> {
     let config = read_config();

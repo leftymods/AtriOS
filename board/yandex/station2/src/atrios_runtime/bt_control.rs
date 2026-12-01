@@ -29,8 +29,6 @@ const PRE_MUTE_VOLUME_FILE: &str = "/var/lib/atrios/volume-before-mute";
 const BT_PAIRED_FILE: &str = "/var/lib/atrios/bt_paired";
 const BT_PAIR_UNTIL_FILE: &str = "/var/run/atrios-bt-pair-until";
 const BUTTONS_STATE_FILE: &str = "/var/run/atrios/buttons.json";
-const AI_CONFIG_FILE: &str = "/var/lib/atrios/ai.json";
-const AI_STATUS_FILE: &str = "/var/run/atrios/ai_status.json";
 const TIMERS_FILE: &str = "/var/run/atrios/timers.json";
 const ALARMS_FILE: &str = "/var/lib/atrios/alarms.json";
 const BT_ACTIVE_FILE: &str = "/var/run/atrios/bt_active";
@@ -308,83 +306,6 @@ pub(crate) fn set_system_volume(pct: i32) {
     });
 }
 
-fn get_ai_info() -> Json {
-    let mut enabled = false;
-    let mut server = "https://192.168.1.107:8090".to_string();
-    let mut wake_word = "Atri".to_string();
-    let mut mode = "remote".to_string();
-    let mut tts_voice = "anna".to_string();
-    let mut tts_emotion = "neutral".to_string();
-    if let Ok(txt) = fs::read_to_string(AI_CONFIG_FILE) {
-        if let Ok(j) = Json::parse(&txt) {
-            if let Some(b) = j.get("enabled").and_then(|v| v.as_bool()) { enabled = b; }
-            if let Some(s) = j.get_str("server") { server = s.into(); }
-            if let Some(s) = j.get_str("wake_word") { wake_word = s.into(); }
-            if let Some(s) = j.get_str("mode") { mode = s.into(); }
-            if let Some(s) = j.get_str("tts_voice") { tts_voice = s.into(); }
-            if let Some(s) = j.get_str("tts_emotion") { tts_emotion = s.into(); }
-        }
-    }
-    let mut state = if enabled { "idle" } else { "disabled" }.to_string();
-    let mut last_asr = String::new();
-    let mut last_answer = String::new();
-    let mut error = String::new();
-    if let Ok(txt) = fs::read_to_string(AI_STATUS_FILE) {
-        if let Ok(j) = Json::parse(&txt) {
-            if let Some(s) = j.get_str("state") { state = s.into(); }
-            if let Some(s) = j.get_str("last_asr") { last_asr = s.into(); }
-            if let Some(s) = j.get_str("last_answer") { last_answer = s.into(); }
-            if let Some(s) = j.get_str("error") { error = s.into(); }
-        }
-    }
-    obj(vec![
-        ("enabled", Json::Bool(enabled)),
-        ("server", Json::Str(server)),
-        ("wake_word", Json::Str(wake_word)),
-        ("mode", Json::Str(mode)),
-        ("tts_voice", Json::Str(tts_voice)),
-        ("tts_emotion", Json::Str(tts_emotion)),
-        ("voice_preferences", crate::atriai::voice_preferences_json()),
-        ("silero_vad", crate::silero_vad::status_json()),
-        ("ai_memory", crate::mini_brain::memory_status_json()),
-        ("state", Json::Str(state)),
-        ("last_asr", Json::Str(last_asr)),
-        ("last_answer", Json::Str(last_answer)),
-        ("error", Json::Str(error)),
-    ])
-}
-
-fn update_ai_json_fields(
-    path: &Path,
-    mode: Option<&str>,
-    tts_voice: Option<&str>,
-    tts_emotion: Option<&str>,
-) {
-    let mut map = fs::read_to_string(path)
-        .ok()
-        .and_then(|s| Json::parse(&s).ok())
-        .and_then(|j| match j {
-            Json::Obj(m) => Some(m),
-            _ => None,
-        })
-        .unwrap_or_default();
-    if let Some(m) = mode {
-        map.insert("mode".into(), Json::Str(m.into()));
-    }
-    if let Some(v) = tts_voice {
-        map.insert("tts_voice".into(), Json::Str(v.into()));
-    }
-    if let Some(e) = tts_emotion {
-        map.insert("tts_emotion".into(), Json::Str(e.into()));
-    }
-    if let Some(p) = path.parent() {
-        let _ = fs::create_dir_all(p);
-    }
-    let body = format!("{}
-", Json::Obj(map).to_string_pretty());
-    let _ = atomic_write_bytes(path, body.as_bytes(), 0o644, true);
-}
-
 pub(crate) fn valid_timezone_name(tz: &str) -> bool {
     !tz.is_empty()
         && tz.len() <= 64
@@ -631,7 +552,6 @@ fn build_status_payload() -> Json {
             obj(vec![("action_pressed", Json::Bool(ap)), ("mic_muted", Json::Bool(mm))]),
         ),
         ("screen_mode", Json::Str(get_screen_mode())),
-        ("ai", get_ai_info()),
         ("music_quality", Json::Str(crate::ymusic::music_quality().into())),
         ("room", Json::Str(fs::read_to_string(ROOM_FILE).unwrap_or_default().trim().to_string())),
         ("weather", crate::weather::settings()),
@@ -825,7 +745,7 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
         "set_ovos_plugin" => set_ovos_plugin(map, connection_id),
         "set_ovos_plugin_setting" => set_ovos_plugin_setting(map, connection_id),
         "get_relay_info" => {
-            let cfg = crate::atriai::load_config();
+            let cfg = crate::relay_config::load_config();
             let id_pub = crate::e2ee::ensure_station_identity_pub_b64().unwrap_or_default();
             Ok(obj(vec![
                 ("type", Json::Str("relay_info".into())),
@@ -835,6 +755,20 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
                 ("has_token", Json::Bool(!cfg.token.is_empty())),
                 ("e2ee_identity_pub", Json::Str(id_pub)),
             ]))
+        }
+        "set_relay_config" => {
+            let mut cfg = crate::relay_config::load_config();
+            if let Some(server) = map.get("gateway").and_then(Json::as_str) {
+                cfg.server = server.trim().trim_end_matches('/').to_string();
+            }
+            if let Some(token) = map.get("token").and_then(Json::as_str) {
+                cfg.token = token.trim().to_string();
+            }
+            if let Some(ca_file) = map.get("ca_file").and_then(Json::as_str) {
+                cfg.ca_file = ca_file.trim().to_string();
+            }
+            crate::relay_config::save_config(&cfg)?;
+            Ok(obj(vec![("type", Json::Str("relay_config_response".into())), ("success", Json::Bool(true))]))
         }
         "set_volume" | "volume" => {
             if let Some(v) = map.get("value").or_else(|| map.get("volume")).and_then(|x| x.as_i64()) {
@@ -1101,57 +1035,6 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
             crate::ymusic::set_music_quality(map.get("quality").and_then(Json::as_str).ok_or("Missing music quality")?)?;
             Ok(build_status_payload())
         }
-        "set_voice_preferences" => {
-            crate::atriai::set_voice_preferences(map.get("preferences").ok_or("Missing voice preferences")?)?;
-            Ok(build_status_payload())
-        }
-        "set_silero_vad" => {
-            let enabled = map.get("enabled").and_then(Json::as_bool).ok_or("Missing enabled boolean")?;
-            crate::silero_vad::set_enabled(enabled)?;
-            Ok(build_status_payload())
-        }
-        "clear_ai_memory" => {
-            let _ = crate::mini_brain::clear_all_memory();
-            Ok(build_status_payload())
-        }
-        "set_ai" => {
-            if let Some(srv) = map.get("server").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
-                let _ = Command::new("/usr/bin/atrios").args(["ai", "server", srv]).status();
-            }
-            if let Some(ww) = map.get("wake_word").and_then(|v| v.as_str()) {
-                let w = if ww.trim().is_empty() { "off" } else { ww.trim() };
-                let _ = Command::new("/usr/bin/atrios").args(["ai", "wake", w]).status();
-            }
-            let mode_opt = map
-                .get("mode")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| matches!(*s, "local" | "remote" | "hybrid"));
-            let voice_opt = map
-                .get("tts_voice")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && s.len() <= 64);
-            let emo_opt = map
-                .get("tts_emotion")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && s.len() <= 32);
-            if mode_opt.is_some() || voice_opt.is_some() || emo_opt.is_some() {
-                update_ai_json_fields(Path::new(AI_CONFIG_FILE), mode_opt, voice_opt, emo_opt);
-            }
-            if let Some(en) = map.get("enabled").and_then(|v| v.as_bool()) {
-                let _ = Command::new("/usr/bin/atrios")
-                    .args(["ai", if en { "enable" } else { "disable" }])
-                    .status();
-                let _ = Command::new("/etc/init.d/S80atriai")
-                    .arg(if en { "restart" } else { "stop" })
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn();
-            }
-            Ok(build_status_payload())
-        }
         "bt_pair" => {
             let secs = map.get("seconds").and_then(|v| v.as_i64()).unwrap_or(120).clamp(10, 300);
             set_bt_visibility("pair", Some(secs))
@@ -1180,7 +1063,6 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
                     .status();
                 let _ = fs::create_dir_all("/var/run/atrios");
                 let _ = fs::write(BT_ACTIVE_FILE, "0");
-                crate::atriai::send_bt_cmd("speaker_off");
             }
             Ok(obj(vec![
                 ("type", Json::Str("action_response".into())),
@@ -1867,7 +1749,7 @@ fn spawn_wifi_relay_worker() {
         let mut last_full_status = std::time::Instant::now() - Duration::from_secs(60);
         let mut cached_status = build_status_payload();
         loop {
-            let cfg = crate::atriai::load_config();
+            let cfg = crate::relay_config::load_config();
             let base = cfg.server.trim().trim_end_matches('/').to_string();
             let token = cfg.token.trim().to_string();
             let ca_owned = if cfg.ca_file.is_empty() { None } else { Some(cfg.ca_file.clone()) };
@@ -1900,9 +1782,6 @@ fn spawn_wifi_relay_worker() {
                 }
                 if let Some(Json::Obj(bt)) = pairs.get_mut("bluetooth") {
                     write_bt_privacy(bt);
-                }
-                if let Some(Json::Obj(ai)) = pairs.get_mut("ai") {
-                    ai.insert("voice_preferences".into(), crate::atriai::voice_preferences_json());
                 }
                 if let Some((_, Json::Obj(ref mut audio_pairs))) = pairs.iter_mut().find(|(k, _)| k.as_str() == "audio") {
                     if let Some(ve) = audio_pairs.iter_mut().find(|(k, _)| k.as_str() == "volume") {
@@ -2118,10 +1997,6 @@ mod tests {
         let ym = ym_resp.get("ymusic").expect("ymusic object present");
         assert!(ym.get_str("state").is_some());
         assert!(ym.get("logged_in").and_then(|v| v.as_bool()).is_some());
-        let ai = st.get("ai").expect("ai object present");
-        assert!(ai.get_str("mode").is_some());
-        assert!(ai.get_str("tts_voice").is_some());
-        assert!(ai.get_str("tts_emotion").is_some());
 
         assert!(valid_timezone_name("Europe/Moscow"));
         assert!(valid_timezone_name("UTC"));
@@ -2136,7 +2011,7 @@ mod tests {
     }
 
     #[test]
-    fn timers_alarms_and_ai_fields_persistence() {
+    fn timers_and_alarms_persistence() {
         let dir = std::env::temp_dir().join(format!("atrios-bt-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -2165,13 +2040,6 @@ mod tests {
         assert_eq!(loaded_a.len(), 1);
         assert_eq!(loaded_a[0].get("hour").and_then(|v| v.as_i64()), Some(7));
         assert_eq!(loaded_a[0].get("minute").and_then(|v| v.as_i64()), Some(30));
-
-        let aifile = dir.join("ai.json");
-        update_ai_json_fields(&aifile, Some("hybrid"), Some("serena"), Some("happy"));
-        let parsed = Json::parse(&fs::read_to_string(&aifile).unwrap()).unwrap();
-        assert_eq!(parsed.get_str("mode"), Some("hybrid"));
-        assert_eq!(parsed.get_str("tts_voice"), Some("serena"));
-        assert_eq!(parsed.get_str("tts_emotion"), Some("happy"));
 
         let _ = fs::remove_dir_all(&dir);
     }

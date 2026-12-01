@@ -15,10 +15,10 @@ use crate::json::{obj, Json};
 use crate::light::{fb_ring, RING_LEDS, RING_OVERRIDE_FILE};
 use crate::status::active_error;
 use crate::sys::{
-    atomic_write_bytes, close, format_local, ioctl, kill, makedev, mknod, mmap, munmap,
+    atomic_write_bytes, close, format_local, ioctl, makedev, mknod, mmap, munmap,
     now_unix_secs, poll, reboot, recv_or_read, socket, sync, tzset, InputEvent, PollFd, AF_INET,
     I2C_SLAVE_FORCE, MAP_SHARED, POLLIN, PROT_READ, PROT_WRITE, RB_AUTOBOOT, RB_POWER_OFF,
-    SIGUSR1, SIGUSR2, SIOCGIFFLAGS, SIOCSIFFLAGS, SOCK_DGRAM, WIFI_POWER_IOCTL,
+    SIOCGIFFLAGS, SIOCSIFFLAGS, SOCK_DGRAM, WIFI_POWER_IOCTL,
 };
 
 const CARD: &str = "AMLAUGESOUND";
@@ -308,32 +308,20 @@ fn enter_volume_ring_override() {
 
 fn exit_volume_ring_override() {
     let _ = fs::remove_file(RING_OVERRIDE_FILE);
-    let ai_active = fs::read_to_string("/var/run/atrios/ai_status.json")
-        .ok()
-        .and_then(|s| Json::parse(&s).ok())
-        .and_then(|j| j.get_str("state").map(|s| matches!(s, "thinking" | "speaking")))
-        .unwrap_or(false);
-    if let Ok(pid_str) = fs::read_to_string("/var/run/atrios/atriai.pid") {
-        if let Ok(pid) = pid_str.trim().parse::<i32>() {
-            unsafe { kill(pid, SIGUSR2) };
-        }
-    }
-    if !ai_active {
-        if let Ok(mode) = fs::read_to_string("/var/run/atrios/ring_mode") {
-            let m = mode.trim();
-            if matches!(m, "amber" | "amber_green") {
-                let _ = Command::new("/usr/bin/atrios")
-                    .args(["ring", m, "0"])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn();
-            } else if matches!(m, "rainbow" | "red" | "blue" | "green") {
-                let _ = Command::new("/usr/bin/atrios")
-                    .args(["ring", m])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn();
-            }
+    if let Ok(mode) = fs::read_to_string("/var/run/atrios/ring_mode") {
+        let m = mode.trim();
+        if matches!(m, "amber" | "amber_green") {
+            let _ = Command::new("/usr/bin/atrios")
+                .args(["ring", m, "0"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        } else if matches!(m, "rainbow" | "red" | "blue" | "green") {
+            let _ = Command::new("/usr/bin/atrios")
+                .args(["ring", m])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
         }
     }
 }
@@ -659,25 +647,11 @@ fn run_daemon() -> i32 {
                         };
                         write_buttons_state(false, mm);
                         if (now_unix - top_press_time) < 2.5 {
-                            let ai_enabled = fs::read_to_string("/var/lib/atrios/ai.json")
-                                .ok()
-                                .and_then(|s| Json::parse(&s).ok())
-                                .and_then(|j| j.get("enabled")?.as_bool())
-                                .unwrap_or(false);
-                            if ai_enabled {
-                                let _ = fs::write("/var/run/atrios/ai_trigger", format!("{now_unix}"));
-                                if let Ok(p) = fs::read_to_string("/var/run/atrios/atriai.pid") {
-                                    if let Ok(pid) = p.trim().parse::<i32>() {
-                                        unsafe { kill(pid, SIGUSR1) };
-                                    }
-                                }
-                            } else {
-                                let _ = Command::new("playerctl")
-                                    .arg("play-pause")
-                                    .stdout(Stdio::null())
-                                    .stderr(Stdio::null())
-                                    .spawn();
-                            }
+                            let _ = Command::new("playerctl")
+                                .arg("play-pause")
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .spawn();
                         }
                     }
                 }

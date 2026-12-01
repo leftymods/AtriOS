@@ -43,7 +43,6 @@ AtriOS - Yandex Station Max tools
     atrios reset                          Factory reset (double confirmation)
     atrios ota [status|check|download|update|install|rollback]
                                          Signed updates from GitHub Releases
-    atrios ai server https://host        HTTPS voice client (/asr, /chat, /tts)
     atrios info                           System info (fastfetch)
 EOT
 }
@@ -68,7 +67,6 @@ case "$c" in
   reset|factory-reset) exec /bin/sh $L/reset "$@" ;;
   ota|swupdate)       exec $L/ota "$@" ;;
   time|ntp)           exec $L/ntp "$@" ;;
-  ai|atriai)          exec $L/atriai "$@" ;;
   info|fetch|fastfetch) exec /bin/sh /usr/bin/fastfetch "$@" ;;
   ""|help|-h|--help)  usage ;;
   *) echo "atrios: unknown command '$c'"; echo; usage; exit 1 ;;

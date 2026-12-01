@@ -14,24 +14,10 @@ mod light;
 mod screend;
 #[path = "atrios_runtime/rotaryd.rs"]
 mod rotaryd;
-#[path = "atrios_runtime/local_stt.rs"]
-mod local_stt;
-#[path = "atrios_runtime/local_tts.rs"]
-mod local_tts;
-#[path = "atrios_runtime/npu.rs"]
-mod npu;
-#[path = "atrios_runtime/local_ai.rs"]
-mod local_ai;
-#[path = "atrios_runtime/mini_brain.rs"]
-mod mini_brain;
-#[path = "atrios_runtime/gigaam_asr.rs"]
-mod gigaam_asr;
-#[path = "atrios_runtime/silero_vad.rs"]
-mod silero_vad;
 #[path = "atrios_runtime/weather.rs"]
 mod weather;
-#[path = "atrios_runtime/atriai.rs"]
-mod atriai;
+#[path = "atrios_runtime/relay_config.rs"]
+mod relay_config;
 #[path = "atrios_runtime/bt_control.rs"]
 mod bt_control;
 #[path = "atrios_runtime/ota.rs"]
@@ -74,7 +60,6 @@ fn print_modules_json() {
     if !cfg!(atrios_no_light) { applets.push("light"); }
     if !cfg!(atrios_no_display) { applets.push("screend"); }
     if !cfg!(atrios_no_rotary) { applets.push("rotaryd"); }
-    if !cfg!(atrios_no_atriai) { applets.push("atriai"); }
     if !cfg!(atrios_no_bluetooth) {
         applets.extend_from_slice(&["bt-control", "bt-agent", "bt-volume-sync", "rtk-bt-bridge", "rtk-bt-init"]);
     }
@@ -98,7 +83,7 @@ fn main() {
             applet = first.as_str();
             rest = &rest[1..];
         } else {
-            eprintln!("Usage: atrios-runtime <modules|light|screend|rotaryd|atriai|bt-control|ota|ymusic|ntp|micprobe|bt-agent|bt-volume-sync|rtk-bt-bridge|rtk-bt-init|wifi-scan> [args]");
+            eprintln!("Usage: atrios-runtime <modules|light|screend|rotaryd|bt-control|ota|ymusic|ntp|micprobe|bt-agent|bt-volume-sync|rtk-bt-bridge|rtk-bt-init|wifi-scan> [args]");
             std::process::exit(1);
         }
     }
@@ -110,8 +95,6 @@ fn main() {
         "screend" => screend::run(rest),
         #[cfg(not(atrios_no_rotary))]
         "rotaryd" => rotaryd::run(rest),
-        #[cfg(not(atrios_no_atriai))]
-        "atriai" => atriai::run(rest),
         #[cfg(not(atrios_no_bluetooth))]
         "bt-control" => bt_control::run(rest),
         #[cfg(not(atrios_no_ota))]
@@ -154,37 +137,7 @@ mod tests {
         assert_eq!(ota::canonical_device_id("other-speaker"), "other-speaker");
     }
 
-    #[test]
-    fn smooth_stream_agc_avoids_quiet_noise_pumping() {
-        let mut prev = 0.0;
-        let mut env = 2400.0;
-        let quiet: Vec<u8> = (0..512).flat_map(|i| {
-            let s: i16 = if i % 2 == 0 { 90 } else { -90 };
-            s.to_le_bytes()
-        }).collect();
-        let out = local_stt::condition_stream_chunk(&quiet, &mut prev, &mut env);
-        let max_amp = out.chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs())
-            .max()
-            .unwrap_or(0);
-        // Must stay bounded (~5x max), never blasted by 8x per-chunk pumping
-        assert!(max_amp <= 700, "quiet chunk over-amplified: {max_amp}");
-    }
 
-    #[test]
-    fn wake_early_endpoint_fires_only_on_stable_standalone_wake() {
-        assert!(atriai::wake_early_endpoint_ready("а три", "Atri", 2, 64.0, false));
-        assert!(atriai::wake_early_endpoint_ready("арти", "Atri", 2, 96.0, true));
-        // Not ready before 2 stable chunks or before silence threshold
-        assert!(!atriai::wake_early_endpoint_ready("а три", "Atri", 1, 64.0, false));
-        assert!(!atriai::wake_early_endpoint_ready("а три", "Atri", 2, 32.0, false));
-        assert!(!atriai::wake_early_endpoint_ready("а три", "Atri", 2, 64.0, true));
-        // Must NOT cut off one-breath commands or trigger on distractors
-        assert!(!atriai::wake_early_endpoint_ready("а три сделай громче", "Atri", 3, 96.0, false));
-        assert!(!atriai::wake_early_endpoint_ready("атриум", "Atri", 3, 96.0, false));
-        assert!(!atriai::wake_early_endpoint_ready("утро", "Atri", 3, 96.0, false));
-        assert!(!atriai::wake_early_endpoint_ready("три", "Atri", 3, 96.0, false));
-    }
 
     #[test]
     fn json_roundtrip_and_escapes() {
@@ -194,182 +147,11 @@ mod tests {
         assert_eq!(j.get("n").and_then(|v| v.as_i64()), Some(42));
     }
 
-    #[test]
-    fn wake_word_boundaries() {
-        assert!(atriai::matches_wake_word("Atri, привет!", "Atri"));
-        assert!(atriai::matches_wake_word("эй атри, сделай громче", "Atri"));
-        assert!(atriai::matches_wake_word("а три сделай громче", "Atri"));
-        assert!(atriai::matches_wake_word("арти поставь таймер", "Atri"));
-        assert!(atriai::matches_wake_word("громче атри", "Atri"));
-        // Reject casual Russian phrases that caused false wakes
-        assert!(!atriai::matches_wake_word("три", "Atri"));
-        assert!(!atriai::matches_wake_word("три какая погода", "Atri"));
-        assert!(!atriai::matches_wake_word("на три", "Atri"));
-        assert!(!atriai::matches_wake_word("в три часа встретимся", "Atri"));
-        assert!(!atriai::matches_wake_word("по три рубля", "Atri"));
-        assert!(!atriai::matches_wake_word("за три дня", "Atri"));
-        assert!(!atriai::matches_wake_word("я сегодня а три часа был дома", "Atri"));
-        assert!(!atriai::matches_wake_word("утро доброе сегодня", "Atri"));
-        assert!(!atriai::matches_wake_word("отряд пошёл вперёд", "Atri"));
-        assert!(!atriai::matches_wake_word("смотри", "Atri"));
-        assert!(!atriai::matches_wake_word("atrium hello", "Atri"));
-        assert!(!atriai::matches_wake_word("атриум", "Atri"));
-        assert!(!atriai::matches_wake_word("эй, атриум", "Атри"));
-        assert!(!atriai::matches_wake_word("как найти атриум", "Atri"));
-        assert!(!atriai::matches_wake_word("а три ум", "Atri"));
-        assert!(!atriai::matches_wake_word("натрий", "Atri"));
-        assert!(!atriai::matches_wake_word("астры", "Atri"));
-        assert!(atriai::matches_wake_word("атриум", "атриум"));
-        assert!(!atriai::matches_wake_word("patriarch", "Atri"));
-        assert_eq!(atriai::strip_wake_word("Эй, Атри, громче", "Atri"), "громче");
-        assert_eq!(atriai::strip_wake_word("а три а три", "Atri"), "");
-        assert_eq!(atriai::strip_wake_word("атри атри как дела", "Atri"), "как дела");
-        assert_eq!(atriai::strip_wake_word("громче атри", "Atri"), "громче");
-    }
 
-    #[test]
-    fn voice_retry_preserves_wake_boundaries_and_command_pauses() {
-        assert!(atriai::should_retry_wake("", true));
-        assert!(atriai::should_retry_wake("три какая погода", false));
-        assert!(atriai::should_retry_wake("поставь таймер", true));
-        assert!(!atriai::should_retry_wake("атриум", true));
-        assert!(!atriai::should_retry_wake("а три ум", true));
-        assert!(!atriai::should_retry_wake("реклама", false));
-        assert_eq!(atriai::voice_endpoint_silence_ms(true, 500.0, false, 420.0), 96.0);
-        assert_eq!(atriai::voice_endpoint_silence_ms(false, 1800.0, false, 550.0), 320.0);
-    }
 
-    #[test]
-    fn immediate_stop_requires_a_command_boundary() {
-        for text in ["стоп", "Стоп!", "с топ", "Атри, стоп", "stop пожалуйста"] {
-            assert!(atriai::is_immediate_stop(text, "Atri"), "{text}");
-        }
-        for text in ["стопка", "скажи слово стоп", "нажми стоп", "стоп музыка играет"] {
-            assert!(!atriai::is_immediate_stop(text, "Atri"), "{text}");
-        }
-    }
 
-    #[test]
-    fn asr_wav_conditioning_pads_and_normalizes() {
-        // 100 ms soft 1000-amplitude speech (1600 samples) -> must gain normalize & pad >= 1.2s (38444B WAV)
-        let mut pcm = Vec::with_capacity(1600 * 2);
-        for i in 0..1600usize {
-            let s = if i % 2 == 0 { 1100i16 } else { -900i16 };
-            pcm.extend_from_slice(&s.to_le_bytes());
-        }
-        let wav = atriai::prepare_asr_wav(&pcm);
-        assert!(wav.starts_with(b"RIFF"));
-        assert!(wav.len() >= 44 + 14400 * 2);
-        // Leading 80ms (1280 samples) must be zero silence
-        assert!(wav[44..44 + 1280 * 2].iter().all(|&b| b == 0));
-        // Normalized peak should be lifted (> 3500)
-        let peak = wav[44 + 1280 * 2..]
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]).abs())
-            .max()
-            .unwrap_or(0);
-        assert!(peak >= 3500, "expected normalized peak >= 3500, got {peak}");
-    }
 
-    #[test]
-    fn voice_bt_volume_stop_and_barge_in() {
-        use atriai::{is_barge_in_stop, local_command, split_trailing_stop, DeviceCommand};
 
-        assert_eq!(
-            local_command("Атри включи блютуз", "Atri"),
-            Some(DeviceCommand::BluetoothOn)
-        );
-        assert_eq!(
-            local_command("включи режим блютуз", ""),
-            Some(DeviceCommand::BluetoothOn)
-        );
-        assert_eq!(
-            local_command("выключи блютуз", ""),
-            Some(DeviceCommand::BluetoothOff)
-        );
-        assert_eq!(
-            local_command("Атри отключи bluetooth", "Atri"),
-            Some(DeviceCommand::BluetoothOff)
-        );
-
-        assert_eq!(
-            local_command("Атри громкость на 30", "Atri"),
-            Some(DeviceCommand::VolumeSet(30))
-        );
-        assert_eq!(
-            local_command("сделай тише на 15", ""),
-            Some(DeviceCommand::VolumeDown(15))
-        );
-        assert_eq!(
-            local_command("погромче", ""),
-            Some(DeviceCommand::VolumeUp(10))
-        );
-        assert_eq!(
-            local_command("громкость двадцать пять", ""),
-            Some(DeviceCommand::VolumeSet(25))
-        );
-
-        assert_eq!(
-            split_trailing_stop("Атри какая погода стоп", "Atri"),
-            ("какая погода".to_string(), true)
-        );
-        assert_eq!(
-            split_trailing_stop("Атри какая погода", "Atri"),
-            ("какая погода".to_string(), false)
-        );
-
-        assert!(is_barge_in_stop("я работаю стоп", "Я работаю стабильно"));
-        assert!(is_barge_in_stop("замолчи пожалуйста", "Привет"));
-        assert!(is_barge_in_stop("завались", "Скорее всего"));
-        assert!(is_barge_in_stop("ну все стоп", "Привет"));
-        assert!(!is_barge_in_stop("я работаю стабильно", "Я работаю стабильно"));
-    }
-
-    #[test]
-    fn fuzzy_atri_and_extended_cancel_phrases() {
-        use atriai::{
-            is_cancel_phrase, matches_wake_word, split_trailing_stop, strip_wake_word,
-        };
-
-        assert!(matches_wake_word("адре", "Atri"));
-        assert!(matches_wake_word("эй адре какая погода", "Atri"));
-        assert!(!matches_wake_word("адрес сделай громкость десять", "Atri"));
-        assert!(!matches_wake_word("адрес", "Atri"));
-        assert!(!matches_wake_word("армия идёт", "Atri"));
-        assert!(!matches_wake_word("актриса играет", "Atri"));
-        assert!(matches_wake_word("одри привет", "Atri"));
-        assert!(!matches_wake_word("утром прохладно", "Atri"));
-        assert!(!matches_wake_word("внутри пусто", "Atri"));
-        assert_eq!(strip_wake_word("Эй адре громче", "Atri"), "громче");
-
-        assert!(is_cancel_phrase("завались"));
-        assert!(is_cancel_phrase("всё стоп"));
-        assert!(is_cancel_phrase("ладно хватит уже"));
-        assert!(is_cancel_phrase("не слушай"));
-        assert!(!is_cancel_phrase("расскажи про слово стоп"));
-
-        assert_eq!(
-            split_trailing_stop("всё стоп", "Atri"),
-            ("все стоп".to_string(), false)
-        );
-        assert_eq!(
-            split_trailing_stop("какая погода хватит", "Atri"),
-            ("какая погода".to_string(), true)
-        );
-
-        let c_wake = atriai::build_chime_pcm("wake", None);
-        let c_up_lo = atriai::build_chime_pcm("volume_up", Some(15));
-        let c_up_hi = atriai::build_chime_pcm("volume_up", Some(85));
-        let c_dn = atriai::build_chime_pcm("volume_down", Some(10));
-        let c_bt_on = atriai::build_chime_pcm("bt_on", None);
-        let c_bt_off = atriai::build_chime_pcm("bt_off", None);
-        let c_cancel = atriai::build_chime_pcm("cancel", None);
-        assert!(c_wake.len() > 4000 && c_bt_on.len() > 8000 && c_cancel.len() > 2000);
-        assert_ne!(c_up_lo, c_up_hi);
-        assert_ne!(c_up_lo, c_dn);
-        assert_ne!(c_bt_on, c_bt_off);
-        assert_ne!(c_wake, c_cancel);
-    }
 
     #[test]
     fn boot_eyes_collapse_completely_before_done() {
@@ -416,61 +198,7 @@ mod tests {
         assert_eq!(digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 
-    #[test]
-    fn wifi_up_prevents_false_wifi_error_on_server_unreachable() {
-        let msg = "Connect 192.168.1.107:8090: No route to host (os error 113)";
-        assert_eq!(status::classify_error_kind(msg, "server", true), "server");
-        assert_eq!(status::classify_error_kind(msg, "server", false), "network");
-        assert_eq!(status::classify_error_kind(msg, "update", true), "update");
-        assert_eq!(status::classify_error_kind("TLS handshake error", "server", true), "tls");
-    }
 
-    #[test]
-    fn local_ai_timers_alarms_and_device_intents() {
-        use local_ai::{
-            parse_local_intent, parse_russian_alarm_time, parse_russian_duration_secs, LocalIntent,
-        };
-
-        assert_eq!(parse_russian_duration_secs(&["на", "5", "минут"]), Some(300));
-        assert_eq!(parse_russian_duration_secs(&["тридцать", "секунд"]), Some(30));
-        assert_eq!(parse_russian_duration_secs(&["полчаса"]), Some(1800));
-        assert_eq!(parse_russian_duration_secs(&["один", "час", "двадцать", "минут"]), Some(4800));
-
-        assert_eq!(parse_russian_alarm_time(&["на", "7", "утра"]), Some((7, 0)));
-        assert_eq!(parse_russian_alarm_time(&["на", "семь", "вечера"]), Some((19, 0)));
-        assert_eq!(parse_russian_alarm_time(&["в", "восемь", "тридцать"]), Some((8, 30)));
-        assert_eq!(parse_russian_alarm_time(&["на", "полвосьмого"]), Some((7, 30)));
-        assert_eq!(parse_russian_alarm_time(&["на", "23:45"]), Some((23, 45)));
-
-        assert_eq!(
-            parse_local_intent("Атри поставь таймер на 5 минут", "Atri"),
-            Some(LocalIntent::SetTimer { secs: 300 })
-        );
-        assert_eq!(
-            parse_local_intent("Атри отмени таймер", "Atri"),
-            Some(LocalIntent::CancelTimers { target_secs: None, index: None, all: false })
-        );
-        assert_eq!(
-            parse_local_intent("Атри поставь будильник на 7 30", "Atri"),
-            Some(LocalIntent::SetAlarm { hour: 7, minute: 30 })
-        );
-        assert_eq!(
-            parse_local_intent("удали будильник", ""),
-            Some(LocalIntent::CancelAlarms)
-        );
-        assert_eq!(
-            parse_local_intent("сколько времени", ""),
-            Some(LocalIntent::QueryTime)
-        );
-        assert_eq!(
-            parse_local_intent("включи подсветку радуга", ""),
-            Some(LocalIntent::RingMode("rainbow".into()))
-        );
-        assert_eq!(
-            parse_local_intent("выключи подсветку", ""),
-            Some(LocalIntent::RingMode("off".into()))
-        );
-    }
 
     #[test]
     fn hardware_manifest_parses_custom_speaker_and_defaults() {
@@ -533,46 +261,6 @@ mod tests {
         assert!((10..=13).contains(&clk_bar));
     }
 
-    #[test]
-    fn multi_timer_show_pin_and_hide_intents() {
-        use local_ai::{parse_local_intent, LocalIntent};
-        assert_eq!(
-            parse_local_intent("Атри, какие таймеры есть", "Atri"),
-            Some(LocalIntent::QueryTimers)
-        );
-        assert_eq!(
-            parse_local_intent("Атри, покажи таймер на 20 минут", "Atri"),
-            Some(LocalIntent::ShowTimer { target_secs: Some(1200), index: None, pin: false })
-        );
-        assert_eq!(
-            parse_local_intent("Атри, покажи второй таймер и оставь на экране", "Atri"),
-            Some(LocalIntent::ShowTimer { target_secs: None, index: Some(1), pin: true })
-        );
-        assert_eq!(
-            parse_local_intent("Атри, оставь на экране", "Atri"),
-            Some(LocalIntent::ShowTimer { target_secs: None, index: None, pin: true })
-        );
-        assert_eq!(
-            parse_local_intent("Атри, убери таймер с экрана", "Atri"),
-            Some(LocalIntent::HideTimerDisplay)
-        );
-        assert_eq!(
-            parse_local_intent("Атри, отмени таймер", "Atri"),
-            Some(LocalIntent::CancelTimers { target_secs: None, index: None, all: false })
-        );
-        assert_eq!(
-            parse_local_intent("Атри, удали таймер на 20 минут", "Atri"),
-            Some(LocalIntent::CancelTimers { target_secs: Some(1200), index: None, all: false })
-        );
-        assert_eq!(
-            parse_local_intent("Атри, удали второй таймер", "Atri"),
-            Some(LocalIntent::CancelTimers { target_secs: None, index: Some(1), all: false })
-        );
-        assert_eq!(
-            parse_local_intent("Атри, удали все таймеры", "Atri"),
-            Some(LocalIntent::CancelTimers { target_secs: None, index: None, all: true })
-        );
-    }
 
     #[test]
     fn hardware_identity_deterministic_and_unique_across_macs() {
