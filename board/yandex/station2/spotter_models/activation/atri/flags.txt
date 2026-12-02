@@ -3,7 +3,7 @@ am-type nnet
 cmn-latency 50
 cmn-window 600
 commands 1
-dither 0.1
+dither 0.005
 feat-frontend log-mel-fbank
 feat-pipeline 
 frame-shift 10
@@ -18,8 +18,8 @@ sample-rate 16000
 skip-rate 1
 spotter-type chen14
 string-representations атри
-subthresholds 0.85
-thresholds 0.93
+subthresholds 0.66
+thresholds 0.76
 use-vad false
 version ru-RU-atrios-atri-v2
 w-max 60

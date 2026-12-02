@@ -1101,12 +1101,12 @@ int main(int argc, char **argv) {
 
             /* Keep whispered speech above the quantization/noise floor after
              * AEC, but NEVER boost residual speaker music when ref_active is on! */
-            float agc_gate = fmaxf(g_noise_env * 1.55f, 70.0f);
+            float agc_gate = fmaxf(g_noise_env * 1.35f, 22.0f);
             if (!blk_ref_active && g_sig_env > agc_gate) {
-                float agc_tgt = 2800.0f / g_sig_env;
+                float agc_tgt = 3400.0f / g_sig_env;
                 if (agc_tgt < 1.0f) agc_tgt = 1.0f;
-                if (agc_tgt > 4.0f) agc_tgt = 4.0f;
-                float rate = (agc_tgt < g_agc_gain) ? 0.04f : 0.008f;
+                if (agc_tgt > 6.5f) agc_tgt = 6.5f;
+                float rate = (agc_tgt < g_agc_gain) ? 0.04f : 0.025f;
                 g_agc_gain += rate * (agc_tgt - g_agc_gain);
             } else {
                 g_agc_gain += 0.04f * (1.0f - g_agc_gain);
