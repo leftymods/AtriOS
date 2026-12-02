@@ -1,0 +1,27 @@
+am-batch-size 6
+am-type nnet
+cmn-latency 50
+cmn-window 600
+commands 1
+dither 0.1
+feat-frontend log-mel-fbank
+feat-pipeline 
+frame-shift 10
+frame-size 25
+hit-at-peak subhit
+mel-num-bins 40
+metric geometric
+need-priors false
+new-unhandled-nbytes true
+nnet-representation float
+sample-rate 16000
+skip-rate 1
+spotter-type chen14
+string-representations атри
+subthresholds 0.85
+thresholds 0.93
+use-vad false
+version ru-RU-atrios-atri-v2
+w-max 60
+w-smooth 8
+zeroing-confidence-buffer-after-hit false

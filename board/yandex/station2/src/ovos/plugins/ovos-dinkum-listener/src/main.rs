@@ -709,7 +709,7 @@ fn spawn_audio_loop(
             let custom_wake = settings
                 .get("wake_word")
                 .and_then(|v| v.as_str())
-                .unwrap_or("алиса")
+                .unwrap_or("атри")
                 .to_string();
             let whisper_enabled = settings
                 .get("whisper_enabled")

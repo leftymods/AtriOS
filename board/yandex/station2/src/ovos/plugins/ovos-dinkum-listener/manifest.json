@@ -40,7 +40,7 @@
       "label": "Слово активации",
       "description": "Слово активации для OEM spotter (для Атри нужна модель в activation/atri).",
       "kind": "choice",
-      "default": "алиса",
+      "default": "атри",
       "choices": [
         {
           "value": "атри",

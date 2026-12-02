@@ -43,7 +43,7 @@ for file in acoustic_model.nnet flags.txt words.txt; do
   [ -s "$SOURCE_MODEL/$file" ] || { echo "Error: missing command model asset: $SOURCE_MODEL/$file" >&2; exit 1; }
   install -m 644 "$SOURCE_MODEL/$file" "$DEST_MODEL/$file"
 done
-for model in alisa; do
+for model in alisa atri; do
   [ -s "$SOURCE_WAKE_MODELS/$model/acoustic_model.nnet" ] || { echo "Error: missing OEM wake model: $SOURCE_WAKE_MODELS/$model" >&2; exit 1; }
   install -d "$DEST_WAKE_MODELS/$model"
   cp -a "$SOURCE_WAKE_MODELS/$model/." "$DEST_WAKE_MODELS/$model/"
