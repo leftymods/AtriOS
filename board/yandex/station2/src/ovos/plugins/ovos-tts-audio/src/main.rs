@@ -43,10 +43,16 @@ pub fn scale_wav_pcm(wav: &mut [u8], gain: f32) {
 
 fn set_visual_state(ring_args: &[&str], screen_args: &[&str], mode: &str) {
     let _ = std::fs::create_dir_all("/var/run/atrios");
-    let _ = std::fs::write("/var/run/atrios/screen_mode", mode);
+    let _ = std::fs::write("/var/run/atrios/screen_mode", format!("{mode}\n"));
+    let _ = Command::new("/usr/bin/pkill")
+        .args(["-f", "light screen"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
     // Kill any lingering long-running `light ring <anim>` child before switching ring state
     let _ = Command::new("/usr/bin/pkill")
-        .args(["-f", "/usr/lib/atrios/light ring"])
+        .args(["-f", "light ring"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

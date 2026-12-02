@@ -598,7 +598,7 @@ fn trigger_light(args: &[&str]) {
     let _ = std::fs::create_dir_all("/var/run/atrios");
     if args.first() == Some(&"ring") {
         let _ = Command::new("/usr/bin/pkill")
-            .args(["-f", "/usr/lib/atrios/light ring"])
+            .args(["-f", "light ring"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -612,27 +612,27 @@ fn trigger_light(args: &[&str]) {
                 .status();
             return;
         }
-    }
-    if args.first() == Some(&"screen") {
-        let mode = match args.get(1).copied() {
-            Some("clock") => "clock",
-            Some("heard") => "wake_quality",
-            _ => "ai",
-        };
-        let _ = std::fs::write("/var/run/atrios/screen_mode", mode);
+    } else if args.first() == Some(&"screen") {
         let _ = Command::new("/usr/bin/pkill")
-            .args(["-f", "/usr/lib/atrios/light screen"])
+            .args(["-f", "light screen"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
-        let _ = Command::new("/usr/lib/atrios/light")
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        return;
+        if args.get(1) == Some(&"clock") {
+            let _ = std::fs::write("/var/run/atrios/screen_mode", "clock
+");
+            let _ = Command::new("/usr/lib/atrios/light")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            return;
+        } else if args.get(1) == Some(&"eyes") {
+            let _ = std::fs::write("/var/run/atrios/screen_mode", "ai
+");
+        }
     }
     let _ = Command::new("/usr/lib/atrios/light")
         .args(args)
@@ -641,7 +641,6 @@ fn trigger_light(args: &[&str]) {
         .stderr(Stdio::null())
         .spawn();
 }
-
 fn music_active() -> bool {
     std::fs::read_to_string("/var/run/atrios/ymusic-playing")
         .map(|s| s.trim() == "1")

@@ -15,8 +15,15 @@ struct IntentRouterPlugin {
 }
 
 fn reset_visual_to_clock() {
+    let _ = std::fs::write("/var/run/atrios/screen_mode", "clock\n");
     let _ = Command::new("/usr/bin/pkill")
-        .args(["-f", "/usr/lib/atrios/light ring"])
+        .args(["-f", "light ring"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = Command::new("/usr/bin/pkill")
+        .args(["-f", "light screen"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -36,32 +43,52 @@ fn reset_visual_to_clock() {
 }
 
 fn adjust_volume(delta: i32) {
-    let cur = std::fs::read_to_string("/var/lib/atrios/volume")
-        .ok()
-        .and_then(|s| s.trim().parse::<i32>().ok())
-        .unwrap_or(50);
-    let next = (cur + delta).clamp(5, 100);
-    let next_str = next.to_string();
-    let _ = Command::new("/usr/lib/atrios/audio")
-        .args(["volume", &next_str])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let _ = Command::new("/usr/lib/atrios/light")
-        .args(["ring", "volume", &next_str])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    let _ = Command::new("/usr/lib/atrios/light")
-        .args(["screen", "clock"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-}
+    use std::sync::atomic::AtomicU64;
+    static LAST_VOL_MS: AtomicU64 = AtomicU64::new(0);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let prev = LAST_VOL_MS.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(prev) < 600 {
+        return;
+    }
+    LAST_VOL_MS.store(now_ms, Ordering::Relaxed);
 
+    std::thread::spawn(move || {
+        let cur = std::fs::read_to_string("/var/lib/atrios/volume")
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+            .unwrap_or(50);
+        let next = (cur + delta).clamp(5, 100);
+        let next_str = next.to_string();
+        let _ = std::fs::write("/var/run/atrios/screen_mode", "clock\n");
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", "light screen"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", "light ring"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = Command::new("/usr/lib/atrios/audio")
+            .args(["volume", &next_str])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = Command::new("/usr/lib/atrios/light")
+            .args(["screen", "clock"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    });
+}
 fn control_ymusic(arg: &str) {
     let _ = Command::new("/usr/lib/atrios/ymusic")
         .arg(arg)

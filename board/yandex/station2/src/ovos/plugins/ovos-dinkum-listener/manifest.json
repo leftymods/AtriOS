@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "id": "ovos-dinkum-listener",
-  "name": "Atri Listener (OEM Wake Spotter + AEC + VAD + Vosk STT)",
-  "version": "0.1.0",
+  "name": "Атри Голосовой движок (OEM Споттер + Яндекс VQE)",
+  "version": "0.2.0",
   "api_version": 1,
   "binary": "ovos-dinkum-listener",
   "capabilities": [
@@ -15,42 +15,42 @@
   "default_enabled": true,
   "settings": [
     {
-      "key": "wake_diagnostic_only",
-      "label": "Только диагностика слова активации",
-      "description": "Показывать зелёное кольцо при срабатывании OEM spotter, не запуская диалог.",
-      "kind": "boolean",
-      "default": false
-    },
-    {
-      "key": "whisper_enabled",
-      "label": "Распознавать шёпот",
-      "description": "Учитывать тихую и шёпотную речь при локальном распознавании.",
-      "kind": "boolean",
-      "default": true
-    },
-    {
-      "key": "station_command_spotter_enabled",
-      "label": "Командный spotter станции",
-      "description": "Потоковое распознавание коротких команд оригинальной моделью колонки без ожидания конца фразы.",
-      "kind": "boolean",
-      "default": true
-    },
-    {
       "key": "wake_word",
       "label": "Слово активации",
-      "description": "Слово активации для OEM spotter (для Атри нужна модель в activation/atri).",
+      "description": "Дообученная OEM-модель «Атри» (с поддержкой шёпота) или оригинальная «Алиса».",
       "kind": "choice",
       "default": "атри",
       "choices": [
         {
           "value": "атри",
-          "label": "Атри"
+          "label": "Атри (OEM v5)"
         },
         {
           "value": "алиса",
-          "label": "Алиса"
+          "label": "Алиса (OEM)"
         }
       ]
+    },
+    {
+      "key": "whisper_enabled",
+      "label": "Распознавать шёпот",
+      "description": "Повышенная чувствительность к тихой и шёпотной речи через Яндекс VQE.",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "station_command_spotter_enabled",
+      "label": "Быстрые команды без задержки",
+      "description": "Мгновенное распознавание коротких команд (громче, тише, стоп, пауза, дальше) через OEM spotter.",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "wake_diagnostic_only",
+      "label": "Режим отладки активации",
+      "description": "Только зелёное кольцо при срабатывании споттера без запуска диалога OVOS.",
+      "kind": "boolean",
+      "default": false
     }
   ]
 }
