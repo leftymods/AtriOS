@@ -2,8 +2,11 @@ package com.leftymods.atrios.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,18 +14,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BluetoothSearching
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -32,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -43,10 +51,27 @@ import com.leftymods.atrios.model.SavedSpeaker
 import com.leftymods.atrios.ui.theme.AppPalette
 import com.leftymods.atrios.ui.theme.TypeUI
 
+private const val UNASSIGNED_ROOM = "Без комнаты"
+
 private sealed interface HomeDeviceSlot {
     data class Saved(val speaker: SavedSpeaker) : HomeDeviceSlot
     data object ActiveVirtual : HomeDeviceSlot
 }
+
+private data class HomeDeviceItem(
+    val key: String,
+    val slot: HomeDeviceSlot,
+    val title: String,
+    val room: String,
+    val isOnline: Boolean,
+    val isConnectingThis: Boolean,
+    val statusText: String
+)
+
+private data class HomeRoomSection(
+    val roomName: String,
+    val rows: List<List<HomeDeviceItem>>
+)
 
 @Composable
 fun AtriHomeHubScreen(
@@ -70,189 +95,493 @@ fun AtriHomeHubScreen(
         savedSpeakers.distinctBy { it.mac.trim().uppercase() }
     }
     val showActiveVirtual = dedupedSpeakers.isEmpty() && connectedMac != null
+    val cleanActiveRoom = activeSpeakerRoom.trim()
 
-    val deviceRows = remember(dedupedSpeakers, showActiveVirtual) {
-        when {
-            showActiveVirtual -> listOf(listOf(HomeDeviceSlot.ActiveVirtual))
-            dedupedSpeakers.isEmpty() -> emptyList()
-            else -> dedupedSpeakers.map<SavedSpeaker, HomeDeviceSlot> { HomeDeviceSlot.Saved(it) }.chunked(2)
-        }
-    }
-
-    val headerSubtitle = when {
-        connectedMac != null -> "Подключена: ${activeSpeakerName.ifBlank { "Яндекс Станция" }}"
-        isConnecting -> "Ищем колонку…"
-        dedupedSpeakers.isNotEmpty() -> "Выберите колонку для управления"
-        else -> "Нажмите +, чтобы добавить колонку"
-    }
-
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 110.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    val deviceItems = remember(
+        dedupedSpeakers,
+        showActiveVirtual,
+        connectedMac,
+        connectingMac,
+        isConnecting,
+        activeSpeakerName,
+        cleanActiveRoom,
+        activeSpeakerVolume,
+        activeSpeakerPlaying
     ) {
-        item(key = "home_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Мой дом",
-                        color = TypeUI.TextPrimary,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (connectedMac != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF4ADE80))
-                            )
-                        }
-                        Text(
-                            text = headerSubtitle,
-                            color = if (connectedMac != null) TypeUI.TextPrimary.copy(alpha = 0.85f) else TypeUI.TextSecondary,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+        when {
+            showActiveVirtual -> {
+                val statusText = if (activeSpeakerPlaying) {
+                    "Играет • $activeSpeakerVolume%"
+                } else {
+                    "В сети • $activeSpeakerVolume%"
                 }
-                HomeHeaderIconButton(
-                    icon = Icons.Rounded.Add,
-                    contentDescription = "Добавить колонку",
-                    palette = palette,
-                    onClick = onOpenAddSpeaker
+                listOf(
+                    HomeDeviceItem(
+                        key = "active_virtual",
+                        slot = HomeDeviceSlot.ActiveVirtual,
+                        title = activeSpeakerName.ifBlank { "AtriStation" },
+                        room = cleanActiveRoom.ifBlank { UNASSIGNED_ROOM },
+                        isOnline = true,
+                        isConnectingThis = false,
+                        statusText = statusText
+                    )
+                )
+            }
+
+            dedupedSpeakers.isEmpty() -> emptyList()
+
+            else -> dedupedSpeakers.mapIndexed { idx, speaker ->
+                val isOnline = connectedMac != null && (
+                    speaker.mac.equals(connectedMac, ignoreCase = true) ||
+                        (connectedMac == "__active__" && idx == 0)
+                    )
+                val isConnectingThis = !isOnline && isConnecting &&
+                    connectingMac != null &&
+                    speaker.mac.equals(connectingMac, ignoreCase = true)
+                val statusText = when {
+                    isOnline && activeSpeakerPlaying -> "Играет • $activeSpeakerVolume%"
+                    isOnline -> "В сети • $activeSpeakerVolume%"
+                    isConnectingThis -> "Подключение…"
+                    else -> "Не в сети"
+                }
+                val room = if (isOnline && cleanActiveRoom.isNotBlank()) {
+                    cleanActiveRoom
+                } else {
+                    UNASSIGNED_ROOM
+                }
+                HomeDeviceItem(
+                    key = "saved_${speaker.mac.trim().uppercase()}",
+                    slot = HomeDeviceSlot.Saved(speaker),
+                    title = speaker.name.ifBlank { "AtriStation" },
+                    room = room,
+                    isOnline = isOnline,
+                    isConnectingThis = isConnectingThis,
+                    statusText = statusText
                 )
             }
         }
+    }
 
-        item(key = "home_devices_title") {
-            AtriSectionTitle(text = "Устройства")
-        }
+    val roomSections = remember(deviceItems) {
+        deviceItems
+            .groupBy { it.room }
+            .entries
+            .sortedWith(
+                compareBy<Map.Entry<String, List<HomeDeviceItem>>> { it.key != UNASSIGNED_ROOM }
+                    .thenBy { it.key.lowercase() }
+            )
+            .map { (roomName, items) ->
+                HomeRoomSection(
+                    roomName = roomName,
+                    rows = items.chunked(2)
+                )
+            }
+    }
 
-        if (dedupedSpeakers.isEmpty() && connectedMac == null) {
-            item(key = "home_devices_empty") {
-                AtriSurfaceCard(
-                    containerColor = palette.cardBg,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp)
+    val totalCount = deviceItems.size
+    val onlineCount = remember(deviceItems) { deviceItems.count { it.isOnline } }
+    val offlineCount = (totalCount - onlineCount).coerceAtLeast(0)
+    val namedRoomCount = remember(roomSections) {
+        roomSections.count { it.roomName != UNASSIGNED_ROOM }
+    }
+
+    val heroSubtitle = when {
+        connectedMac != null && activeSpeakerPlaying && activeSpeakerTrack.isNotBlank() ->
+            "Играет · $activeSpeakerTrack"
+        connectedMac != null ->
+            activeSpeakerName.ifBlank { "AtriStation" }
+        isConnecting ->
+            "Поиск колонки…"
+        totalCount > 0 ->
+            "Умный дом · $totalCount ${pluralizeDevice(totalCount)}"
+        else ->
+            "Умная акустика"
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(TypeUI.SurfaceBackdrop)
+    ) {
+        val minSheetHeight = (maxHeight - 138.dp).coerceAtLeast(360.dp)
+
+        // Subtle top ambient gradient backdrop
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(240.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            palette.aura1.copy(alpha = 0.24f),
+                            palette.aura2.copy(alpha = 0.09f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+        ) {
+            // Compact AtriOS Speaker Hero Strip
+            HomeHeroStrip(
+                palette = palette,
+                subtitle = heroSubtitle,
+                isOnline = connectedMac != null,
+                isPlaying = connectedMac != null && activeSpeakerPlaying,
+                onClick = if (connectedMac != null) onOpenActiveSpeaker else null
+            )
+
+            // Rounded 24.dp top-corner dark sheet
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = minSheetHeight),
+                shape = RoundedCornerShape(
+                    topStart = TypeUI.RadiusSheet,
+                    topEnd = TypeUI.RadiusSheet
+                ),
+                color = palette.surfaceBg
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 20.dp,
+                            bottom = 112.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    Column(
+                    // Sheet Header: "Мой дом" + single "+" circular button
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        AtriIconBadge(
-                            icon = Icons.Rounded.Speaker,
-                            tint = palette.accent,
-                            size = 48.dp,
-                            iconSize = 24.dp
-                        )
                         Text(
-                            text = "Нет добавленных колонок",
+                            text = "Мой дом",
                             color = TypeUI.TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = "Подключите Станцию по Bluetooth или через интернет, чтобы управлять ею из приложения.",
-                            color = TypeUI.TextSecondary,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        AtriPillButton(
-                            text = "Добавить колонку",
-                            accentColor = palette.accent,
+                        HomeHeaderIconButton(
+                            icon = Icons.Rounded.Add,
+                            contentDescription = "Добавить колонку",
+                            palette = palette,
                             onClick = onOpenAddSpeaker
                         )
                     }
+
+                    // Compact horizontal live status pills
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        when {
+                            onlineCount > 0 -> {
+                                HomeStatusChip(
+                                    icon = Icons.Rounded.Wifi,
+                                    iconTint = Color(0xFF4ADE80),
+                                    title = "В сети • $onlineCount",
+                                    subtitle = if (activeSpeakerPlaying) "Играет" else "${onlineCount} ${pluralizeDevice(onlineCount)}",
+                                    palette = palette
+                                )
+                            }
+
+                            isConnecting -> {
+                                HomeStatusChip(
+                                    icon = null,
+                                    iconTint = palette.accent,
+                                    title = "Подключение…",
+                                    subtitle = "Поиск колонки",
+                                    palette = palette,
+                                    showSpinner = true
+                                )
+                            }
+
+                            else -> {
+                                HomeStatusChip(
+                                    icon = Icons.Rounded.WifiOff,
+                                    iconTint = TypeUI.Destructive,
+                                    title = "Не в сети • $offlineCount",
+                                    subtitle = if (totalCount == 0) "Нет устройств" else "$offlineCount ${pluralizeDevice(offlineCount)}",
+                                    palette = palette
+                                )
+                            }
+                        }
+
+                        HomeStatusChip(
+                            icon = Icons.Rounded.Speaker,
+                            iconTint = palette.accent,
+                            title = "Колонки • $totalCount",
+                            subtitle = if (namedRoomCount > 0) {
+                                "$namedRoomCount комн."
+                            } else {
+                                "AtriOS"
+                            },
+                            palette = palette
+                        )
+                    }
+
+                    // Room-grouped device sections or empty state
+                    if (deviceItems.isEmpty()) {
+                        AtriSurfaceCard(
+                            containerColor = palette.cardBg,
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AtriIconBadge(
+                                    icon = Icons.Rounded.Speaker,
+                                    tint = palette.accent,
+                                    size = 48.dp,
+                                    iconSize = 24.dp
+                                )
+                                Text(
+                                    text = "Нет добавленных колонок",
+                                    color = TypeUI.TextPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "Подключите Станцию по Bluetooth или через интернет, чтобы управлять ею из приложения.",
+                                    color = TypeUI.TextSecondary,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                AtriPillButton(
+                                    text = "Добавить колонку",
+                                    accentColor = palette.accent,
+                                    onClick = onOpenAddSpeaker
+                                )
+                            }
+                        }
+                    } else {
+                        roomSections.forEach { section ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = section.roomName,
+                                    color = TypeUI.TextPrimary,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.2).sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+
+                                section.rows.forEach { row ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        row.forEach { item ->
+                                            HomeSpeakerCard(
+                                                title = item.title,
+                                                statusText = item.statusText,
+                                                isOnline = item.isOnline,
+                                                isConnectingThis = item.isConnectingThis,
+                                                palette = palette,
+                                                onCardClick = {
+                                                    when (val slot = item.slot) {
+                                                        is HomeDeviceSlot.Saved -> onOpenSpeaker(slot.speaker)
+                                                        HomeDeviceSlot.ActiveVirtual -> onOpenActiveSpeaker()
+                                                    }
+                                                },
+                                                onActionClick = {
+                                                    when (val slot = item.slot) {
+                                                        is HomeDeviceSlot.Saved -> onToggleConnectSpeaker(slot.speaker)
+                                                        HomeDeviceSlot.ActiveVirtual -> onOpenActiveSpeaker()
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (row.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        } else {
-            items(
-                items = deviceRows,
-                key = { row ->
-                    row.joinToString("_") { slot ->
-                        when (slot) {
-                            is HomeDeviceSlot.Saved -> "saved_${slot.speaker.mac.trim().uppercase()}"
-                            HomeDeviceSlot.ActiveVirtual -> "active_virtual"
-                        }
-                    }
+        }
+    }
+}
+
+@Composable
+private fun HomeHeroStrip(
+    palette: AppPalette,
+    subtitle: String,
+    isOnline: Boolean,
+    isPlaying: Boolean,
+    onClick: (() -> Unit)?
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Sculpted AtriOS speaker silhouette badge with subtle accent ring
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            palette.cardHighBg,
+                            palette.cardBg
+                        )
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = if (isOnline) 0.28f else 0.14f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+            // Top LED ring accent mimicking a smart speaker
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 7.dp)
+                    .width(24.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(TypeUI.RadiusPill))
+                    .background(
+                        if (isOnline) palette.accent else TypeUI.TextSecondary.copy(alpha = 0.45f)
+                    )
+            )
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.Speaker,
+                contentDescription = null,
+                tint = if (isOnline) TypeUI.TextPrimary else TypeUI.TextSecondary,
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .size(26.dp)
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = "AtriOS",
+                color = TypeUI.TextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isOnline) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF4ADE80))
+                    )
                 }
-            ) { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    row.forEach { slot ->
-                        when (slot) {
-                            is HomeDeviceSlot.Saved -> {
-                                val speaker = slot.speaker
-                                val isOnline = connectedMac != null && (
-                                    speaker.mac.equals(connectedMac, ignoreCase = true) ||
-                                        (connectedMac == "__active__" && dedupedSpeakers.firstOrNull()?.mac.equals(speaker.mac, ignoreCase = true))
-                                    )
-                                val isConnectingThis = isConnecting &&
-                                    connectingMac != null &&
-                                    speaker.mac.equals(connectingMac, ignoreCase = true)
+                Text(
+                    text = subtitle,
+                    color = if (isOnline) TypeUI.TextPrimary.copy(alpha = 0.85f) else TypeUI.TextSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
 
-                                val statusText = when {
-                                    isOnline && activeSpeakerPlaying -> "Играет • $activeSpeakerVolume%"
-                                    isOnline -> "В сети • $activeSpeakerVolume%"
-                                    isConnectingThis -> "Ищем колонку…"
-                                    else -> "Нажмите, чтобы подключить"
-                                }
-
-                                HomeSpeakerCard(
-                                    title = speaker.name.ifBlank { "Яндекс Станция" },
-                                    statusText = statusText,
-                                    isOnline = isOnline,
-                                    isConnectingThis = isConnectingThis,
-                                    palette = palette,
-                                    onCardClick = { onOpenSpeaker(speaker) },
-                                    onActionClick = { onToggleConnectSpeaker(speaker) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            HomeDeviceSlot.ActiveVirtual -> {
-                                val statusText = when {
-                                    activeSpeakerPlaying -> "Играет • $activeSpeakerVolume%"
-                                    else -> "В сети • $activeSpeakerVolume%"
-                                }
-                                HomeSpeakerCard(
-                                    title = activeSpeakerName.ifBlank { "Яндекс Станция" },
-                                    statusText = statusText,
-                                    isOnline = true,
-                                    isConnectingThis = false,
-                                    palette = palette,
-                                    onCardClick = onOpenActiveSpeaker,
-                                    onActionClick = onOpenActiveSpeaker,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                    if (row.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
+@Composable
+private fun HomeStatusChip(
+    icon: ImageVector?,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    palette: AppPalette,
+    showSpinner: Boolean = false
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.cardBg,
+        border = BorderStroke(1.dp, TypeUI.Hairline)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (showSpinner) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = iconTint
+                )
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    color = TypeUI.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    color = TypeUI.TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -299,18 +628,18 @@ private fun HomeSpeakerCard(
 ) {
     Surface(
         onClick = onCardClick,
-        modifier = modifier.height(160.dp),
-        shape = RoundedCornerShape(22.dp),
+        modifier = modifier.height(148.dp),
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
         color = if (isOnline) palette.cardHighBg else palette.cardBg,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isOnline) palette.accent.copy(alpha = 0.5f) else TypeUI.Hairline
+            color = if (isOnline) palette.accent.copy(alpha = 0.45f) else TypeUI.Hairline
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -321,13 +650,13 @@ private fun HomeSpeakerCard(
                 AtriIconBadge(
                     icon = Icons.Rounded.Speaker,
                     tint = if (isOnline) palette.accent else TypeUI.TextSecondary,
-                    size = 42.dp,
-                    iconSize = 22.dp
+                    size = 40.dp,
+                    iconSize = 21.dp
                 )
                 when {
                     isConnectingThis -> {
                         Surface(
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(34.dp),
                             shape = CircleShape,
                             color = palette.accent.copy(alpha = 0.14f)
                         ) {
@@ -336,7 +665,7 @@ private fun HomeSpeakerCard(
                                 contentAlignment = Alignment.Center
                             ) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(15.dp),
                                     strokeWidth = 2.dp,
                                     color = palette.accent
                                 )
@@ -347,9 +676,9 @@ private fun HomeSpeakerCard(
                     isOnline -> {
                         Surface(
                             onClick = onActionClick,
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(34.dp),
                             shape = CircleShape,
-                            color = palette.accent.copy(alpha = 0.18f)
+                            color = Color(0xFF4ADE80).copy(alpha = 0.16f)
                         ) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -358,7 +687,7 @@ private fun HomeSpeakerCard(
                                 Icon(
                                     imageVector = Icons.Rounded.PowerSettingsNew,
                                     contentDescription = "Отключить колонку",
-                                    tint = palette.accent,
+                                    tint = Color(0xFF4ADE80),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -368,19 +697,18 @@ private fun HomeSpeakerCard(
                     else -> {
                         Surface(
                             onClick = onActionClick,
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(34.dp),
                             shape = CircleShape,
-                            color = palette.cardHighBg,
-                            border = BorderStroke(1.dp, TypeUI.Hairline)
+                            color = TypeUI.Destructive.copy(alpha = 0.12f)
                         ) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.BluetoothSearching,
+                                    imageVector = Icons.Rounded.WifiOff,
                                     contentDescription = "Подключить колонку",
-                                    tint = palette.accent,
+                                    tint = TypeUI.Destructive,
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
@@ -389,7 +717,7 @@ private fun HomeSpeakerCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = title,
                     color = TypeUI.TextPrimary,
@@ -406,14 +734,18 @@ private fun HomeSpeakerCard(
                     if (isOnline) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF4ADE80))
                         )
                     }
                     Text(
                         text = statusText,
-                        color = if (isOnline) TypeUI.TextPrimary.copy(alpha = 0.88f) else TypeUI.TextSecondary,
+                        color = when {
+                            isOnline -> TypeUI.TextPrimary.copy(alpha = 0.88f)
+                            isConnectingThis -> palette.accent
+                            else -> TypeUI.TextSecondary
+                        },
                         fontSize = 12.sp,
                         fontWeight = if (isOnline) FontWeight.Medium else FontWeight.Normal,
                         maxLines = 1,
@@ -424,3 +756,5 @@ private fun HomeSpeakerCard(
         }
     }
 }
+
+private fun pluralizeDevice(count: Int): String = "устр"

@@ -155,6 +155,7 @@ class BtControlClient(
     @Volatile private var relaySpeakerOnline: Boolean = false
     @Volatile private var lastErrorToastMs: Long = 0L
     @Volatile private var userDisconnected: Boolean = false
+    private val sessionGen = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var directYmToken: String = ""
     @Volatile private var directYmUid: Long = 0L
     @Volatile private var searchJob: Job? = null
@@ -226,46 +227,108 @@ class BtControlClient(
 
     val btLastAttemptFailed = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    private fun isCurrentSession(session: Long): Boolean =
+        sessionGen.get() == session && !userDisconnected
+
+    private suspend fun emitConnectionState(
+        session: Long,
+        connected: Boolean,
+        label: String,
+        device: BluetoothDevice?
+    ) {
+        if (sessionGen.get() != session) return
+        withContext(Dispatchers.Main) {
+            if (sessionGen.get() == session) {
+                onConnectionState(connected, label, device)
+            }
+        }
+    }
+
+    private fun startNewSession(): Long {
+        val next = sessionGen.incrementAndGet()
+        userDisconnected = false
+        relayActive = false
+        relaySpeakerOnline = false
+        relayJob?.cancel()
+        relayJob = null
+        readJob?.cancel()
+        readJob = null
+        searchJob?.cancel()
+        searchJob = null
+        coalescedJobs.values.forEach { it.cancel() }
+        coalescedJobs.clear()
+        termSid = ""
+        termSharedKey = null
+        termPhonePubHex = ""
+        termPhonePriv = null
+        termInitInFlight = false
+        pendingTermCommand = null
+        closeQuietly()
+        return next
+    }
+
     @SuppressLint("MissingPermission")
     fun connect(device: BluetoothDevice, failFast: Boolean = false) {
-        disconnect(silent = true)
-        userDisconnected = false
+        // Already actively connected to this exact Bluetooth speaker: avoid redundant reconnect flicker.
+        if (readJob?.isActive == true &&
+            !userDisconnected &&
+            !relayActive &&
+            writer != null &&
+            activeDevice?.address.equals(device.address, ignoreCase = true)
+        ) {
+            return
+        }
+        val mySession = startNewSession()
         btLastAttemptFailed.set(false)
         activeDevice = device
         readJob = scope.launch(Dispatchers.IO) {
-            while (isActive && !userDisconnected) {
+            var eofStreak = 0
+            while (isActive && isCurrentSession(mySession)) {
+                var sock: BluetoothSocket? = null
+                var out: OutputStreamWriter? = null
+                val handshakeTimedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+                var wasConnected = false
                 try {
-                    withContext(Dispatchers.Main) {
-                        onConnectionState(false, "Ищем колонку…", device)
+                    emitConnectionState(mySession, false, "Ищем колонку…", device)
+                    val s = device.createRfcommSocketToServiceRecord(SPP_UUID)
+                    sock = s
+                    s.connect()
+                    if (!isCurrentSession(mySession)) {
+                        closeSocket(s, null)
+                        return@launch
                     }
-                    val sock = device.createRfcommSocketToServiceRecord(SPP_UUID)
-                    sock.connect()
-                    socket = sock
-                    writer = OutputStreamWriter(sock.outputStream, Charsets.UTF_8)
-                    withContext(Dispatchers.Main) {
-                        onConnectionState(false, "Проверяем соединение…", device)
-                    }
+                    val w = OutputStreamWriter(s.outputStream, Charsets.UTF_8)
+                    out = w
+                    socket = s
+                    writer = w
+                    emitConnectionState(mySession, false, "Проверяем соединение…", device)
 
                     // Strict AtriOS protocol handshake before accepting the BT device as a speaker.
                     // Prevents headphones, cars, or generic SPP devices from opening the speaker UI.
+                    // Note: atrios-runtime also pushes an initial status frame on accept(); get_status
+                    // guarantees a reply on older firmware too.
                     writeJson(JSONObject().put("cmd", "get_status"))
-                    val reader = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
+                    val reader = BufferedReader(InputStreamReader(s.inputStream, Charsets.UTF_8))
                     val handshakeDone = java.util.concurrent.atomic.AtomicBoolean(false)
                     val handshakeTimeoutJob = scope.launch(Dispatchers.IO) {
-                        delay(3500)
-                        if (!handshakeDone.get()) {
-                            DebugLogStore.log("WARN", "BT", "Handshake timeout (3.5s) for ${device.name ?: device.address}; not an AtriOS speaker")
-                            try { sock.close() } catch (_: Exception) {}
+                        delay(5000)
+                        if (!handshakeDone.get() && isCurrentSession(mySession)) {
+                            handshakeTimedOut.set(true)
+                            DebugLogStore.log("WARN", "BT", "Handshake timeout (5.0s) for ${device.name ?: device.address}; not an AtriOS speaker")
+                            try { s.close() } catch (_: Exception) {}
                         }
                     }
 
                     var firstStatusPacket: JSONObject? = null
                     val bufferedPackets = mutableListOf<JSONObject>()
+                    var receivedAnyLine = false
+                    var receivedNonAtriLines = 0
                     try {
                         var attempts = 0
-                        while (isActive && !userDisconnected && attempts < 16) {
+                        while (isActive && isCurrentSession(mySession) && attempts < 24) {
                             val line = reader.readLine() ?: break
                             if (line.isBlank()) continue
+                            receivedAnyLine = true
                             attempts++
                             val parsed = try { JSONObject(line) } catch (_: Exception) { null }
                             if (parsed != null) {
@@ -276,30 +339,58 @@ class BtControlClient(
                                     break
                                 } else if (t.isNotBlank()) {
                                     bufferedPackets.add(parsed)
+                                } else {
+                                    receivedNonAtriLines++
                                 }
+                            } else {
+                                receivedNonAtriLines++
                             }
                         }
                     } finally {
                         handshakeTimeoutJob.cancel()
                     }
 
+                    // If this connect() was superseded by connectRelay()/disconnect(), exit silently!
+                    if (!isCurrentSession(mySession) || !isActive) {
+                        closeSocket(s, w)
+                        return@launch
+                    }
+
                     if (firstStatusPacket == null) {
-                        closeQuietly()
+                        closeSocket(s, w)
                         btLastAttemptFailed.set(true)
+                        // An immediate 0-byte EOF before timeout can happen on a real AtriOS speaker
+                        // (e.g., zombie RFCOMM slot / MAX_CLIENTS). Treat as transient transport error
+                        // so Relay failover or BT retry works instead of falsely rejecting the speaker.
+                        if (!receivedAnyLine && !handshakeTimedOut.get()) {
+                            eofStreak++
+                            if (eofStreak < 3 || failFast) {
+                                throw java.io.IOException("RFCOMM closed before handshake (attempt #$eofStreak)")
+                            }
+                        }
+                        if (failFast && trySeamlessRelayFailover(mySession, wasConnected = false)) {
+                            return@launch
+                        }
                         userDisconnected = true
                         activeDevice = null
-                        DebugLogStore.log("ERR", "BT", "Rejected ${device.name ?: device.address}: no AtriOS status handshake")
+                        DebugLogStore.log(
+                            "ERR",
+                            "BT",
+                            "Rejected ${device.name ?: device.address}: no AtriOS status handshake (timedOut=${handshakeTimedOut.get()}, nonAtri=$receivedNonAtriLines, eof=$eofStreak)"
+                        )
+                        emitConnectionState(mySession, false, "Не колонка AtriOS", null)
                         withContext(Dispatchers.Main) {
-                            onConnectionState(false, "Не колонка AtriOS", null)
-                            onMessage("Устройство «${device.name ?: device.address}» не является колонкой AtriOS (нет рукопожатия)", true)
+                            if (sessionGen.get() == mySession) {
+                                onMessage("Устройство «${device.name ?: device.address}» не является колонкой AtriOS (нет рукопожатия)", true)
+                            }
                         }
                         return@launch
                     }
 
+                    eofStreak = 0
+                    wasConnected = true
                     btLastAttemptFailed.set(false)
-                    withContext(Dispatchers.Main) {
-                        onConnectionState(true, "Подключено: ${device.name ?: device.address}", device)
-                    }
+                    emitConnectionState(mySession, true, "Подключено: ${device.name ?: device.address}", device)
                     handlePacket(firstStatusPacket)
                     bufferedPackets.forEach { handlePacket(it) }
 
@@ -308,7 +399,7 @@ class BtControlClient(
                     writeJson(JSONObject().put("cmd", "get_alarms"))
                     writeJson(JSONObject().put("cmd", "get_relay_info"))
 
-                    while (isActive && !userDisconnected) {
+                    while (isActive && isCurrentSession(mySession)) {
                         val line = reader.readLine() ?: break
                         if (line.isBlank()) continue
                         try {
@@ -317,38 +408,50 @@ class BtControlClient(
                             // Ignore malformed frames cleanly
                         }
                     }
-                    closeQuietly()
-                    if (userDisconnected || !isActive) return@launch
-                    if (trySeamlessRelayFailover()) return@launch
+                    closeSocket(s, w)
+                    if (!isCurrentSession(mySession) || !isActive) return@launch
+                    if (trySeamlessRelayFailover(mySession, wasConnected = true)) return@launch
                     DebugLogStore.log("WARN", "BT", "RFCOMM disconnected; auto-reconnecting in 3s")
-                    withContext(Dispatchers.Main) {
-                        onConnectionState(false, "Ищем колонку…", device)
-                    }
+                    emitConnectionState(mySession, false, "Ищем колонку…", device)
                     delay(3000)
                 } catch (e: kotlinx.coroutines.CancellationException) {
-                    closeQuietly()
+                    closeSocket(sock, out)
                     throw e
                 } catch (e: Exception) {
-                    closeQuietly()
+                    closeSocket(sock, out)
+                    if (!isCurrentSession(mySession) || !isActive) return@launch
                     btLastAttemptFailed.set(true)
-                    if (userDisconnected || !isActive) return@launch
-                    if (trySeamlessRelayFailover()) return@launch
+                    if (handshakeTimedOut.get()) {
+                        if (failFast) {
+                            if (trySeamlessRelayFailover(mySession, wasConnected = false)) return@launch
+                            return@launch
+                        }
+                        userDisconnected = true
+                        activeDevice = null
+                        DebugLogStore.log("ERR", "BT", "Rejected ${device.name ?: device.address}: handshake timed out")
+                        emitConnectionState(mySession, false, "Не колонка AtriOS", null)
+                        withContext(Dispatchers.Main) {
+                            if (sessionGen.get() == mySession) {
+                                onMessage("Устройство «${device.name ?: device.address}» не является колонкой AtriOS (нет рукопожатия)", true)
+                            }
+                        }
+                        return@launch
+                    }
+                    if (trySeamlessRelayFailover(mySession, wasConnected = wasConnected)) return@launch
                     if (failFast) {
                         DebugLogStore.log("INFO", "BT", "BT unavailable on 1st try (${e.message}); switching to Wi-Fi/Relay")
                         return@launch
                     }
                     DebugLogStore.log("WARN", "BT", "RFCOMM error: ${e.message}; retrying in 3.5s")
-                    withContext(Dispatchers.Main) {
-                        onConnectionState(false, "Ищем колонку…", device)
-                    }
+                    emitConnectionState(mySession, false, "Ищем колонку…", device)
                     delay(3500)
                 }
             }
-            closeQuietly()
         }
     }
 
-    private suspend fun trySeamlessRelayFailover(): Boolean {
+    private suspend fun trySeamlessRelayFailover(session: Long, wasConnected: Boolean): Boolean {
+        if (!isCurrentSession(session)) return false
         val gw = relayGateway.trim().trimEnd('/')
         val did = relayDeviceId.trim()
         val tok = relayToken.trim()
@@ -356,43 +459,52 @@ class BtControlClient(
             return false
         }
         relayActive = true
-        relaySpeakerOnline = false
-        withContext(Dispatchers.Main) {
-            onConnectionState(false, "Ищем колонку…", null)
-        }
-        startRelayLoop(gw, did, tok, keepConnectedOnStart = true)
+        // When failing over from an active BT link, keep current connected UI state until Relay
+        // confirms offline (avoids false "offline -> online" flicker during BT->Relay handoff).
+        relaySpeakerOnline = wasConnected
+        startRelayLoop(session, gw, did, tok, keepConnectedOnStart = wasConnected)
         return true
     }
 
-    private fun startRelayLoop(cleanUrl: String, cleanDid: String, cleanTok: String, keepConnectedOnStart: Boolean) {
+    private fun startRelayLoop(
+        session: Long,
+        cleanUrl: String,
+        cleanDid: String,
+        cleanTok: String,
+        keepConnectedOnStart: Boolean
+    ) {
         relayJob?.cancel()
         relayJob = scope.launch(Dispatchers.IO) {
             var initialSynced = false
             var failStreak = 0
-            var lastEmittedOnline: Boolean? = null
+            var offlineStreak = 0
+            var lastEmittedOnline: Boolean? = if (keepConnectedOnStart) true else null
+            var labelNeedsRefresh = keepConnectedOnStart
             if (!keepConnectedOnStart) {
-                withContext(Dispatchers.Main) {
-                    onConnectionState(false, "Ищем колонку…", null)
-                }
+                emitConnectionState(session, false, "Ищем колонку…", null)
             }
-            while (isActive && relayActive && !userDisconnected) {
+            while (isActive && relayActive && isCurrentSession(session)) {
                 try {
                     val resp = relayHttpGet("$cleanUrl/relay/v1/app/$cleanDid/status", cleanTok)
+                    if (!isCurrentSession(session) || !relayActive) return@launch
                     val st = resp.optJSONObject("status")
-                    val online = resp.optBoolean("online", false)
-                    relaySpeakerOnline = online
-                    val recovered = failStreak > 0
+                    val online = if (resp.has("online")) {
+                        resp.optBoolean("online", false)
+                    } else {
+                        st != null && st.length() > 0
+                    }
                     failStreak = 0
 
                     if (online) {
-                        if (lastEmittedOnline != true || recovered) {
-                            lastEmittedOnline = true
-                            withContext(Dispatchers.Main) {
-                                onConnectionState(true, "В сети (интернет)", null)
-                            }
-                        }
+                        offlineStreak = 0
+                        relaySpeakerOnline = true
                         if (st != null && st.length() > 0) {
                             handlePacket(st)
+                        }
+                        if (lastEmittedOnline != true || labelNeedsRefresh) {
+                            lastEmittedOnline = true
+                            labelNeedsRefresh = false
+                            emitConnectionState(session, true, "В сети (интернет)", null)
                         }
                         if (!initialSynced) {
                             initialSynced = true
@@ -402,23 +514,42 @@ class BtControlClient(
                         }
                         delay(1500)
                     } else {
-                        if (lastEmittedOnline != false || recovered) {
-                            lastEmittedOnline = false
-                            withContext(Dispatchers.Main) {
-                                onConnectionState(false, "Колонка не в сети", null)
-                            }
-                        }
+                        offlineStreak++
                         if (st != null && st.length() > 0) {
                             handlePacket(st)
                         }
-                        delay(4500)
+                        // Hysteresis: speaker long-polls /relay/v1/device/{id}/poll every ~25s and
+                        // rebuilds full status every 10s, so a single online=false poll is often a
+                        // transient poll-cycle gap. Require 3 consecutive offline polls when already
+                        // online (~6s) or 2 on cold connect (~1.5s) before flipping UI to offline.
+                        val offlineThreshold = if (lastEmittedOnline == true) 3 else 2
+                        if (offlineStreak >= offlineThreshold) {
+                            relaySpeakerOnline = false
+                            if (lastEmittedOnline != false) {
+                                lastEmittedOnline = false
+                                labelNeedsRefresh = false
+                                DebugLogStore.log("WARN", "RELAY", "Speaker $cleanDid offline after $offlineStreak polls (hasStatus=${st != null && st.length() > 0})")
+                                emitConnectionState(session, false, "Колонка не в сети", null)
+                            }
+                            delay(4000)
+                        } else {
+                            DebugLogStore.log("INFO", "RELAY", "Transient online=false (#$offlineStreak/$offlineThreshold) for $cleanDid; rechecking")
+                            delay(if (lastEmittedOnline == true) 2000L else 1500L)
+                        }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (!isCurrentSession(session) || !relayActive) return@launch
                     failStreak++
-                    val waitMs = (2000L * failStreak).coerceAtMost(15000L)
+                    val waitMs = (2000L * failStreak).coerceAtMost(12000L)
                     DebugLogStore.log("WARN", "RELAY", "Poll hiccup #$failStreak (${e.message}); retry in ${waitMs}ms")
+                    if (failStreak >= 4 && lastEmittedOnline != false) {
+                        relaySpeakerOnline = false
+                        lastEmittedOnline = false
+                        labelNeedsRefresh = false
+                        emitConnectionState(session, false, "Нет связи с сервером", null)
+                    }
                     delay(waitMs)
                 }
             }
@@ -442,13 +573,26 @@ class BtControlClient(
             onMessage("Укажите токен доступа к шлюзу", true)
             return
         }
-        disconnect(silent = true)
-        userDisconnected = false
+        // If the Relay loop is already actively polling this exact speaker, do NOT tear it down
+        // and restart (prevents MainActivity's periodic retry from flickering "Ищем колонку…").
+        if (relayActive &&
+            relayJob?.isActive == true &&
+            !userDisconnected &&
+            writer == null &&
+            relayGateway == cleanUrl &&
+            relayDeviceId == cleanDid &&
+            relayToken == cleanTok
+        ) {
+            return
+        }
+        val mySession = startNewSession()
+        activeDevice = null
         relayGateway = cleanUrl
         relayDeviceId = cleanDid
         relayToken = cleanTok
         relayActive = true
-        startRelayLoop(cleanUrl, cleanDid, cleanTok, keepConnectedOnStart = false)
+        relaySpeakerOnline = false
+        startRelayLoop(mySession, cleanUrl, cleanDid, cleanTok, keepConnectedOnStart = false)
     }
 
     private val cachedHostIps = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -575,6 +719,7 @@ class BtControlClient(
                     try {
                         val url = "$relayGateway/relay/v1/app/$relayDeviceId/cmd"
                         val resp = relayHttpPost(url, relayToken, payload)
+                        relaySpeakerOnline = true
                         val dt = System.currentTimeMillis() - tStart
                         val reply = resp.optJSONObject("reply")
                         val rtype = reply?.optString("type", "") ?: ""
@@ -917,6 +1062,7 @@ class BtControlClient(
     fun reboot() = sendCommand(JSONObject().put("cmd", "reboot"))
 
     fun disconnect(silent: Boolean = false) {
+        val mySession = sessionGen.incrementAndGet()
         userDisconnected = true
         relayActive = false
         relaySpeakerOnline = false
@@ -926,6 +1072,8 @@ class BtControlClient(
         readJob = null
         searchJob?.cancel()
         searchJob = null
+        coalescedJobs.values.forEach { it.cancel() }
+        coalescedJobs.clear()
         activeDevice = null
         termSid = ""
         termSharedKey = null
@@ -936,17 +1084,28 @@ class BtControlClient(
         closeQuietly()
         if (!silent) {
             scope.launch(Dispatchers.Main) {
-                onTermE2eeState(false, "E2EE не подключён (X25519 + ChaCha20)")
-                onConnectionState(false, "Не подключено", null)
+                if (sessionGen.get() == mySession) {
+                    onTermE2eeState(false, "E2EE не подключён (X25519 + ChaCha20)")
+                    onConnectionState(false, "Не подключено", null)
+                }
             }
         }
     }
 
+    private fun closeSocket(sock: BluetoothSocket?, out: OutputStreamWriter?) {
+        try { out?.close() } catch (_: Exception) {}
+        try { sock?.close() } catch (_: Exception) {}
+        if (sock != null && socket === sock) socket = null
+        if (out != null && writer === out) writer = null
+    }
+
     private fun closeQuietly() {
-        try { writer?.close() } catch (_: Exception) {}
-        try { socket?.close() } catch (_: Exception) {}
+        val w = writer
+        val s = socket
         writer = null
         socket = null
+        try { w?.close() } catch (_: Exception) {}
+        try { s?.close() } catch (_: Exception) {}
     }
 
     private suspend fun handlePacket(json: JSONObject) {

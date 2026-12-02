@@ -446,16 +446,6 @@ fun AtriOSApp(
         }
     }
 
-    // Persistent auto-reconnect watchdog if connection ever drops unexpectedly
-    LaunchedEffect(connected, autoConnectState) {
-        if (!connected && autoConnectState != "manual" && autoConnectState != "idle") {
-            delay(4500L)
-            if (!connected && autoConnectState != "manual" && autoConnectState != "idle") {
-                autoAttemptSeq++
-            }
-        }
-    }
-
     val client = remember {
         BtControlClient(
             scope = scope,
@@ -604,6 +594,7 @@ fun AtriOSApp(
                 }
             },
             onConnectionState = { ok, msg, dev ->
+                val wasConnected = connected
                 connected = ok
                 connText = msg
                 activeDevice = dev
@@ -611,14 +602,36 @@ fun AtriOSApp(
                     autoConnectState = "connected"
                     connectingMac = null
                 } else {
-                    if (autoConnectState != "trying") connectingMac = null
-                    timers = emptyList()
-                    alarms = emptyList()
-                    ymSearchResults = emptyList()
-                    ymAlbumResults = emptyList()
-                    ymCollection = YMusicCollection()
-                    termE2eeReady = false
-                    termE2eeStatus = "E2EE не подключён (X25519 + ChaCha20)"
+                    val isProgressMsg = msg.startsWith("Ищем", ignoreCase = true) ||
+                        msg.startsWith("Проверяем", ignoreCase = true) ||
+                        msg.startsWith("Подключ", ignoreCase = true)
+                    when {
+                        msg == "Не колонка AtriOS" -> {
+                            autoConnectState = "failed"
+                            connectingMac = null
+                        }
+                        msg == "Не подключено" -> {
+                            if (autoConnectState != "manual") autoConnectState = "idle"
+                            connectingMac = null
+                        }
+                        isProgressMsg -> {
+                            if (autoConnectState != "manual") autoConnectState = "trying"
+                            if (dev != null) connectingMac = dev.address
+                        }
+                        else -> {
+                            if (autoConnectState != "manual") autoConnectState = "failed"
+                            connectingMac = null
+                        }
+                    }
+                    if (wasConnected) {
+                        timers = emptyList()
+                        alarms = emptyList()
+                        ymSearchResults = emptyList()
+                        ymAlbumResults = emptyList()
+                        ymCollection = YMusicCollection()
+                        termE2eeReady = false
+                        termE2eeStatus = "E2EE не подключён (X25519 + ChaCha20)"
+                    }
                 }
             }
         ).also { c ->
@@ -837,11 +850,18 @@ fun AtriOSApp(
             return@LaunchedEffect
         }
 
+        // If Relay loop is already polling and no fresh BT target is available, do not flip back to "trying"
+        if (client.isRelayActive() && (btTarget == null || btUnavailableThisSession)) {
+            if (autoConnectState == "trying") autoConnectState = "failed"
+            connectingMac = null
+            return@LaunchedEffect
+        }
+
         autoConnectState = "trying"
         if (btTarget != null && !btUnavailableThisSession) {
             connectingMac = btTarget.address
             client.connect(btTarget, failFast = hasRelay)
-            val deadline = System.currentTimeMillis() + if (hasRelay) 2500L else 5500L
+            val deadline = System.currentTimeMillis() + if (hasRelay) 4800L else 5500L
             while (!connected && System.currentTimeMillis() < deadline) {
                 if (hasRelay && client.btLastAttemptFailed.get()) break
                 delay(100)
@@ -860,6 +880,17 @@ fun AtriOSApp(
 
         connectingMac = null
         if (!connected && autoConnectState != "manual") autoConnectState = "failed"
+    }
+
+    // Persistent auto-reconnect watchdog if connection ever drops unexpectedly.
+    // Skip when Relay loop is already active (it polls /status on its own) to prevent periodic UI flicker.
+    LaunchedEffect(connected, autoConnectState) {
+        if (!connected && autoConnectState == "failed" && !client.isRelayActive()) {
+            delay(5000L)
+            if (!connected && autoConnectState == "failed" && !client.isRelayActive()) {
+                autoAttemptSeq++
+            }
+        }
     }
 
     LaunchedEffect(connected) {
@@ -1159,10 +1190,17 @@ fun AtriOSApp(
                                         val isThisConnected = connected && connectedMac.equals(speaker.mac, ignoreCase = true)
                                         if (!isThisConnected) {
                                             val dev = bondedDevices.firstOrNull { it.address.equals(speaker.mac, ignoreCase = true) }
+                                            val hasRelayCfg = relayConfig.gatewayUrl.startsWith("https://") && relayConfig.deviceId.isNotBlank() && relayConfig.token.isNotBlank()
                                             if (dev != null) {
                                                 connectingMac = dev.address
                                                 autoConnectState = "trying"
                                                 client.connect(dev)
+                                            } else if (hasRelayCfg) {
+                                                if (!client.isRelayActive()) {
+                                                    connectingMac = null
+                                                    autoConnectState = "trying"
+                                                    client.connectRelay(relayConfig.gatewayUrl, relayConfig.deviceId, relayConfig.token)
+                                                }
                                             } else {
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar("Колонка «${speaker.name.ifBlank { speaker.mac }}» не найдена рядом по Bluetooth")
@@ -1178,10 +1216,16 @@ fun AtriOSApp(
                                             client.disconnect()
                                         } else {
                                             val dev = bondedDevices.firstOrNull { it.address.equals(speaker.mac, ignoreCase = true) }
+                                            val hasRelayCfg = relayConfig.gatewayUrl.startsWith("https://") && relayConfig.deviceId.isNotBlank() && relayConfig.token.isNotBlank()
                                             if (dev != null) {
                                                 connectingMac = dev.address
                                                 autoConnectState = "trying"
                                                 client.connect(dev)
+                                            } else if (hasRelayCfg) {
+                                                connectingMac = null
+                                                autoConnectState = "trying"
+                                                client.disconnect(silent = true)
+                                                client.connectRelay(relayConfig.gatewayUrl, relayConfig.deviceId, relayConfig.token)
                                             } else {
                                                 bondedRefreshSeq++
                                                 showAddSpeakerSheet = true
@@ -1268,22 +1312,27 @@ fun AtriOSApp(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(6.dp)
-                                                            .clip(CircleShape)
-                                                            .background(
-                                                                when {
-                                                                    isOpenedSpeakerConnected -> Color(0xFF4ADE80)
-                                                                    isOpenedSpeakerConnecting -> palette.accent
-                                                                    else -> TypeUI.TextSecondary
-                                                                }
-                                                            )
-                                                    )
+                                                    if (isOpenedSpeakerConnecting) {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(10.dp),
+                                                            strokeWidth = 1.5.dp,
+                                                            color = palette.accent
+                                                        )
+                                                    } else {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(6.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    if (isOpenedSpeakerConnected) Color(0xFF4ADE80)
+                                                                    else TypeUI.Destructive.copy(alpha = 0.75f)
+                                                                )
+                                                        )
+                                                    }
                                                     Text(
                                                         text = when {
-                                                            isOpenedSpeakerConnected -> transportLabel
-                                                            isOpenedSpeakerConnecting -> "Ищем колонку…"
+                                                            isOpenedSpeakerConnected -> "В сети"
+                                                            isOpenedSpeakerConnecting -> "Подключение…"
                                                             else -> "Не в сети"
                                                         },
                                                         color = TypeUI.TextSecondary,
@@ -1314,14 +1363,14 @@ fun AtriOSApp(
                                             }
                                         }
 
-                                        if (!isOpenedSpeakerConnected) {
-                                            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                                                AtriActionBannerCard(
-                                                    icon = if (isOpenedSpeakerConnecting) Icons.Rounded.BluetoothSearching else Icons.Rounded.WifiOff,
-                                                    title = if (isOpenedSpeakerConnecting) "Ищем колонку…" else "Колонка не в сети",
-                                                    subtitle = if (isOpenedSpeakerConnecting) connText.ifBlank { "Устанавливаем связь с колонкой…" } else "Нажмите, чтобы переподключиться",
-                                                    accentColor = palette.accent,
-                                                    trailingIcon = if (isOpenedSpeakerConnecting) null else Icons.Rounded.Refresh,
+                                        if (!isOpenedSpeakerConnected && !isOpenedSpeakerConnecting) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Surface(
                                                     onClick = {
                                                         val dev = bondedDevices.firstOrNull { it.address.equals(targetMac, ignoreCase = true) }
                                                         if (dev != null) {
@@ -1331,13 +1380,37 @@ fun AtriOSApp(
                                                         } else if (relayConfig.gatewayUrl.startsWith("https://") && relayConfig.deviceId.isNotBlank() && relayConfig.token.isNotBlank()) {
                                                             connectingMac = null
                                                             autoConnectState = "trying"
+                                                            client.disconnect(silent = true)
                                                             client.connectRelay(relayConfig.gatewayUrl, relayConfig.deviceId, relayConfig.token)
                                                         } else {
                                                             bondedRefreshSeq++
                                                             showAddSpeakerSheet = true
                                                         }
+                                                    },
+                                                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                                    color = palette.cardBg,
+                                                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f))
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Refresh,
+                                                            contentDescription = "Подключить",
+                                                            tint = palette.accent,
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                        Text(
+                                                            text = "Подключить",
+                                                            color = TypeUI.TextPrimary,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1
+                                                        )
                                                     }
-                                                )
+                                                }
                                             }
                                         }
 
@@ -1350,6 +1423,8 @@ fun AtriOSApp(
                                                 status = status,
                                                 speakerName = openedSpeakerTitle,
                                                 transportLabel = if (isOpenedSpeakerConnected) transportLabel else "Не в сети",
+                                                embeddedInSpeakerView = true,
+                                                isSpeakerConnected = isOpenedSpeakerConnected,
                                                 accountState = accountState,
                                                 palette = palette,
                                                 volumePct = sliderVol.roundToInt().coerceIn(0, 100),

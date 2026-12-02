@@ -50,7 +50,9 @@ fun AtriHomeScreen(
     onOpenVolume: () -> Unit,
     onOpenEq: () -> Unit,
     onOpenIntegrations: () -> Unit,
-    onOpenTimers: () -> Unit
+    onOpenTimers: () -> Unit,
+    embeddedInSpeakerView: Boolean = false,
+    isSpeakerConnected: Boolean = transportLabel.isNotBlank() && !transportLabel.equals("Не в сети", ignoreCase = true)
 ) {
     val ym = status.ymusic
     val isPlaying = ym.state == "playing"
@@ -63,75 +65,118 @@ fun AtriHomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .let { if (embeddedInSpeakerView) it else it.statusBarsPadding() }
+            .padding(
+                start = 20.dp,
+                end = 20.dp,
+                top = if (embeddedInSpeakerView) 4.dp else 10.dp,
+                bottom = 10.dp
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Top status bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = speakerName.ifBlank { "AtriStation" },
-                    color = TypeUI.TextPrimary,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        if (embeddedInSpeakerView) {
+            // Compact music / account strip + Wave button (title & connection state live in parent top bar)
+            val embeddedStatusText = buildString {
+                if (ym.loggedIn) {
+                    append("Яндекс Музыка")
+                    if (isPlaying) append(" · Играет")
+                }
+                if (accountState.loggedIn) {
+                    if (isNotEmpty()) append(" · ")
+                    append(accountDisplay)
+                }
+            }
+            if (embeddedStatusText.isNotBlank() || ym.loggedIn) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF4ADE80))
-                    )
+                    if (embeddedStatusText.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (ym.loggedIn) Icons.Rounded.MusicNote else Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = if (ym.loggedIn) palette.accent else TypeUI.TextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = embeddedStatusText,
+                                color = TypeUI.TextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    if (ym.loggedIn) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        WaveTriggerPill(
+                            palette = palette,
+                            onClick = { showWaveSheet = true }
+                        )
+                    }
+                }
+            }
+        } else {
+            // Standalone top status bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = buildString {
-                            append(transportLabel)
-                            append(" · Подключена")
-                            if (accountState.loggedIn) append(" · $accountDisplay")
-                        },
-                        color = TypeUI.TextSecondary,
-                        fontSize = 12.sp,
+                        text = speakerName.ifBlank { "AtriStation" },
+                        color = TypeUI.TextPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
-            if (ym.loggedIn) {
-                Surface(
-                    onClick = { showWaveSheet = true },
-                    shape = RoundedCornerShape(TypeUI.RadiusPill),
-                    color = palette.cardBg,
-                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.35f))
-                ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            Icons.Rounded.Tune,
-                            contentDescription = "Настроить волну",
-                            tint = palette.accent,
-                            modifier = Modifier.size(15.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (isSpeakerConnected) Color(0xFF4ADE80) else TypeUI.Destructive)
                         )
                         Text(
-                            "Волна",
-                            color = TypeUI.TextPrimary,
+                            text = buildString {
+                                if (isSpeakerConnected) {
+                                    append(transportLabel.ifBlank { "В сети" })
+                                    if (!transportLabel.equals("В сети", ignoreCase = true)) {
+                                        append(" · В сети")
+                                    }
+                                } else {
+                                    append("Не в сети")
+                                }
+                                if (accountState.loggedIn) append(" · $accountDisplay")
+                            },
+                            color = TypeUI.TextSecondary,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+                if (ym.loggedIn) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    WaveTriggerPill(
+                        palette = palette,
+                        onClick = { showWaveSheet = true }
+                    )
                 }
             }
         }
@@ -489,6 +534,38 @@ fun AtriHomeScreen(
 
                 Spacer(Modifier.height(16.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun WaveTriggerPill(
+    palette: AppPalette,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(TypeUI.RadiusPill),
+        color = palette.cardBg,
+        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                Icons.Rounded.Tune,
+                contentDescription = "Настроить волну",
+                tint = palette.accent,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                "Волна",
+                color = TypeUI.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }
