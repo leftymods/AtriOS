@@ -12,7 +12,7 @@ case "$1" in
     if [ -s "$PID" ]; then
       old_pid=$(cat "$PID" 2>/dev/null)
       case "$old_pid" in ''|*[!0-9]*|1) rm -f "$PID" ;; *)
-        if kill -0 "$old_pid" 2>/dev/null; then exit 0; fi
+        if kill -0 "$old_pid" 2>/dev/null && tr "\0" " " < "/proc/$old_pid/cmdline" 2>/dev/null | grep -Fq "$BIN"; then exit 0; fi
         rm -f "$PID"
       esac
     fi
