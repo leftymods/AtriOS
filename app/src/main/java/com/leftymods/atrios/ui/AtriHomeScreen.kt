@@ -17,7 +17,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
@@ -66,19 +65,19 @@ fun AtriHomeScreen(
     var showWaveSheet by remember { mutableStateOf(false) }
 
     val bgColor = MaterialTheme.colorScheme.background
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(bgColor)
-            .let { if (embeddedInSpeakerView) it else it.statusBarsPadding() }
     ) {
-        // Layer 1: Full-Bleed Hero Liquid Blob
+        // Layer 1: Full-Bleed Hero Liquid Blob (fills entire screen behind transparent top bar and frosted bottom dock)
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(if (hasTrack) 0.66f else 0.78f)
-                .align(Alignment.TopCenter)
+                .fillMaxSize()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -97,33 +96,17 @@ fun AtriHomeScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Soft bottom gradient fade so the blob melts seamlessly into the canvas
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(80.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Transparent,
-                                Color.Transparent,
-                                bgColor
-                            )
-                        )
-                    )
-            )
-
             // Standalone speaker header (top-left)
             if (!embeddedInSpeakerView) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
+                        .statusBarsPadding()
                         .padding(16.dp)
                 ) {
                     Text(
                         text = speakerName.ifBlank { "AtriStation" },
-                        color = TypeUI.TextPrimary,
+                        color = onSurface,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.3).sp,
@@ -152,7 +135,7 @@ fun AtriHomeScreen(
                                 }
                                 if (accountState.loggedIn) append(" · $accountDisplay")
                             },
-                            color = TypeUI.TextSecondary,
+                            color = onSurfaceVariant,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -161,8 +144,12 @@ fun AtriHomeScreen(
                 }
             }
 
-            // Clean center overlay (no heavy pill backdrop)
+            // Clean center overlay positioned in the upper-middle visual sweet spot
             Column(
+                modifier = Modifier.padding(
+                    top = 56.dp,
+                    bottom = if (hasTrack) 190.dp else 110.dp
+                ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -213,8 +200,8 @@ fun AtriHomeScreen(
                 .align(Alignment.BottomCenter)
                 .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             shape = RoundedCornerShape(26.dp),
-            color = if (palette.isOled) Color(0xE60E0E13) else palette.cardBg.copy(alpha = 0.92f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+            color = surfaceVariant.copy(alpha = 0.78f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
             shadowElevation = 12.dp
         ) {
             Column(
@@ -246,7 +233,7 @@ fun AtriHomeScreen(
                         ) {
                             Text(
                                 text = ym.title,
-                                color = TypeUI.TextPrimary,
+                                color = onSurface,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -254,7 +241,7 @@ fun AtriHomeScreen(
                             )
                             Text(
                                 text = ym.artist.ifBlank { if (ym.loggedIn) "Яндекс Музыка" else "AtriStation" },
-                                color = TypeUI.TextSecondary,
+                                color = onSurfaceVariant,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
@@ -276,7 +263,7 @@ fun AtriHomeScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.SkipPrevious,
                                     contentDescription = "Назад",
-                                    tint = if (ym.canPrev) TypeUI.TextPrimary else TypeUI.TextPrimary.copy(alpha = 0.25f),
+                                    tint = if (ym.canPrev) onSurface else onSurface.copy(alpha = 0.25f),
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -306,7 +293,7 @@ fun AtriHomeScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,
                                     contentDescription = "Вперёд",
-                                    tint = if (ym.canNext && !isLoading) TypeUI.TextPrimary else TypeUI.TextPrimary.copy(alpha = 0.25f),
+                                    tint = if (ym.canNext && !isLoading) onSurface else onSurface.copy(alpha = 0.25f),
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -334,7 +321,7 @@ fun AtriHomeScreen(
                                 colors = SliderDefaults.colors(
                                     thumbColor = palette.accent,
                                     activeTrackColor = palette.accent,
-                                    inactiveTrackColor = TypeUI.SwitchTrackOff
+                                    inactiveTrackColor = onSurface.copy(alpha = 0.16f)
                                 )
                             )
                             Row(
@@ -345,13 +332,13 @@ fun AtriHomeScreen(
                             ) {
                                 Text(
                                     text = formatDurationMs(shownPosMs),
-                                    color = TypeUI.TextSecondary,
+                                    color = onSurfaceVariant,
                                     fontSize = 11.sp,
                                     style = TextStyle(fontFeatureSettings = "tnum")
                                 )
                                 Text(
                                     text = formatDurationMs(ym.durationMs),
-                                    color = TypeUI.TextSecondary,
+                                    color = onSurfaceVariant,
                                     fontSize = 11.sp,
                                     style = TextStyle(fontFeatureSettings = "tnum")
                                 )
@@ -359,7 +346,7 @@ fun AtriHomeScreen(
                         }
                     }
 
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+                    HorizontalDivider(color = onSurface.copy(alpha = 0.08f))
                 }
 
                 // Inline 3-Pill Control Strip
@@ -423,7 +410,8 @@ fun AtriHomeScreen(
         }
         ModalBottomSheet(
             onDismissRequest = { showWaveSheet = false },
-            containerColor = palette.surfaceBg,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = onSurface,
             shape = RoundedCornerShape(topStart = TypeUI.RadiusSheet, topEnd = TypeUI.RadiusSheet)
         ) {
             Column(
@@ -433,10 +421,22 @@ fun AtriHomeScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                AtriSectionTitle(
-                    text = "Настройка Моей волны",
-                    subtitle = "Выберите настроение, занятие или персональную сферу"
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Настройка Моей волны",
+                        color = onSurface,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Выберите настроение, занятие или персональную сферу",
+                        color = onSurfaceVariant,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
                 Text("Основное", color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -445,7 +445,7 @@ fun AtriHomeScreen(
                     corePresets.forEach { preset ->
                         WavePresetPill(
                             label = preset.label,
-                            containerColor = palette.cardBg,
+                            containerColor = surfaceVariant,
                             onClick = {
                                 showWaveSheet = false
                                 onPlayWavePreset(preset.mode, preset.query)
@@ -462,7 +462,7 @@ fun AtriHomeScreen(
                     moodPresets.forEach { preset ->
                         WavePresetPill(
                             label = preset.label,
-                            containerColor = palette.cardBg,
+                            containerColor = surfaceVariant,
                             onClick = {
                                 showWaveSheet = false
                                 onPlayWavePreset(preset.mode, preset.query)
@@ -479,7 +479,7 @@ fun AtriHomeScreen(
                     activityPresets.forEach { preset ->
                         WavePresetPill(
                             label = preset.label,
-                            containerColor = palette.cardBg,
+                            containerColor = surfaceVariant,
                             onClick = {
                                 showWaveSheet = false
                                 onPlayWavePreset(preset.mode, preset.query)
@@ -497,7 +497,7 @@ fun AtriHomeScreen(
                         orbs.take(12).forEach { orb ->
                             WavePresetPill(
                                 label = orb.title,
-                                containerColor = palette.cardBg,
+                                containerColor = surfaceVariant,
                                 onClick = {
                                     showWaveSheet = false
                                     onPlayWavePreset(orb.mode, orb.query.ifBlank { null })
@@ -521,12 +521,13 @@ private fun DockControlPill(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
     Surface(
         onClick = onClick,
         modifier = modifier.height(44.dp),
         shape = RoundedCornerShape(15.dp),
-        color = Color.White.copy(alpha = 0.06f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
+        color = onSurface.copy(alpha = 0.07f),
+        border = BorderStroke(1.dp, onSurface.copy(alpha = 0.08f))
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -541,7 +542,7 @@ private fun DockControlPill(
             )
             Text(
                 text = label,
-                color = TypeUI.TextPrimary,
+                color = onSurface,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -557,15 +558,16 @@ private fun WavePresetPill(
     containerColor: Color,
     onClick: () -> Unit
 ) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(TypeUI.RadiusPill),
         color = containerColor,
-        border = BorderStroke(1.dp, TypeUI.Hairline)
+        border = BorderStroke(1.dp, onSurface.copy(alpha = 0.12f))
     ) {
         Text(
             text = label,
-            color = TypeUI.TextPrimary,
+            color = onSurface,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)

@@ -402,6 +402,51 @@ fun IntegrationsScreen(
             }
         }
 
+        // 3. Upcoming Music Integration: Spotify
+        AtriSurfaceCard(
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AtriIconBadge(
+                    icon = Icons.Rounded.LibraryMusic,
+                    tint = Color(0xFF1DB954),
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Spotify",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Поддержка Spotify Connect и стриминга скоро появится",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    color = Color(0xFF1DB954).copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "Скоро",
+                        color = Color(0xFF1DB954),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(16.dp))
     }
 

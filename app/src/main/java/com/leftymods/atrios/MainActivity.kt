@@ -115,6 +115,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.leftymods.atrios.ui.theme.AppPalette
 import com.leftymods.atrios.ui.theme.AtriOSTheme
+import com.leftymods.atrios.ui.theme.SurfaceMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -182,9 +183,8 @@ private enum class SpeakerSettingsPage(val title: String, val subtitle: String, 
 
 private enum class AppSettingsPage(val title: String, val subtitle: String, val icon: ImageVector) {
     ROOT("Настройки приложения", "", Icons.Rounded.Tune),
-    PALETTE("Оформление и палитра", "Цвет интерфейса и анимации волны", Icons.Rounded.Palette),
+    PALETTE("Оформление и палитра", "Режим (тёмный / светлый / OLED) и цвета", Icons.Rounded.Palette),
     APP_UPDATES("Обновление приложения", "Проверка и установка APK", Icons.Rounded.InstallMobile),
-    RELAY("Подключение через интернет", "Удалённое управление (Relay)", Icons.Rounded.Cloud),
     APP_ABOUT("О приложении", "Версия и информация о клиенте", Icons.Rounded.Info)
 }
 
@@ -296,17 +296,28 @@ fun AtriOSRoot() {
     var palette by remember {
         mutableStateOf(AppPalette.fromId(storage.loadPaletteId(), initCustom.first, initCustom.second))
     }
+    var surfaceMode by remember {
+        mutableStateOf(SurfaceMode.fromId(storage.loadSurfaceMode()))
+    }
+    val effectivePalette = remember(palette, surfaceMode) {
+        palette.withSurfaceMode(surfaceMode)
+    }
 
-    AtriOSTheme(palette = palette) {
+    AtriOSTheme(palette = effectivePalette, surfaceMode = surfaceMode) {
         AtriOSApp(
             storage = storage,
-            palette = palette,
+            palette = effectivePalette,
+            surfaceMode = surfaceMode,
             onPaletteChange = { p ->
                 palette = p
                 storage.savePaletteId(p.id)
                 if (p.id == "custom") {
                     storage.saveCustomColors(p.accent.toArgb(), p.aura2.toArgb())
                 }
+            },
+            onSurfaceModeChange = { mode ->
+                surfaceMode = mode
+                storage.saveSurfaceMode(mode.id)
             }
         )
     }
@@ -318,15 +329,28 @@ fun AtriOSRoot() {
 fun AtriOSApp(
     storage: SpeakerStorage,
     palette: AppPalette,
-    onPaletteChange: (AppPalette) -> Unit
+    surfaceMode: SurfaceMode,
+    onPaletteChange: (AppPalette) -> Unit,
+    onSurfaceModeChange: (SurfaceMode) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    var connected by remember { mutableStateOf(false) }
+    var activeDevice by remember { mutableStateOf<BluetoothDevice?>(null) }
+    var connText by remember { mutableStateOf("Ищем колонку…") }
+    var autoConnectState by remember { mutableStateOf("trying") }
+    var autoAttemptSeq by remember { mutableIntStateOf(0) }
+    var lastBtAutoAttemptMs by remember { mutableStateOf(0L) }
     val showOfflineSnackbar: () -> Unit = {
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar("Колонка не в сети")
+            val msg = if (!connected && autoConnectState == "trying") {
+                "Подключение к колонке…"
+            } else {
+                "Колонка не в сети"
+            }
+            snackbarHostState.showSnackbar(msg)
         }
     }
     val btManager = remember { context.getSystemService(BluetoothManager::class.java) }
@@ -343,13 +367,6 @@ fun AtriOSApp(
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { res -> hasPerms = res.values.all { it } }
-
-    var connected by remember { mutableStateOf(false) }
-    var activeDevice by remember { mutableStateOf<BluetoothDevice?>(null) }
-    var connText by remember { mutableStateOf("Ищем колонку…") }
-    var autoConnectState by remember { mutableStateOf("trying") }
-    var autoAttemptSeq by remember { mutableIntStateOf(0) }
-    var lastBtAutoAttemptMs by remember { mutableStateOf(0L) }
 
     var status by remember { mutableStateOf(SpeakerStatus()) }
     var sliderVol by remember { mutableFloatStateOf(60f) }
@@ -1055,59 +1072,50 @@ fun AtriOSApp(
                 }
             },
             bottomBar = {
-                val showMiniPlayer = connected && status.ymusic.title.isNotBlank() &&
-                    (selectedTab != AppTab.HOME || openedSpeakerMac == null)
-                val miniProgress = if (status.ymusic.durationMs > 0L) {
-                    val pos = pendingSeek?.takeIf { it.trackId == status.ymusic.trackId }?.targetMs ?: liveElapsedMs
-                    (pos.toFloat() / status.ymusic.durationMs.toFloat()).coerceIn(0f, 1f)
-                } else 0f
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    AnimatedVisibility(
-                        visible = showMiniPlayer,
-                        enter = slideInVertically { it / 2 } + fadeIn(tween(180)),
-                        exit = slideOutVertically { it / 2 } + fadeOut(tween(140))
-                    ) {
-                        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                            MiniPlayerCard(
-                                title = status.ymusic.title,
-                                artist = status.ymusic.artist,
-                                coverUrl = status.ymusic.coverUrl,
-                                liked = status.ymusic.liked,
-                                playing = status.ymusic.state == "playing",
-                                progressFrac = miniProgress,
-                                palette = palette,
-                                interactive = true,
-                                onOpenBigPlayer = {
-                                    selectedTab = AppTab.HOME
-                                    openedSpeakerMac = connectedMac ?: "__active__"
-                                    speakerTab = SpeakerTab.CONTROL
-                                    speakerSettingsPage = SpeakerSettingsPage.ROOT
-                                },
-                                onLike = { dispatchYMusicControl("like") },
-                                onTogglePlay = {
-                                    dispatchYMusicControl(if (status.ymusic.state == "playing") "pause" else "play")
-                                }
-                            )
-                        }
-                    }
-                    Box(
+                val dockBg = when (surfaceMode) {
+                    SurfaceMode.LIGHT -> Color(0xF5FFFFFF)
+                    SurfaceMode.OLED -> Color(0xF50B0B10)
+                    SurfaceMode.DARK -> if (palette.isYandexOriginal) Color(0xF517171B) else Color(0xF51D1F28)
+                }
+                val dockBorder = when (surfaceMode) {
+                    SurfaceMode.LIGHT -> Color.Black.copy(alpha = 0.08f)
+                    SurfaceMode.OLED -> Color.White.copy(alpha = 0.11f)
+                    SurfaceMode.DARK -> Color.White.copy(alpha = 0.09f)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
+                            .height(64.dp),
+                        shape = RoundedCornerShape(28.dp),
+                        color = dockBg,
+                        border = BorderStroke(1.dp, dockBorder),
+                        shadowElevation = if (surfaceMode == SurfaceMode.LIGHT) 10.dp else 14.dp
                     ) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(64.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            color = if (palette.isYandexOriginal) Color(0xF517171B) else Color(0xF51D1F28),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
-                            shadowElevation = 14.dp
-                        ) {
-                            val inSpeakerView = selectedTab == AppTab.HOME && openedSpeakerMac != null
+                        val inSpeakerView = selectedTab == AppTab.HOME && openedSpeakerMac != null
+                        AnimatedContent(
+                            targetState = inSpeakerView,
+                            transitionSpec = {
+                                val enterOffset = if (targetState) 1 else -1
+                                (slideInVertically(
+                                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f)
+                                ) { (it * 0.55f).toInt() * enterOffset } +
+                                    fadeIn(tween(200)))
+                                    .togetherWith(
+                                        slideOutVertically(
+                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
+                                        ) { -(it * 0.45f).toInt() * enterOffset } +
+                                            fadeOut(tween(150))
+                                    )
+                            },
+                            label = "bottomDockSwap"
+                        ) { speakerDock ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1115,7 +1123,7 @@ fun AtriOSApp(
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (inSpeakerView) {
+                                if (speakerDock) {
                                     SpeakerTab.entries.forEach { tab ->
                                         val sel = speakerTab == tab
                                         val activeBg by animateColorAsState(
@@ -1127,6 +1135,11 @@ fun AtriOSApp(
                                             if (sel) palette.accent else TypeUI.TextSecondary,
                                             tween(TypeUI.MotionFastMs),
                                             label = "speakerNavTint"
+                                        )
+                                        val iconScale by animateFloatAsState(
+                                            if (sel) 1.12f else 1.0f,
+                                            spring(dampingRatio = 0.62f, stiffness = 440f),
+                                            label = "speakerNavScale"
                                         )
                                         Column(
                                             modifier = Modifier
@@ -1162,7 +1175,12 @@ fun AtriOSApp(
                                                 imageVector = tab.icon,
                                                 contentDescription = tab.label,
                                                 tint = itemTint,
-                                                modifier = Modifier.size(if (sel) 23.dp else 21.dp)
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .graphicsLayer {
+                                                        scaleX = iconScale
+                                                        scaleY = iconScale
+                                                    }
                                             )
                                             Spacer(Modifier.height(2.dp))
                                             Text(
@@ -1187,6 +1205,11 @@ fun AtriOSApp(
                                             if (sel) palette.accent else TypeUI.TextSecondary,
                                             tween(TypeUI.MotionFastMs),
                                             label = "navTint"
+                                        )
+                                        val iconScale by animateFloatAsState(
+                                            if (sel) 1.12f else 1.0f,
+                                            spring(dampingRatio = 0.62f, stiffness = 440f),
+                                            label = "navScale"
                                         )
                                         Column(
                                             modifier = Modifier
@@ -1224,7 +1247,12 @@ fun AtriOSApp(
                                                 imageVector = tab.icon,
                                                 contentDescription = tab.label,
                                                 tint = itemTint,
-                                                modifier = Modifier.size(if (sel) 23.dp else 21.dp)
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .graphicsLayer {
+                                                        scaleX = iconScale
+                                                        scaleY = iconScale
+                                                    }
                                             )
                                             Spacer(Modifier.height(2.dp))
                                             Text(
@@ -1276,7 +1304,27 @@ fun AtriOSApp(
                                 (position.toFloat() / status.ymusic.durationMs.toFloat()).coerceIn(0f, 1f)
                             } else 0f
 
-                            if (openedSpeakerMac == null) {
+                            AnimatedContent(
+                                targetState = openedSpeakerMac,
+                                transitionSpec = {
+                                    val enteringSpeaker = targetState != null && initialState == null
+                                    val dir = if (enteringSpeaker) 1 else -1
+                                    (slideInHorizontally(
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 330f)
+                                    ) { (it * 0.24f).toInt() * dir } +
+                                        scaleIn(initialScale = if (enteringSpeaker) 0.94f else 0.97f, animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+                                        fadeIn(tween(220)))
+                                        .togetherWith(
+                                            slideOutHorizontally(
+                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 330f)
+                                            ) { -(it * 0.18f).toInt() * dir } +
+                                                scaleOut(targetScale = 0.96f, animationSpec = tween(180)) +
+                                                fadeOut(tween(160))
+                                        )
+                                },
+                                label = "hubSpeakerTransition"
+                            ) { activeSpeakerMac ->
+                            if (activeSpeakerMac == null) {
                                 AtriHomeHubScreen(
                                     palette = palette,
                                     savedSpeakers = uniqueSavedSpeakers,
@@ -1348,7 +1396,7 @@ fun AtriOSApp(
                                     }
                                 )
                             } else {
-                                val targetMac = openedSpeakerMac!!
+                                val targetMac = activeSpeakerMac
                                 val openedSavedSpeaker = uniqueSavedSpeakers.firstOrNull { it.mac.equals(targetMac, ignoreCase = true) }
                                 val isOpenedSpeakerConnected = connected && (
                                     targetMac == "__active__" ||
@@ -1364,16 +1412,117 @@ fun AtriOSApp(
                                     else -> "Яндекс Станция"
                                 }
 
-                                when (speakerTab) {
+                                AnimatedContent(
+                                    targetState = speakerTab,
+                                    transitionSpec = {
+                                        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                                        (slideInHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
+                                        ) { (it * 0.24f).toInt() * dir } +
+                                            scaleIn(initialScale = 0.96f, animationSpec = tween(220, easing = FastOutSlowInEasing)) +
+                                            fadeIn(tween(200)))
+                                            .togetherWith(
+                                                slideOutHorizontally(
+                                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
+                                                ) { -(it * 0.18f).toInt() * dir } +
+                                                    scaleOut(targetScale = 0.96f, animationSpec = tween(170)) +
+                                                    fadeOut(tween(150))
+                                            )
+                                    },
+                                    label = "speakerTabTransition"
+                                ) { curSpeakerTab ->
+                                when (curSpeakerTab) {
                                     SpeakerTab.CONTROL -> {
-                                        Column(modifier = Modifier.fillMaxSize()) {
-                                            Row(
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            OfflineGuardBox(
+                                                isOnline = isOpenedSpeakerConnected,
+                                                onOfflineTap = showOfflineSnackbar,
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {
+                                                AtriHomeScreen(
+                                                    status = status,
+                                                    speakerName = openedSpeakerTitle,
+                                                    transportLabel = if (isOpenedSpeakerConnected) transportLabel else "Не в сети",
+                                                    embeddedInSpeakerView = true,
+                                                    isSpeakerConnected = isOpenedSpeakerConnected,
+                                                    accountState = accountState,
+                                                    palette = palette,
+                                                    volumePct = sliderVol.roundToInt().coerceIn(0, 100),
+                                                    progressFrac = homeProgress,
+                                                    orbs = ymOrbs,
+                                                    onBlobTap = {
+                                                        when {
+                                                            status.ymusic.state == "loading" -> client.ymusicStatus()
+                                                            status.ymusic.state == "playing" -> {
+                                                                status = status.copy(ymusic = status.ymusic.copy(state = "paused"))
+                                                                dispatchYMusicControl("pause")
+                                                            }
+                                                            status.ymusic.title.isNotBlank() -> {
+                                                                status = status.copy(ymusic = status.ymusic.copy(state = "playing"))
+                                                                dispatchYMusicControl("play")
+                                                            }
+                                                            status.ymusic.loggedIn -> {
+                                                                status = status.copy(ymusic = status.ymusic.copy(state = "loading"))
+                                                                dispatchYMusicPlay("wave", null)
+                                                            }
+                                                            else -> selectedTab = AppTab.INTEGRATIONS
+                                                        }
+                                                    },
+                                                    onPrev = {
+                                                        status = status.copy(ymusic = status.ymusic.copy(state = "loading"))
+                                                        dispatchYMusicControl("prev")
+                                                    },
+                                                    onPlayPause = {
+                                                        val willPause = status.ymusic.state == "playing"
+                                                        status = status.copy(ymusic = status.ymusic.copy(state = if (willPause) "paused" else "playing"))
+                                                        dispatchYMusicControl(if (willPause) "pause" else "play")
+                                                    },
+                                                    onNext = {
+                                                        status = status.copy(ymusic = status.ymusic.copy(state = "loading"))
+                                                        dispatchYMusicControl("next")
+                                                    },
+                                                    onSeek = { targetMs ->
+                                                        val music = status.ymusic
+                                                        if (music.trackId.isNotBlank() && music.isActive) {
+                                                            val request = PendingMusicSeek(java.util.UUID.randomUUID().toString(), music.trackId, targetMs, music.seq)
+                                                            pendingSeek = request
+                                                            client.ymusicSeek(request.targetMs, request.trackId, request.id)
+                                                        }
+                                                    },
+                                                    onPlayWavePreset = { mode, query ->
+                                                        status = status.copy(ymusic = status.ymusic.copy(state = "loading"))
+                                                        dispatchYMusicPlay(mode, query)
+                                                    },
+                                                    onOpenVolume = { showVolumeSheet = true },
+                                                    onOpenEq = { showEqSheet = true },
+                                                    onOpenIntegrations = { selectedTab = AppTab.INTEGRATIONS },
+                                                    onOpenTimers = {
+                                                        speakerTab = SpeakerTab.TIMERS
+                                                        if (isOpenedSpeakerConnected) {
+                                                            client.getTimers()
+                                                            client.getAlarms()
+                                                        }
+                                                    }
+                                                )
+                                            }
+
+                                            // Transparent overlaid top bar so the liquid blob flows seamlessly behind it
+                                            val glassBtnBg = if (surfaceMode == SurfaceMode.LIGHT) {
+                                                Color.White.copy(alpha = 0.72f)
+                                            } else {
+                                                Color(0x5A12141C)
+                                            }
+                                            val glassBtnBorder = if (surfaceMode == SurfaceMode.LIGHT) {
+                                                Color.Black.copy(alpha = 0.09f)
+                                            } else {
+                                                Color.White.copy(alpha = 0.14f)
+                                            }
+                                            Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .statusBarsPadding()
-                                                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                                    .align(Alignment.TopCenter)
                                             ) {
                                                 Surface(
                                                     onClick = {
@@ -1381,38 +1530,34 @@ fun AtriOSApp(
                                                         speakerTab = SpeakerTab.CONTROL
                                                         speakerSettingsPage = SpeakerSettingsPage.ROOT
                                                     },
-                                                    shape = RoundedCornerShape(TypeUI.RadiusPill),
-                                                    color = palette.cardBg,
-                                                    border = BorderStroke(1.dp, TypeUI.Hairline)
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .align(Alignment.CenterStart),
+                                                    shape = CircleShape,
+                                                    color = glassBtnBg,
+                                                    border = BorderStroke(1.dp, glassBtnBorder)
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
+                                                    Box(contentAlignment = Alignment.Center) {
                                                         Icon(
                                                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                                             contentDescription = "Мой дом",
                                                             tint = TypeUI.TextPrimary,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                        Text(
-                                                            text = "Мой дом",
-                                                            color = TypeUI.TextPrimary,
-                                                            fontSize = 13.sp,
-                                                            fontWeight = FontWeight.Medium
+                                                            modifier = Modifier.size(19.dp)
                                                         )
                                                     }
                                                 }
+
                                                 Column(
-                                                    modifier = Modifier.weight(1f),
+                                                    modifier = Modifier
+                                                        .align(Alignment.Center)
+                                                        .padding(horizontal = 52.dp),
                                                     horizontalAlignment = Alignment.CenterHorizontally
                                                 ) {
                                                     Text(
                                                         text = openedSpeakerTitle,
                                                         color = TypeUI.TextPrimary,
-                                                        fontSize = 14.sp,
-                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 17.sp,
+                                                        fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -1433,7 +1578,7 @@ fun AtriOSApp(
                                                                     .clip(CircleShape)
                                                                     .background(
                                                                         if (isOpenedSpeakerConnected) Color(0xFF4ADE80)
-                                                                        else TypeUI.Destructive.copy(alpha = 0.75f)
+                                                                        else TypeUI.Destructive.copy(alpha = 0.80f)
                                                                     )
                                                             )
                                                         }
@@ -1450,6 +1595,7 @@ fun AtriOSApp(
                                                         )
                                                     }
                                                 }
+
                                                 if (!isOpenedSpeakerConnected && !isConnecting) {
                                                     Surface(
                                                         onClick = {
@@ -1468,9 +1614,10 @@ fun AtriOSApp(
                                                                 showAddSpeakerSheet = true
                                                             }
                                                         },
+                                                        modifier = Modifier.align(Alignment.CenterEnd),
                                                         shape = RoundedCornerShape(TypeUI.RadiusPill),
-                                                        color = palette.cardBg,
-                                                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f))
+                                                        color = glassBtnBg,
+                                                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.50f))
                                                     ) {
                                                         Row(
                                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -1484,7 +1631,7 @@ fun AtriOSApp(
                                                                 modifier = Modifier.size(14.dp)
                                                             )
                                                             Text(
-                                                                text = "Подключить",
+                                                                text = "Войти",
                                                                 color = TypeUI.TextPrimary,
                                                                 fontSize = 12.sp,
                                                                 fontWeight = FontWeight.Medium,
@@ -1493,60 +1640,6 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                 }
-                                            }
-
-                                            OfflineGuardBox(
-                                                isOnline = isOpenedSpeakerConnected,
-                                                onOfflineTap = showOfflineSnackbar,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .consumeWindowInsets(WindowInsets.statusBars)
-                                            ) {
-                                                AtriHomeScreen(
-                                                    status = status,
-                                                    speakerName = openedSpeakerTitle,
-                                                    transportLabel = if (isOpenedSpeakerConnected) transportLabel else "Не в сети",
-                                                    embeddedInSpeakerView = true,
-                                                    isSpeakerConnected = isOpenedSpeakerConnected,
-                                                    accountState = accountState,
-                                                    palette = palette,
-                                                    volumePct = sliderVol.roundToInt().coerceIn(0, 100),
-                                                    progressFrac = homeProgress,
-                                                    orbs = ymOrbs,
-                                                    onBlobTap = {
-                                                        when {
-                                                            status.ymusic.state == "loading" -> client.ymusicStatus()
-                                                            status.ymusic.state == "playing" -> dispatchYMusicControl("pause")
-                                                            status.ymusic.title.isNotBlank() -> dispatchYMusicControl("play")
-                                                            status.ymusic.loggedIn -> dispatchYMusicPlay("wave", null)
-                                                            else -> selectedTab = AppTab.INTEGRATIONS
-                                                        }
-                                                    },
-                                                    onPrev = { dispatchYMusicControl("prev") },
-                                                    onPlayPause = {
-                                                        dispatchYMusicControl(if (status.ymusic.state == "playing") "pause" else "play")
-                                                    },
-                                                    onNext = { dispatchYMusicControl("next") },
-                                                    onSeek = { targetMs ->
-                                                        val music = status.ymusic
-                                                        if (music.trackId.isNotBlank() && music.isActive) {
-                                                            val request = PendingMusicSeek(java.util.UUID.randomUUID().toString(), music.trackId, targetMs, music.seq)
-                                                            pendingSeek = request
-                                                            client.ymusicSeek(request.targetMs, request.trackId, request.id)
-                                                        }
-                                                    },
-                                                    onPlayWavePreset = { mode, query -> dispatchYMusicPlay(mode, query) },
-                                                    onOpenVolume = { showVolumeSheet = true },
-                                                    onOpenEq = { showEqSheet = true },
-                                                    onOpenIntegrations = { selectedTab = AppTab.INTEGRATIONS },
-                                                    onOpenTimers = {
-                                                        speakerTab = SpeakerTab.TIMERS
-                                                        if (isOpenedSpeakerConnected) {
-                                                            client.getTimers()
-                                                            client.getAlarms()
-                                                        }
-                                                    }
-                                                )
                                             }
                                         }
                                     }
@@ -2151,6 +2244,64 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.DEBUG -> {
+                                                        item {
+                                                            var gwInput by remember(relayConfig.gatewayUrl) { mutableStateOf(relayConfig.gatewayUrl) }
+                                                            var didInput by remember(relayConfig.deviceId) { mutableStateOf(relayConfig.deviceId) }
+                                                            var tokInput by remember(relayConfig.token) { mutableStateOf(relayConfig.token) }
+                                                            AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                                    AtriSectionTitle(text = "Удалённый Relay (отладка)")
+                                                                    Text(
+                                                                        "Настраивается автоматически при подключении по Bluetooth. Ручной ввод нужен только для диагностики.",
+                                                                        color = TypeUI.TextSecondary,
+                                                                        fontSize = 12.sp
+                                                                    )
+                                                                    OutlinedTextField(
+                                                                        value = gwInput,
+                                                                        onValueChange = { gwInput = it },
+                                                                        label = { Text("HTTPS шлюз") },
+                                                                        placeholder = { Text("https://ai.leftymods.tech") },
+                                                                        singleLine = true,
+                                                                        modifier = Modifier.fillMaxWidth(),
+                                                                        shape = RoundedCornerShape(14.dp)
+                                                                    )
+                                                                    OutlinedTextField(
+                                                                        value = didInput,
+                                                                        onValueChange = { didInput = it },
+                                                                        label = { Text("Device ID") },
+                                                                        singleLine = true,
+                                                                        modifier = Modifier.fillMaxWidth(),
+                                                                        shape = RoundedCornerShape(14.dp)
+                                                                    )
+                                                                    OutlinedTextField(
+                                                                        value = tokInput,
+                                                                        onValueChange = { tokInput = it },
+                                                                        label = { Text("Bearer токен") },
+                                                                        singleLine = true,
+                                                                        visualTransformation = PasswordVisualTransformation(),
+                                                                        modifier = Modifier.fillMaxWidth(),
+                                                                        shape = RoundedCornerShape(14.dp)
+                                                                    )
+                                                                    Button(
+                                                                        onClick = {
+                                                                            val cfg = RelayConfig(gwInput.trim(), didInput.trim(), tokInput.trim())
+                                                                            relayConfig = cfg
+                                                                            storage.saveRelayConfig(cfg)
+                                                                            connectingMac = null
+                                                                            autoConnectState = "trying"
+                                                                            client.connectRelay(cfg.gatewayUrl, cfg.deviceId, cfg.token)
+                                                                            scope.launch { snackbarHostState.showSnackbar("Relay сохранён, подключаемся...") }
+                                                                        },
+                                                                        enabled = gwInput.trim().startsWith("https://") && didInput.isNotBlank() && tokInput.isNotBlank(),
+                                                                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                                                                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                                                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+                                                                    ) {
+                                                                        Text("Сохранить и подключиться", fontWeight = FontWeight.Bold)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                         guardedItem {
                                                             val canUseTerminal = activeDevice != null && !client.isRelayActive()
                                                             var debugSection by remember { mutableStateOf("ALL") }
@@ -2446,6 +2597,8 @@ fun AtriOSApp(
                                         }
                                     }
                                 }
+                                }
+                            }
                             }
                         }
                         AppTab.INTEGRATIONS -> {
@@ -2613,24 +2766,9 @@ fun AtriOSApp(
                                             AtriSettingsRow(
                                                 icon = Icons.Rounded.Palette,
                                                 title = "Оформление и палитра",
-                                                subtitle = palette.label,
+                                                subtitle = "${surfaceMode.label} • ${palette.label}",
                                                 accentColor = palette.accent,
                                                 onClick = { appSettingsPage = AppSettingsPage.PALETTE }
-                                            )
-                                        }
-                                        item {
-                                            AtriSectionTitle(
-                                                text = "Подключение",
-                                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-                                            )
-                                        }
-                                        item {
-                                            AtriSettingsRow(
-                                                icon = Icons.Rounded.Cloud,
-                                                title = "Подключение через интернет",
-                                                subtitle = if (relayConfig.gatewayUrl.isNotBlank() && relayConfig.deviceId.isNotBlank()) "Настроен HTTPS шлюз" else "Удалённое управление (Relay)",
-                                                accentColor = palette.accent,
-                                                onClick = { appSettingsPage = AppSettingsPage.RELAY }
                                             )
                                         }
                                         item {
@@ -2680,6 +2818,41 @@ fun AtriOSApp(
                                         }
                                         when (curPage) {
                                             AppSettingsPage.PALETTE -> {
+                                                item {
+                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                            AtriSectionTitle(text = "Режим оформления")
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                SurfaceMode.entries.forEach { mode ->
+                                                                    val sel = surfaceMode == mode
+                                                                    Surface(
+                                                                        onClick = { onSurfaceModeChange(mode) },
+                                                                        modifier = Modifier.weight(1f).height(44.dp),
+                                                                        shape = RoundedCornerShape(14.dp),
+                                                                        color = if (sel) palette.accent.copy(alpha = 0.18f) else palette.cardHighBg,
+                                                                        border = BorderStroke(
+                                                                            width = if (sel) 1.5.dp else 1.dp,
+                                                                            color = if (sel) palette.accent else TypeUI.Hairline
+                                                                        )
+                                                                    ) {
+                                                                        Box(contentAlignment = Alignment.Center) {
+                                                                            Text(
+                                                                                text = mode.label,
+                                                                                color = if (sel) palette.accent else TypeUI.TextPrimary,
+                                                                                fontSize = 13.sp,
+                                                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                                                maxLines = 1
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                                 item {
                                                     AtriSurfaceCard(containerColor = palette.cardBg) {
                                                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2869,64 +3042,6 @@ fun AtriOSApp(
                                                     )
                                                 }
                                             }
-                                            AppSettingsPage.RELAY -> {
-                                                item {
-                                                    var gwInput by remember(relayConfig.gatewayUrl) { mutableStateOf(relayConfig.gatewayUrl) }
-                                                    var didInput by remember(relayConfig.deviceId) { mutableStateOf(relayConfig.deviceId) }
-                                                    var tokInput by remember(relayConfig.token) { mutableStateOf(relayConfig.token) }
-                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                            AtriSectionTitle(
-                                                                text = "HTTPS Relay шлюз",
-                                                                subtitle = "Позволяет управлять колонкой через интернет вне зоны Bluetooth."
-                                                            )
-                                                            OutlinedTextField(
-                                                                value = gwInput,
-                                                                onValueChange = { gwInput = it },
-                                                                label = { Text("HTTPS шлюз") },
-                                                                placeholder = { Text("https://ai.leftymods.tech") },
-                                                                singleLine = true,
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                shape = RoundedCornerShape(14.dp)
-                                                            )
-                                                            OutlinedTextField(
-                                                                value = didInput,
-                                                                onValueChange = { didInput = it },
-                                                                label = { Text("Device ID") },
-                                                                singleLine = true,
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                shape = RoundedCornerShape(14.dp)
-                                                            )
-                                                            OutlinedTextField(
-                                                                value = tokInput,
-                                                                onValueChange = { tokInput = it },
-                                                                label = { Text("Bearer токен") },
-                                                                singleLine = true,
-                                                                visualTransformation = PasswordVisualTransformation(),
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                shape = RoundedCornerShape(14.dp)
-                                                            )
-                                                            Button(
-                                                                onClick = {
-                                                                    val cfg = RelayConfig(gwInput.trim(), didInput.trim(), tokInput.trim())
-                                                                    relayConfig = cfg
-                                                                    storage.saveRelayConfig(cfg)
-                                                                    connectingMac = null
-                                                                    autoConnectState = "trying"
-                                                                    client.connectRelay(cfg.gatewayUrl, cfg.deviceId, cfg.token)
-                                                                    scope.launch { snackbarHostState.showSnackbar("Relay сохранён, подключаемся...") }
-                                                                },
-                                                                enabled = gwInput.trim().startsWith("https://") && didInput.isNotBlank() && tokInput.isNotBlank(),
-                                                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                                                                shape = RoundedCornerShape(TypeUI.RadiusPill),
-                                                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
-                                                            ) {
-                                                                Text("Сохранить и подключиться", fontWeight = FontWeight.Bold)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
                                             AppSettingsPage.APP_ABOUT -> {
                                                 item {
                                                     AtriSurfaceCard(containerColor = palette.cardBg) {
@@ -3062,77 +3177,6 @@ fun AtriOSApp(
                     TextButton(onClick = { showRebootDialog = false }) { Text("Отмена", color = TypeUI.TextSecondary) }
                 }
             )
-        }
-    }
-}
-
-@Composable
-private fun MiniPlayerCard(
-    title: String,
-    artist: String,
-    coverUrl: String,
-    liked: Boolean,
-    playing: Boolean,
-    progressFrac: Float,
-    palette: AppPalette,
-    interactive: Boolean,
-    onOpenBigPlayer: () -> Unit,
-    onLike: () -> Unit,
-    onTogglePlay: () -> Unit
-) {
-    val cardShape = RoundedCornerShape(if (palette.isYandexOriginal) 18.dp else TypeUI.RadiusCard)
-    val borderStroke = if (palette.isYandexOriginal) BorderStroke(1.dp, Color(0xFF333333)) else BorderStroke(1.dp, TypeUI.Hairline)
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (interactive) Modifier.clickable { onOpenBigPlayer() } else Modifier),
-        shape = cardShape,
-        color = if (palette.isYandexOriginal) Color(0xFF141414) else palette.cardBg,
-        border = borderStroke
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            if (palette.isYandexOriginal) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .background(Color(0xFF2B2B2B))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progressFrac)
-                            .fillMaxHeight()
-                            .background(palette.accent)
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                AsyncCoverArt(url = coverUrl, shape = RoundedCornerShape(10.dp), modifier = Modifier.size(42.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title.ifBlank { "Моя волна" }, color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (artist.isNotBlank()) {
-                        Text(artist, color = TypeUI.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                IconButton(onClick = { if (interactive) onLike() }, modifier = Modifier.size(32.dp)) {
-                    Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, contentDescription = null, tint = if (liked) Color(0xFFFF2E7A) else TypeUI.TextPrimary, modifier = Modifier.size(20.dp))
-                }
-                IconButton(
-                    onClick = { if (interactive) onTogglePlay() },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = if (palette.isYandexOriginal) palette.accent else TypeUI.TextPrimary,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-            }
         }
     }
 }

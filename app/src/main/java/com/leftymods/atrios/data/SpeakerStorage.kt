@@ -107,6 +107,12 @@ class SpeakerStorage(
         prefs.edit().putString("app_palette", id).apply()
     }
 
+    fun loadSurfaceMode(): String = prefs.getString("surface_mode", "dark") ?: "dark"
+
+    fun saveSurfaceMode(mode: String) {
+        prefs.edit().putString("surface_mode", mode).apply()
+    }
+
     fun loadCustomColors(): Pair<Int, Int> {
         val accent = prefs.getInt("custom_accent_argb", 0xFF00E5FF.toInt())
         val secondary = prefs.getInt("custom_secondary_argb", 0xFFFF2E7A.toInt())

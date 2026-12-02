@@ -777,6 +777,22 @@ class BtControlClient(
                         if (reply != null && rtype != "coalesced") {
                             handlePacket(reply)
                         }
+                        val needsImmediateStatus = cmdName in setOf(
+                            "ymusic_control", "ymusic_play", "ymusic_seek", "ymusic_wave", "set_volume"
+                        )
+                        if (needsImmediateStatus && rtype != "status") {
+                            try {
+                                val statusResp = relayHttpGet("$relayGateway/relay/v1/app/$relayDeviceId/status", relayToken)
+                                val st = statusResp.optJSONObject("status")
+                                if (st != null && st.length() > 0) {
+                                    handlePacket(st)
+                                }
+                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
+                                // Regular relay poll loop will refresh state shortly
+                            }
+                        }
                         return@launch
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
@@ -826,6 +842,9 @@ class BtControlClient(
                 try {
                     writeJson(payload)
                     DebugLogStore.log("INFO", "BT", "tx cmd=$cmdName")
+                    if (cmdName == "ymusic_control" || cmdName == "ymusic_play" || cmdName == "ymusic_seek") {
+                        writeJson(JSONObject().put("cmd", "ymusic_status"))
+                    }
                 } catch (e: java.io.IOException) {
                     if (!isSilentPoll && !isCoalesceable) {
                         withContext(Dispatchers.Main) {
