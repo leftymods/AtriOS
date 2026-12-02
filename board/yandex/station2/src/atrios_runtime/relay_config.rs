@@ -7,6 +7,7 @@ use crate::sys::atomic_write_bytes;
 
 const CONFIG_FILE: &str = "/var/lib/atrios/relay.json";
 const LEGACY_CONFIG_FILE: &str = "/var/lib/atrios/ai.json";
+const LEGACY_ETC_CONFIG_FILE: &str = "/etc/atrios/atriai.json";
 const DEFAULT_GATEWAY: &str = "https://ai.leftymods.tech";
 
 #[derive(Clone, Debug)]
@@ -29,7 +30,8 @@ impl Default for RelayConfig {
 pub fn load_config() -> RelayConfig {
     let mut config = RelayConfig::default();
     let data = fs::read_to_string(CONFIG_FILE)
-        .or_else(|_| fs::read_to_string(LEGACY_CONFIG_FILE));
+        .or_else(|_| fs::read_to_string(LEGACY_CONFIG_FILE))
+        .or_else(|_| fs::read_to_string(LEGACY_ETC_CONFIG_FILE));
     if let Ok(text) = data {
         if let Ok(json) = Json::parse(&text) {
             if let Some(server) = json.get_str("server").or_else(|| json.get_str("gateway")) {
