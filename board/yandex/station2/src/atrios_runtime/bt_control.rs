@@ -27,6 +27,7 @@ const IDLE_TIMEOUT_SECS: u64 = 300;
 const VOLUME_FILE: &str = "/var/lib/atrios/volume";
 const PRE_MUTE_VOLUME_FILE: &str = "/var/lib/atrios/volume-before-mute";
 const BT_PAIRED_FILE: &str = "/var/lib/atrios/bt_paired";
+const SETUP_DONE_FILE: &str = "/var/lib/atrios/setup_done";
 const BT_PAIR_UNTIL_FILE: &str = "/var/run/atrios-bt-pair-until";
 const BUTTONS_STATE_FILE: &str = "/var/run/atrios/buttons.json";
 const TIMERS_FILE: &str = "/var/run/atrios/timers.json";
@@ -1570,6 +1571,7 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
             ]))
         }
         "wifi_connect" => {
+            mark_initial_setup_done();
             let ssid = map.get("ssid").and_then(|v| v.as_str()).unwrap_or("");
             let psk = map.get("psk").and_then(|v| v.as_str()).unwrap_or("");
             if !ssid.is_empty() {
@@ -1982,14 +1984,65 @@ fn configure_stealth_ble_beacon_once() -> bool {
     ok_data && ok_en
 }
 
+fn is_initial_setup_done() -> bool {
+    if Path::new(SETUP_DONE_FILE).exists() {
+        return true;
+    }
+    if fs::read_to_string(BT_PAIRED_FILE)
+        .ok()
+        .is_some_and(|t| t.lines().any(|l| is_mac(l.trim())))
+    {
+        return true;
+    }
+    let wifi_configured = fs::read_to_string("/etc/wpa_supplicant.conf")
+        .ok()
+        .is_some_and(|t| t.contains("ssid="));
+    if wifi_configured {
+        return true;
+    }
+    let wifi_up = Command::new("ip")
+        .args(["-4", "addr", "show", "wlan0"])
+        .output()
+        .ok()
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("inet "));
+    wifi_up
+}
+
+fn disable_stealth_ble_beacon() {
+    let _ = Command::new("hcitool")
+        .args(["-i", "hci0", "cmd", "0x08", "0x000a", "00"])
+        .output();
+}
+
+fn mark_initial_setup_done() {
+    if !Path::new(SETUP_DONE_FILE).exists() {
+        let _ = fs::create_dir_all("/var/lib/atrios");
+        let _ = fs::write(SETUP_DONE_FILE, b"1
+");
+    }
+    disable_stealth_ble_beacon();
+}
+
 fn spawn_stealth_ble_beacon() {
     thread::spawn(|| {
-        let mut logged = false;
+        let mut beacon_active = false;
+        let mut logged_disabled = false;
         loop {
+            if is_initial_setup_done() {
+                if beacon_active || !logged_disabled {
+                    disable_stealth_ble_beacon();
+                    beacon_active = false;
+                    logged_disabled = true;
+                    eprintln!("[bt-control] initial setup complete; stealth BLE beacon disabled (say 'Атри, включи блютуз' for BT speaker mode)");
+                }
+                thread::sleep(Duration::from_secs(60));
+                continue;
+            }
+            logged_disabled = false;
             let ok = configure_stealth_ble_beacon_once();
-            if ok && !logged {
-                eprintln!("[bt-control] stealth BLE provisioning beacon active (hidden from system BT list)");
-                logged = true;
+            if ok && !beacon_active {
+                eprintln!("[bt-control] stealth BLE provisioning beacon active for initial setup (hidden from system BT list)");
+                beacon_active = true;
             }
             thread::sleep(Duration::from_secs(if ok { 45 } else { 5 }));
         }

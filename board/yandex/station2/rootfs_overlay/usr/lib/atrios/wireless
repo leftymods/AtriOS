@@ -157,11 +157,9 @@ case "$CMD" in
           fi
           hciconfig hci0 name "$DEV_NAME" 2>/dev/null || true
           hciconfig hci0 class 0x240414 2>/dev/null || true
-          if [ -f "$BT_HIDDEN_FILE" ] || [ -s /var/lib/atrios/bt_paired ]; then
-            hciconfig hci0 pscan 2>/dev/null || true
-          else
-            hciconfig hci0 piscan 2>/dev/null || true
-          fi
+          # Keep Classic BT hidden (pscan only, no ISCAN) on boot;
+          # initial setup uses stealth BLE beacon, and normal BT speaker mode is activated via "Атри, включи блютуз"
+          hciconfig hci0 pscan 2>/dev/null || true
         fi
       # 2. Controller in H5 mode (BT_RC == 2) - Try vendor rtk_hciattach if available
       elif [ "${BT_RC:-0}" -eq 2 ] && [ -x /usr/bin/rtk_hciattach ]; then
