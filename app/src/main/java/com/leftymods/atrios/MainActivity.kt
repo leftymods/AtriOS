@@ -153,7 +153,7 @@ private enum class SpeakerSettingsPage(val title: String, val subtitle: String, 
     ROOM("Комната и имя", "Расположение колонки в доме", Icons.Rounded.Home),
     SOUND("Звук и эквалайзер", "Громкость, эквалайзер, качество", Icons.Rounded.GraphicEq),
     QUALITY("Качество музыки", "Поток Яндекс Музыки для следующих треков", Icons.Rounded.MusicNote),
-    ASSISTANT("Голосовой стек Atri", "Активация, плагины, погода", Icons.Rounded.AutoAwesome),
+    ASSISTANT("Ассистент и плагины", "Активация, плагины, погода", Icons.Rounded.AutoAwesome),
     PLUGINS("Модули и плагины", "Слово активации, настройки служб", Icons.Rounded.Extension),
     WEATHER("Погода", "Город для голосового ответа", Icons.Rounded.WbSunny),
     WIFI("Wi-Fi и сеть", "Текущая сеть и подключение", Icons.Rounded.Wifi),
@@ -167,6 +167,8 @@ private enum class SpeakerSettingsPage(val title: String, val subtitle: String, 
         get() = when (this) {
             ROOT -> null
             QUALITY -> SOUND
+            PLUGINS, WEATHER -> ASSISTANT
+            DEBUG -> ABOUT
             else -> ROOT
         }
 }
@@ -895,7 +897,14 @@ fun AtriOSApp(
 
     DisposableEffect(Unit) { onDispose { client.disconnect(silent = true) } }
 
-    val connectedMac: String? = if (connected) (activeDevice?.address ?: "__active__") else null
+    val uniqueSavedSpeakers = remember(savedSpeakers) {
+        savedSpeakers.distinctBy { it.mac.trim().uppercase() }
+    }
+    val connectedMac: String? = if (connected) {
+        activeDevice?.address
+            ?: uniqueSavedSpeakers.firstOrNull()?.mac
+            ?: "__active__"
+    } else null
     val isConnecting = !connected && autoConnectState == "trying"
     val curAppVer = remember { AppUpdater.currentVersionName(context) }
     val curAppCode = remember {
@@ -1100,11 +1109,9 @@ fun AtriOSApp(
                             } else 0f
 
                             if (openedSpeakerMac == null) {
-                                val servicesConnectedCount = (if (accountState.loggedIn) 1 else 0) +
-                                    (if (status.ymusic.loggedIn || storage.loadYMusicToken().isNotBlank()) 1 else 0)
                                 AtriHomeHubScreen(
                                     palette = palette,
-                                    savedSpeakers = savedSpeakers,
+                                    savedSpeakers = uniqueSavedSpeakers,
                                     connectedMac = connectedMac,
                                     connectingMac = connectingMac,
                                     isConnecting = isConnecting,
@@ -1113,8 +1120,6 @@ fun AtriOSApp(
                                     activeSpeakerVolume = sliderVol.roundToInt().coerceIn(0, 100),
                                     activeSpeakerPlaying = status.ymusic.state == "playing",
                                     activeSpeakerTrack = status.ymusic.title,
-                                    timersCount = timers.size,
-                                    servicesConnectedCount = servicesConnectedCount,
                                     onOpenSpeaker = { speaker ->
                                         openedSpeakerMac = speaker.mac
                                         speakerSettingsPage = null
@@ -1157,29 +1162,11 @@ fun AtriOSApp(
                                     onOpenAddSpeaker = {
                                         bondedRefreshSeq++
                                         showAddSpeakerSheet = true
-                                    },
-                                    onOpenAppSettings = {
-                                        selectedTab = AppTab.SETTINGS
-                                        appSettingsPage = AppSettingsPage.ROOT
-                                    },
-                                    onOpenTimers = {
-                                        selectedTab = AppTab.TIMERS
-                                        if (connected) {
-                                            client.getTimers()
-                                            client.getAlarms()
-                                        }
-                                    },
-                                    onOpenServices = {
-                                        selectedTab = AppTab.INTEGRATIONS
-                                    },
-                                    onOpenPalette = {
-                                        selectedTab = AppTab.SETTINGS
-                                        appSettingsPage = AppSettingsPage.PALETTE
                                     }
                                 )
                             } else {
                                 val targetMac = openedSpeakerMac!!
-                                val openedSavedSpeaker = savedSpeakers.firstOrNull { it.mac.equals(targetMac, ignoreCase = true) }
+                                val openedSavedSpeaker = uniqueSavedSpeakers.firstOrNull { it.mac.equals(targetMac, ignoreCase = true) }
                                 val isOpenedSpeakerConnected = connected && (
                                     targetMac == "__active__" ||
                                         (activeDevice != null && activeDevice!!.address.equals(targetMac, ignoreCase = true)) ||
@@ -1405,7 +1392,7 @@ fun AtriOSApp(
                                                 }
                                                 item {
                                                     AtriSectionTitle(
-                                                        text = "Управление станцией",
+                                                        text = "Станция",
                                                         modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
                                                     )
                                                 }
@@ -1428,23 +1415,6 @@ fun AtriOSApp(
                                                         )
                                                         HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
                                                         AtriSettingsRow(
-                                                            icon = Icons.Rounded.RestartAlt,
-                                                            title = "Перезагрузить колонку",
-                                                            subtitle = "Мягкая перезагрузка системы",
-                                                            accentColor = palette.accent,
-                                                            onClick = { showRebootDialog = true }
-                                                        )
-                                                    }
-                                                }
-                                                item {
-                                                    AtriSectionTitle(
-                                                        text = "Звук и ассистент",
-                                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-                                                    )
-                                                }
-                                                item {
-                                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                                        AtriSettingsRow(
                                                             icon = Icons.Rounded.GraphicEq,
                                                             title = "Звук и эквалайзер",
                                                             subtitle = "Громкость, эквалайзер, качество",
@@ -1454,29 +1424,10 @@ fun AtriOSApp(
                                                         HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
                                                         AtriSettingsRow(
                                                             icon = Icons.Rounded.AutoAwesome,
-                                                            title = "Голосовой стек Atri",
-                                                            subtitle = if (ovosPluginSupport) "Активация, ${ovosPlugins.size} модулей" else "Активация, плагины, погода",
+                                                            title = "Ассистент и плагины",
+                                                            subtitle = if (ovosPluginSupport) "Активация, ${ovosPlugins.size} модулей, погода" else "Активация, плагины, погода",
                                                             accentColor = palette.accent,
                                                             onClick = { speakerSettingsPage = SpeakerSettingsPage.ASSISTANT }
-                                                        )
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.Extension,
-                                                            title = "Модули и плагины",
-                                                            subtitle = "Слово активации, настройки служб",
-                                                            accentColor = palette.accent,
-                                                            onClick = {
-                                                                speakerSettingsPage = SpeakerSettingsPage.PLUGINS
-                                                                client.requestOvosPlugins()
-                                                            }
-                                                        )
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.WbSunny,
-                                                            title = "Погода",
-                                                            subtitle = status.weather?.city.orEmpty().ifBlank { "Город для голосового ответа" },
-                                                            accentColor = palette.accent,
-                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.WEATHER }
                                                         )
                                                     }
                                                 }
@@ -1530,37 +1481,44 @@ fun AtriOSApp(
                                                             accentColor = palette.accent,
                                                             onClick = { speakerSettingsPage = SpeakerSettingsPage.ABOUT }
                                                         )
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.BugReport,
-                                                            title = "Диагностика",
-                                                            subtitle = "Логи, VQE, терминал, тест звука",
-                                                            accentColor = palette.accent,
-                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.DEBUG }
-                                                        )
                                                     }
                                                 }
                                                 item {
-                                                    HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(vertical = 4.dp))
-                                                    AtriSettingsRow(
-                                                        icon = Icons.Rounded.LinkOff,
-                                                        title = "Удалить колонку из списка",
-                                                        subtitle = "Отвязать устройство от приложения",
-                                                        isDestructive = true,
-                                                        showChevron = false,
-                                                        onClick = {
-                                                            if (targetMac != "__active__") {
-                                                                savedSpeakers = storage.removeSpeaker(targetMac)
-                                                            }
-                                                            if (isOpenedSpeakerConnected) {
-                                                                autoConnectState = "manual"
-                                                                connectingMac = null
-                                                                client.disconnect()
-                                                            }
-                                                            openedSpeakerMac = null
-                                                            speakerSettingsPage = null
-                                                        }
+                                                    AtriSectionTitle(
+                                                        text = "Действия",
+                                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
                                                     )
+                                                }
+                                                item {
+                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.RestartAlt,
+                                                            title = "Перезагрузить колонку",
+                                                            subtitle = "Мягкая перезагрузка системы",
+                                                            accentColor = palette.accent,
+                                                            onClick = { showRebootDialog = true }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.LinkOff,
+                                                            title = "Удалить колонку из списка",
+                                                            subtitle = "Отвязать устройство от приложения",
+                                                            isDestructive = true,
+                                                            showChevron = false,
+                                                            onClick = {
+                                                                if (targetMac != "__active__") {
+                                                                    savedSpeakers = storage.removeSpeaker(targetMac)
+                                                                }
+                                                                if (isOpenedSpeakerConnected) {
+                                                                    autoConnectState = "manual"
+                                                                    connectingMac = null
+                                                                    client.disconnect()
+                                                                }
+                                                                openedSpeakerMac = null
+                                                                speakerSettingsPage = null
+                                                            }
+                                                        )
+                                                    }
                                                 }
                                             } else {
                                                 item {
@@ -2459,39 +2417,18 @@ fun AtriOSApp(
                                         }
                                         item {
                                             AtriSectionTitle(
-                                                text = "Аккаунт и подключения",
+                                                text = "Подключение",
                                                 modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
                                             )
                                         }
                                         item {
-                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                AtriSettingsRow(
-                                                    icon = Icons.Rounded.Extension,
-                                                    title = "Аккаунт AtriOS и сервисы",
-                                                    subtitle = if (accountState.loggedIn) accountState.username else "Яндекс Музыка, Atri ID",
-                                                    accentColor = palette.accent,
-                                                    onClick = { selectedTab = AppTab.INTEGRATIONS }
-                                                )
-                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                AtriSettingsRow(
-                                                    icon = Icons.Rounded.Cloud,
-                                                    title = "Подключение через интернет",
-                                                    subtitle = if (relayConfig.gatewayUrl.isNotBlank() && relayConfig.deviceId.isNotBlank()) "Настроен HTTPS шлюз" else "Удалённое управление (Relay)",
-                                                    accentColor = palette.accent,
-                                                    onClick = { appSettingsPage = AppSettingsPage.RELAY }
-                                                )
-                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                AtriSettingsRow(
-                                                    icon = Icons.Rounded.Add,
-                                                    title = "Добавить колонку",
-                                                    subtitle = "Поиск по Bluetooth или Relay",
-                                                    accentColor = palette.accent,
-                                                    onClick = {
-                                                        bondedRefreshSeq++
-                                                        showAddSpeakerSheet = true
-                                                    }
-                                                )
-                                            }
+                                            AtriSettingsRow(
+                                                icon = Icons.Rounded.Cloud,
+                                                title = "Подключение через интернет",
+                                                subtitle = if (relayConfig.gatewayUrl.isNotBlank() && relayConfig.deviceId.isNotBlank()) "Настроен HTTPS шлюз" else "Удалённое управление (Relay)",
+                                                accentColor = palette.accent,
+                                                onClick = { appSettingsPage = AppSettingsPage.RELAY }
+                                            )
                                         }
                                         item {
                                             AtriSectionTitle(
@@ -2794,7 +2731,7 @@ fun AtriOSApp(
                                                             AtriSectionTitle(text = "AtriOS Control")
                                                             InfoRow("Версия", "v$curAppVer")
                                                             InfoRow("Код сборки", "$curAppCode")
-                                                            InfoRow("Сохранённых колонок", "${savedSpeakers.size}")
+                                                            InfoRow("Сохранённых колонок", "${uniqueSavedSpeakers.size}")
                                                             InfoRow("Репозиторий", "leftymods/MainlineAtriOS-app")
                                                         }
                                                     }
@@ -2855,7 +2792,7 @@ fun AtriOSApp(
             AddSpeakerSheet(
                 palette = palette,
                 hasBtPermissions = hasPerms,
-                savedSpeakers = savedSpeakers,
+                savedSpeakers = uniqueSavedSpeakers,
                 bondedDevices = bondedDevices,
                 relayConfig = relayConfig,
                 isConnecting = isConnecting,
@@ -2874,7 +2811,6 @@ fun AtriOSApp(
                 onConnectDevice = { dev ->
                     connectingMac = dev.address
                     autoConnectState = "trying"
-                    openedSpeakerMac = dev.address
                     speakerSettingsPage = null
                     selectedTab = AppTab.HOME
                     client.connect(dev)
@@ -2891,7 +2827,7 @@ fun AtriOSApp(
                     storage.saveRelayConfig(cfg)
                     connectingMac = null
                     autoConnectState = "trying"
-                    openedSpeakerMac = "__active__"
+                    openedSpeakerMac = uniqueSavedSpeakers.firstOrNull()?.mac ?: "__active__"
                     speakerSettingsPage = null
                     selectedTab = AppTab.HOME
                     client.connectRelay(cfg.gatewayUrl, cfg.deviceId, cfg.token)

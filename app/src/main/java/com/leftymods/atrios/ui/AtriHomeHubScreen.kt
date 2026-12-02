@@ -14,19 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BluetoothSearching
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speaker
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -35,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,7 +43,6 @@ import com.leftymods.atrios.ui.theme.TypeUI
 private sealed interface HomeDeviceSlot {
     data class Saved(val speaker: SavedSpeaker) : HomeDeviceSlot
     data object ActiveVirtual : HomeDeviceSlot
-    data object AddCard : HomeDeviceSlot
 }
 
 @Composable
@@ -64,42 +57,30 @@ fun AtriHomeHubScreen(
     activeSpeakerVolume: Int,
     activeSpeakerPlaying: Boolean,
     activeSpeakerTrack: String,
-    timersCount: Int,
-    servicesConnectedCount: Int,
     onOpenSpeaker: (SavedSpeaker) -> Unit,
     onToggleConnectSpeaker: (SavedSpeaker) -> Unit,
     onOpenActiveSpeaker: () -> Unit,
     onOpenAddSpeaker: () -> Unit,
-    onOpenAppSettings: () -> Unit,
-    onOpenTimers: () -> Unit,
-    onOpenServices: () -> Unit,
-    onOpenPalette: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val hasUnlistedActive = connectedMac != null &&
-        savedSpeakers.none { it.mac.equals(connectedMac, ignoreCase = true) }
+    val dedupedSpeakers = remember(savedSpeakers) {
+        savedSpeakers.distinctBy { it.mac.trim().uppercase() }
+    }
+    val showActiveVirtual = dedupedSpeakers.isEmpty() && connectedMac != null
 
-    val deviceRows = remember(savedSpeakers, hasUnlistedActive) {
-        if (savedSpeakers.isEmpty() && !hasUnlistedActive) {
-            emptyList()
-        } else {
-            buildList<HomeDeviceSlot> {
-                if (hasUnlistedActive) {
-                    add(HomeDeviceSlot.ActiveVirtual)
-                }
-                savedSpeakers.forEach { add(HomeDeviceSlot.Saved(it)) }
-                add(HomeDeviceSlot.AddCard)
-            }.chunked(2)
+    val deviceRows = remember(dedupedSpeakers, showActiveVirtual) {
+        when {
+            showActiveVirtual -> listOf(listOf(HomeDeviceSlot.ActiveVirtual))
+            dedupedSpeakers.isEmpty() -> emptyList()
+            else -> dedupedSpeakers.map<SavedSpeaker, HomeDeviceSlot> { HomeDeviceSlot.Saved(it) }.chunked(2)
         }
     }
 
     val headerSubtitle = when {
         connectedMac != null -> "Подключена: ${activeSpeakerName.ifBlank { "Яндекс Станция" }}"
-        savedSpeakers.isEmpty() -> "Добавьте первую колонку"
-        else -> "${savedSpeakers.size} устр."
+        dedupedSpeakers.isEmpty() -> "Добавьте первую колонку"
+        else -> "${dedupedSpeakers.size} устр."
     }
-
-    val speakersChipCount = savedSpeakers.size + if (hasUnlistedActive) 1 else 0
 
     LazyColumn(
         modifier = modifier
@@ -133,73 +114,12 @@ fun AtriHomeHubScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HomeHeaderIconButton(
-                        icon = Icons.Rounded.Settings,
-                        contentDescription = "Настройки приложения",
-                        palette = palette,
-                        onClick = onOpenAppSettings
-                    )
-                    HomeHeaderIconButton(
-                        icon = Icons.Rounded.Add,
-                        contentDescription = "Добавить колонку",
-                        palette = palette,
-                        onClick = onOpenAddSpeaker
-                    )
-                }
-            }
-        }
-
-        item(key = "home_quick_chips") {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                item(key = "chip_speakers") {
-                    HomeCategoryChip(
-                        icon = Icons.Rounded.Speaker,
-                        iconTint = palette.accent,
-                        title = "Колонки",
-                        subtitle = "$speakersChipCount устр.",
-                        palette = palette,
-                        onClick = {
-                            if (connectedMac != null) onOpenActiveSpeaker() else onOpenAddSpeaker()
-                        }
-                    )
-                }
-                item(key = "chip_timers") {
-                    HomeCategoryChip(
-                        icon = Icons.Rounded.Timer,
-                        iconTint = if (timersCount > 0) palette.accent else TypeUI.TextPrimary,
-                        title = "Таймеры",
-                        subtitle = if (timersCount > 0) "$timersCount акт." else "Нет акт.",
-                        palette = palette,
-                        onClick = onOpenTimers
-                    )
-                }
-                item(key = "chip_services") {
-                    HomeCategoryChip(
-                        icon = Icons.Rounded.Extension,
-                        iconTint = if (servicesConnectedCount > 0) palette.accent else TypeUI.TextPrimary,
-                        title = "Сервисы",
-                        subtitle = "$servicesConnectedCount подкл.",
-                        palette = palette,
-                        onClick = onOpenServices
-                    )
-                }
-                item(key = "chip_palette") {
-                    HomeCategoryChip(
-                        icon = Icons.Rounded.Palette,
-                        iconTint = palette.accent,
-                        title = "Тема",
-                        subtitle = palette.label,
-                        palette = palette,
-                        onClick = onOpenPalette
-                    )
-                }
+                HomeHeaderIconButton(
+                    icon = Icons.Rounded.Add,
+                    contentDescription = "Добавить колонку",
+                    palette = palette,
+                    onClick = onOpenAddSpeaker
+                )
             }
         }
 
@@ -207,7 +127,7 @@ fun AtriHomeHubScreen(
             AtriSectionTitle(text = "Устройства")
         }
 
-        if (savedSpeakers.isEmpty() && connectedMac == null) {
+        if (dedupedSpeakers.isEmpty() && connectedMac == null) {
             item(key = "home_devices_empty") {
                 AtriSurfaceCard(
                     containerColor = palette.cardBg,
@@ -253,9 +173,8 @@ fun AtriHomeHubScreen(
                 key = { row ->
                     row.joinToString("_") { slot ->
                         when (slot) {
-                            is HomeDeviceSlot.Saved -> "saved_${slot.speaker.mac}"
+                            is HomeDeviceSlot.Saved -> "saved_${slot.speaker.mac.trim().uppercase()}"
                             HomeDeviceSlot.ActiveVirtual -> "active_virtual"
-                            HomeDeviceSlot.AddCard -> "add_card"
                         }
                     }
                 }
@@ -268,8 +187,10 @@ fun AtriHomeHubScreen(
                         when (slot) {
                             is HomeDeviceSlot.Saved -> {
                                 val speaker = slot.speaker
-                                val isOnline = connectedMac != null &&
-                                    speaker.mac.equals(connectedMac, ignoreCase = true)
+                                val isOnline = connectedMac != null && (
+                                    speaker.mac.equals(connectedMac, ignoreCase = true) ||
+                                        (connectedMac == "__active__" && dedupedSpeakers.firstOrNull()?.mac.equals(speaker.mac, ignoreCase = true))
+                                    )
                                 val isConnectingThis = isConnecting &&
                                     connectingMac != null &&
                                     speaker.mac.equals(connectingMac, ignoreCase = true)
@@ -312,14 +233,6 @@ fun AtriHomeHubScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-
-                            HomeDeviceSlot.AddCard -> {
-                                HomeAddSpeakerCard(
-                                    palette = palette,
-                                    onClick = onOpenAddSpeaker,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
                         }
                     }
                     if (row.size == 1) {
@@ -355,53 +268,6 @@ private fun HomeHeaderIconButton(
                 tint = TypeUI.TextPrimary,
                 modifier = Modifier.size(20.dp)
             )
-        }
-    }
-}
-
-@Composable
-private fun HomeCategoryChip(
-    icon: ImageVector,
-    iconTint: Color,
-    title: String,
-    subtitle: String,
-    palette: AppPalette,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = palette.cardBg,
-        border = BorderStroke(1.dp, TypeUI.Hairline)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(20.dp)
-            )
-            Column {
-                Text(
-                    text = title,
-                    color = TypeUI.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    color = TypeUI.TextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }
@@ -526,45 +392,6 @@ private fun HomeSpeakerCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun HomeAddSpeakerCard(
-    palette: AppPalette,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.height(152.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = palette.cardBg.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, TypeUI.Hairline)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            AtriIconBadge(
-                icon = Icons.Rounded.Add,
-                tint = palette.accent,
-                size = 42.dp,
-                iconSize = 22.dp
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = "Добавить\nколонку",
-                color = TypeUI.TextSecondary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                lineHeight = 18.sp,
-                textAlign = TextAlign.Center
-            )
         }
     }
 }

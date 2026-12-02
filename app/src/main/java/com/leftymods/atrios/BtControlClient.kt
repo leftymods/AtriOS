@@ -238,20 +238,74 @@ class BtControlClient(
                     }
                     val sock = device.createRfcommSocketToServiceRecord(SPP_UUID)
                     sock.connect()
-                    btLastAttemptFailed.set(false)
                     socket = sock
                     writer = OutputStreamWriter(sock.outputStream, Charsets.UTF_8)
                     withContext(Dispatchers.Main) {
-                        onConnectionState(true, "Подключено: ${device.name ?: device.address}", device)
+                        onConnectionState(false, "Рукопожатие AtriOS: ${device.name ?: device.address}...", device)
                     }
 
-                    // Initial sync (get_status already embeds ota & ymusic)
+                    // Strict AtriOS protocol handshake before accepting the BT device as a speaker.
+                    // Prevents headphones, cars, or generic SPP devices from opening the speaker UI.
                     writeJson(JSONObject().put("cmd", "get_status"))
+                    val reader = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
+                    val handshakeDone = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val handshakeTimeoutJob = scope.launch(Dispatchers.IO) {
+                        delay(3500)
+                        if (!handshakeDone.get()) {
+                            DebugLogStore.log("WARN", "BT", "Handshake timeout (3.5s) for ${device.name ?: device.address}; not an AtriOS speaker")
+                            try { sock.close() } catch (_: Exception) {}
+                        }
+                    }
+
+                    var firstStatusPacket: JSONObject? = null
+                    val bufferedPackets = mutableListOf<JSONObject>()
+                    try {
+                        var attempts = 0
+                        while (isActive && !userDisconnected && attempts < 16) {
+                            val line = reader.readLine() ?: break
+                            if (line.isBlank()) continue
+                            attempts++
+                            val parsed = try { JSONObject(line) } catch (_: Exception) { null }
+                            if (parsed != null) {
+                                val t = parsed.optString("type")
+                                if (t == "status" && (parsed.has("device") || parsed.has("audio") || parsed.has("wifi"))) {
+                                    firstStatusPacket = parsed
+                                    handshakeDone.set(true)
+                                    break
+                                } else if (t.isNotBlank()) {
+                                    bufferedPackets.add(parsed)
+                                }
+                            }
+                        }
+                    } finally {
+                        handshakeTimeoutJob.cancel()
+                    }
+
+                    if (firstStatusPacket == null) {
+                        closeQuietly()
+                        btLastAttemptFailed.set(true)
+                        userDisconnected = true
+                        activeDevice = null
+                        DebugLogStore.log("ERR", "BT", "Rejected ${device.name ?: device.address}: no AtriOS status handshake")
+                        withContext(Dispatchers.Main) {
+                            onConnectionState(false, "Не колонка AtriOS", null)
+                            onMessage("Устройство «${device.name ?: device.address}» не является колонкой AtriOS (нет рукопожатия)", true)
+                        }
+                        return@launch
+                    }
+
+                    btLastAttemptFailed.set(false)
+                    withContext(Dispatchers.Main) {
+                        onConnectionState(true, "Подключено: ${device.name ?: device.address}", device)
+                    }
+                    handlePacket(firstStatusPacket)
+                    bufferedPackets.forEach { handlePacket(it) }
+
+                    // Remaining initial sync after verified AtriOS handshake
                     writeJson(JSONObject().put("cmd", "get_timers"))
                     writeJson(JSONObject().put("cmd", "get_alarms"))
                     writeJson(JSONObject().put("cmd", "get_relay_info"))
 
-                    val reader = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
                     while (isActive && !userDisconnected) {
                         val line = reader.readLine() ?: break
                         if (line.isBlank()) continue
