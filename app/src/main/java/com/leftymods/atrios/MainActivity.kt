@@ -85,8 +85,11 @@ import com.leftymods.atrios.model.PluginSettingInfo
 import com.leftymods.atrios.ui.MusicQualityCard
 import com.leftymods.atrios.ui.RoomCard
 import com.leftymods.atrios.ui.WeatherCard
+import com.leftymods.atrios.ui.AddSpeakerSheet
+import com.leftymods.atrios.ui.AppUpdateCard
 import com.leftymods.atrios.ui.AsyncCoverArt
 import com.leftymods.atrios.ui.AtriActionBannerCard
+import com.leftymods.atrios.ui.AtriHomeHubScreen
 import com.leftymods.atrios.ui.AtriHomeScreen
 import com.leftymods.atrios.ui.AtriIconBadge
 import com.leftymods.atrios.ui.AtriPillButton
@@ -97,11 +100,11 @@ import com.leftymods.atrios.ui.AtriSurfaceCard
 import com.leftymods.atrios.ui.AtriSwitch
 import com.leftymods.atrios.ui.AudioCard
 import com.leftymods.atrios.ui.EqualizerPanel
+import com.leftymods.atrios.ui.FirmwareOtaCard
 import com.leftymods.atrios.ui.IntegrationsScreen
 import com.leftymods.atrios.ui.BluetoothCard
 import com.leftymods.atrios.ui.DevicePickerSection
 import com.leftymods.atrios.ui.LedAndScreenCard
-import com.leftymods.atrios.ui.UnifiedUpdatesCard
 import com.leftymods.atrios.ui.TelemetryCard
 import com.leftymods.atrios.ui.TimeAndTimezoneCard
 import com.leftymods.atrios.ui.TimersAndAlarmsCard
@@ -138,35 +141,42 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
-    HOME("Главная", Icons.Rounded.GraphicEq),
+    HOME("Мой дом", Icons.Rounded.Home),
     INTEGRATIONS("Сервисы", Icons.Rounded.Extension),
     TIMERS("Таймеры", Icons.Rounded.Timer),
     SETTINGS("Настройки", Icons.Rounded.Tune)
 }
 
-private enum class SettingsPage(val title: String, val subtitle: String, val icon: ImageVector) {
-    ROOT("Настройки", "", Icons.Rounded.Tune),
-    WIFI("Wi-Fi и сеть", "Текущая сеть и подключение к другой", Icons.Rounded.Wifi),
-    BLUETOOTH("Bluetooth", "Видимость и сопряжение", Icons.Rounded.Bluetooth),
-    ASSISTANT("Голосовой стек Atri", "Модули активации, речи и диалога", Icons.Rounded.AutoAwesome),
-    PLUGINS("Модули и плагины", "Настройка и состояние голосовых служб", Icons.Rounded.Extension),
-    SOUND("Звук и индикация", "Громкость, эквалайзер, дисплей и кольцо", Icons.Rounded.GraphicEq),
-    WEATHER("Погода", "Город и сведения для голосового ответа", Icons.Rounded.WbSunny),
-    QUALITY("Качество музыки", "Поток Яндекс Музыки для следующих треков", Icons.Rounded.MusicNote),
+private enum class SpeakerSettingsPage(val title: String, val subtitle: String, val icon: ImageVector) {
+    ROOT("Управление станцией", "", Icons.Rounded.Tune),
     LIGHTING("Экран и кольцо", "Индикация на колонке", Icons.Rounded.LightMode),
-    PALETTE("Оформление и палитра", "Цвет интерфейса и анимации волны", Icons.Rounded.Palette),
-    TIME("Время и регион", "Синхронизация NTP и часовой пояс", Icons.Rounded.Schedule),
-    UPDATES("Обновления", "Прошивка колонки (OTA) и приложение", Icons.Rounded.SystemUpdate),
-    ABOUT("Об устройстве", "Кодовое имя, ревизия и серийный номер", Icons.Rounded.Info),
-    DEBUG("Диагностика", "Логи, обработка микрофонов и тест динамиков", Icons.Rounded.BugReport);
+    ROOM("Комната и имя", "Расположение колонки в доме", Icons.Rounded.Home),
+    SOUND("Звук и эквалайзер", "Громкость, эквалайзер, качество", Icons.Rounded.GraphicEq),
+    QUALITY("Качество музыки", "Поток Яндекс Музыки для следующих треков", Icons.Rounded.MusicNote),
+    ASSISTANT("Голосовой стек Atri", "Активация, плагины, погода", Icons.Rounded.AutoAwesome),
+    PLUGINS("Модули и плагины", "Слово активации, настройки служб", Icons.Rounded.Extension),
+    WEATHER("Погода", "Город для голосового ответа", Icons.Rounded.WbSunny),
+    WIFI("Wi-Fi и сеть", "Текущая сеть и подключение", Icons.Rounded.Wifi),
+    BLUETOOTH("Bluetooth", "Видимость и сопряжение", Icons.Rounded.Bluetooth),
+    TIME("Время и регион", "NTP и часовой пояс", Icons.Rounded.Schedule),
+    FIRMWARE_OTA("Обновление прошивки (OTA)", "Прошивка колонки", Icons.Rounded.SystemUpdate),
+    ABOUT("Об устройстве", "Модель, ревизия, серийный номер", Icons.Rounded.Info),
+    DEBUG("Диагностика", "Логи, VQE, терминал, тест звука", Icons.Rounded.BugReport);
 
-    val parent: SettingsPage
+    val parent: SpeakerSettingsPage?
         get() = when (this) {
-            PLUGINS -> ASSISTANT
-            QUALITY, LIGHTING -> SOUND
-            DEBUG -> ABOUT
+            ROOT -> null
+            QUALITY -> SOUND
             else -> ROOT
         }
+}
+
+private enum class AppSettingsPage(val title: String, val subtitle: String, val icon: ImageVector) {
+    ROOT("Настройки приложения", "", Icons.Rounded.Tune),
+    PALETTE("Оформление и палитра", "Цвет интерфейса и анимации волны", Icons.Rounded.Palette),
+    APP_UPDATES("Обновление приложения", "Проверка и установка APK", Icons.Rounded.InstallMobile),
+    RELAY("Подключение через интернет", "Удалённое управление (Relay)", Icons.Rounded.Cloud),
+    APP_ABOUT("О приложении", "Версия и информация о клиенте", Icons.Rounded.Info)
 }
 
 @Composable
@@ -355,7 +365,12 @@ fun AtriOSApp(
     }
 
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
-    var settingsPage by remember { mutableStateOf(SettingsPage.ROOT) }
+    var openedSpeakerMac by remember { mutableStateOf<String?>(null) }
+    var speakerSettingsPage by remember { mutableStateOf<SpeakerSettingsPage?>(null) }
+    var appSettingsPage by remember { mutableStateOf(AppSettingsPage.ROOT) }
+    var showAddSpeakerSheet by remember { mutableStateOf(false) }
+    var connectingMac by remember { mutableStateOf<String?>(null) }
+    var bondedRefreshSeq by remember { mutableIntStateOf(0) }
     var ovosPluginSupport by remember { mutableStateOf(false) }
     var ovosPlugins by remember { mutableStateOf<List<OvosPluginInfo>>(emptyList()) }
     var showBigPlayer by remember { mutableStateOf(false) }
@@ -431,9 +446,9 @@ fun AtriOSApp(
 
     // Persistent auto-reconnect watchdog if connection ever drops unexpectedly
     LaunchedEffect(connected, autoConnectState) {
-        if (!connected && autoConnectState != "manual") {
+        if (!connected && autoConnectState != "manual" && autoConnectState != "idle") {
             delay(4500L)
-            if (!connected && autoConnectState != "manual") {
+            if (!connected && autoConnectState != "manual" && autoConnectState != "idle") {
                 autoAttemptSeq++
             }
         }
@@ -592,7 +607,9 @@ fun AtriOSApp(
                 activeDevice = dev
                 if (ok) {
                     autoConnectState = "connected"
+                    connectingMac = null
                 } else {
+                    if (autoConnectState != "trying") connectingMac = null
                     timers = emptyList()
                     alarms = emptyList()
                     ymSearchResults = emptyList()
@@ -757,7 +774,7 @@ fun AtriOSApp(
         }
     }
 
-    val bondedDevices: List<BluetoothDevice> = remember(hasPerms, adapter, connected) {
+    val bondedDevices: List<BluetoothDevice> = remember(hasPerms, adapter, connected, bondedRefreshSeq) {
         if (hasPerms && adapter != null) adapter.bondedDevices.toList() else emptyList()
     }
 
@@ -773,19 +790,35 @@ fun AtriOSApp(
     }
 
     // System Back gesture navigates cleanly inside the app instead of closing it!
-    BackHandler(enabled = connected && (showVolumeSheet || showEqSheet || settingsPage != SettingsPage.ROOT || selectedTab != AppTab.HOME)) {
+    BackHandler(
+        enabled = showAddSpeakerSheet || showVolumeSheet || showEqSheet ||
+            (selectedTab == AppTab.HOME && (speakerSettingsPage != null || openedSpeakerMac != null)) ||
+            (selectedTab == AppTab.SETTINGS && appSettingsPage != AppSettingsPage.ROOT) ||
+            selectedTab != AppTab.HOME
+    ) {
         when {
+            showAddSpeakerSheet -> showAddSpeakerSheet = false
             showEqSheet -> showEqSheet = false
             showVolumeSheet -> showVolumeSheet = false
-            selectedTab == AppTab.SETTINGS && settingsPage != SettingsPage.ROOT -> settingsPage = settingsPage.parent
-            selectedTab != AppTab.HOME -> selectedTab = AppTab.HOME
+            selectedTab == AppTab.HOME -> {
+                val sp = speakerSettingsPage
+                when {
+                    sp != null -> speakerSettingsPage = sp.parent
+                    openedSpeakerMac != null -> openedSpeakerMac = null
+                }
+            }
+            selectedTab == AppTab.SETTINGS && appSettingsPage != AppSettingsPage.ROOT -> {
+                appSettingsPage = AppSettingsPage.ROOT
+            }
+            selectedTab != AppTab.HOME -> {
+                selectedTab = AppTab.HOME
+            }
         }
     }
 
-    // Auto-connect to any available transport (BT first, then Internet Relay)
+    // Silent background auto-connect to any available transport (BT first, then Internet Relay)
     LaunchedEffect(autoAttemptSeq, hasPerms) {
         if (connected || autoConnectState == "manual") return@LaunchedEffect
-        autoConnectState = "trying"
         val saved = storage.loadSpeakers()
         val relay = storage.loadRelayConfig()
 
@@ -796,7 +829,15 @@ fun AtriOSApp(
         } else null
 
         val hasRelay = relay.gatewayUrl.startsWith("https://") && relay.deviceId.isNotBlank() && relay.token.isNotBlank()
+        if (btTarget == null && !hasRelay) {
+            autoConnectState = "idle"
+            connectingMac = null
+            return@LaunchedEffect
+        }
+
+        autoConnectState = "trying"
         if (btTarget != null && !btUnavailableThisSession) {
+            connectingMac = btTarget.address
             client.connect(btTarget, failFast = hasRelay)
             val deadline = System.currentTimeMillis() + if (hasRelay) 2500L else 5500L
             while (!connected && System.currentTimeMillis() < deadline) {
@@ -808,12 +849,14 @@ fun AtriOSApp(
         }
 
         if (hasRelay) {
+            connectingMac = null
             client.connectRelay(relay.gatewayUrl, relay.deviceId, relay.token)
             val deadline = System.currentTimeMillis() + 6500L
             while (!connected && System.currentTimeMillis() < deadline) delay(150)
             if (connected) return@LaunchedEffect
         }
 
+        connectingMac = null
         if (!connected && autoConnectState != "manual") autoConnectState = "failed"
     }
 
@@ -852,226 +895,89 @@ fun AtriOSApp(
 
     DisposableEffect(Unit) { onDispose { client.disconnect(silent = true) } }
 
+    val connectedMac: String? = if (connected) (activeDevice?.address ?: "__active__") else null
+    val isConnecting = !connected && autoConnectState == "trying"
+    val curAppVer = remember { AppUpdater.currentVersionName(context) }
+    val curAppCode = remember {
+        try {
+            val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkg.longVersionCode else @Suppress("DEPRECATION") pkg.versionCode.toLong()
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        if (!connected) {
-            when (autoConnectState) {
-                "trying" -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(32.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator(color = palette.accent, strokeWidth = 3.dp, modifier = Modifier.size(44.dp))
-                        Spacer(Modifier.height(20.dp))
-                        Text("Подключаемся к колонке...", color = TypeUI.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Text(connText, color = TypeUI.TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
-                        Spacer(Modifier.height(24.dp))
-                        AtriPillButton(
-                            text = "Выбрать вручную",
-                            accentColor = palette.accent,
-                            onClick = { autoConnectState = "manual" }
-                        )
-                    }
-                }
-                "failed" -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(32.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        AtriIconBadge(
-                            icon = Icons.Rounded.WifiOff,
-                            tint = palette.accent,
-                            containerColor = palette.cardBg,
-                            size = 72.dp,
-                            iconSize = 34.dp
-                        )
-                        Spacer(Modifier.height(20.dp))
-                        Text(
-                            "Упс, не удалось подключиться к колонке",
-                            color = TypeUI.TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Проверьте, что колонка включена, рядом по Bluetooth или подключена к интернету.",
-                            color = TypeUI.TextSecondary,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(28.dp))
-                        Button(
-                            onClick = { autoConnectState = "trying"; autoAttemptSeq++ },
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                            shape = RoundedCornerShape(99.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
-                        ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Попробовать ещё раз", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(snackbarHostState) { data ->
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            if (value != SwipeToDismissBoxValue.Settled) {
+                                data.dismiss()
+                                true
+                            } else false
                         }
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedButton(
-                            onClick = { autoConnectState = "manual" },
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            shape = RoundedCornerShape(99.dp)
-                        ) {
-                            Icon(Icons.Rounded.Tune, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Подключить вручную", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    )
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        backgroundContent = {},
+                        content = {
+                            Snackbar(
+                                containerColor = Color(0xFF2B121A),
+                                contentColor = Color(0xFFFFD6DC),
+                                shape = RoundedCornerShape(14.dp),
+                                dismissAction = {
+                                    IconButton(onClick = { data.dismiss() }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color(0xFFFFD6DC), modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            ) {
+                                Text(data.visuals.message, color = Color(0xFFFFD6DC), fontSize = 13.sp)
+                            }
                         }
-                    }
+                    )
                 }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(vertical = 16.dp)
+            },
+            bottomBar = {
+                val navBarBg = if (palette.isYandexOriginal) Color(0xEE121214) else Color(0xF2171820)
+                val showMiniPlayer = connected && status.ymusic.title.isNotBlank() &&
+                    (selectedTab != AppTab.HOME || openedSpeakerMac == null)
+                val miniProgress = if (status.ymusic.durationMs > 0L) {
+                    val pos = pendingSeek?.takeIf { it.trackId == status.ymusic.trackId }?.targetMs ?: liveElapsedMs
+                    (pos.toFloat() / status.ymusic.durationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AnimatedVisibility(
+                        visible = showMiniPlayer,
+                        enter = slideInVertically { it / 2 } + fadeIn(tween(180)),
+                        exit = slideOutVertically { it / 2 } + fadeOut(tween(140))
                     ) {
-                        item {
-                            AtriSheetHeader(
-                                title = "Подключение вручную",
-                                trailing = {
-                                    AtriPillButton(
-                                        text = "Автопоиск",
-                                        accentColor = palette.accent,
-                                        onClick = { autoConnectState = "trying"; autoAttemptSeq++ }
-                                    )
+                        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            MiniPlayerCard(
+                                title = status.ymusic.title,
+                                artist = status.ymusic.artist,
+                                coverUrl = status.ymusic.coverUrl,
+                                liked = status.ymusic.liked,
+                                playing = status.ymusic.state == "playing",
+                                progressFrac = miniProgress,
+                                palette = palette,
+                                interactive = true,
+                                onOpenBigPlayer = {
+                                    selectedTab = AppTab.HOME
+                                    openedSpeakerMac = connectedMac ?: "__active__"
+                                    speakerSettingsPage = null
+                                },
+                                onLike = { dispatchYMusicControl("like") },
+                                onTogglePlay = {
+                                    dispatchYMusicControl(if (status.ymusic.state == "playing") "pause" else "play")
                                 }
                             )
                         }
-                        if (!accountState.loggedIn) {
-                            item {
-                                AtriIdOfflineLoginCard(
-                                    palette = palette,
-                                    busy = accountBusy,
-                                    error = accountError,
-                                    onLogin = { u, p ->
-                                        accountBusy = true; accountError = null
-                                        scope.launch {
-                                            val res = withContext(Dispatchers.IO) { accountClient.login(u, p) }
-                                            res.onSuccess { st ->
-                                                accountState = st
-                                                val v = st.vault
-                                                if (v.yandexMusicToken.isNotBlank()) {
-                                                    storage.saveYMusicToken(v.yandexMusicToken)
-                                                    client.setDirectYMusicAuth(v.yandexMusicToken)
-                                                }
-                                                if (v.relayDeviceId.isNotBlank() && v.relayToken.isNotBlank()) {
-                                                    val cfg = RelayConfig(
-                                                        gatewayUrl = v.relayUrl.ifBlank { "https://ai.leftymods.tech" },
-                                                        deviceId = v.relayDeviceId,
-                                                        token = v.relayToken
-                                                    )
-                                                    relayConfig = cfg
-                                                    storage.saveRelayConfig(cfg)
-                                                    autoConnectState = "trying"
-                                                    client.connectRelay(cfg.gatewayUrl, cfg.deviceId, cfg.token)
-                                                } else {
-                                                    accountError = "Аккаунт открыт, но в облаке ещё нет сохранённой колонки"
-                                                }
-                                            }.onFailure { accountError = it.message }
-                                            accountBusy = false
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                        if (!hasPerms) {
-                            item {
-                                AtriSurfaceCard(containerColor = palette.cardBg) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        AtriSectionTitle(
-                                            text = "Разрешение Bluetooth",
-                                            subtitle = "Нужно для поиска колонки по Bluetooth."
-                                        )
-                                        Button(
-                                            onClick = {
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                    permLauncher.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(99.dp)
-                                        ) { Text("Разрешить") }
-                                    }
-                                }
-                            }
-                        } else {
-                            item {
-                                DevicePickerSection(
-                                    savedSpeakers = savedSpeakers,
-                                    bondedDevices = bondedDevices,
-                                    onConnect = { dev -> client.connect(dev) },
-                                    onForgetSaved = { mac -> savedSpeakers = storage.removeSpeaker(mac) }
-                                )
-                            }
-                        }
-                        item {
-                            var gwInput by remember(relayConfig.gatewayUrl) { mutableStateOf(relayConfig.gatewayUrl) }
-                            var didInput by remember(relayConfig.deviceId) { mutableStateOf(relayConfig.deviceId) }
-                            var tokInput by remember(relayConfig.token) { mutableStateOf(relayConfig.token) }
-                            AtriSurfaceCard(containerColor = palette.cardBg) {
-                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    AtriSectionTitle(text = "Подключение через интернет")
-                                    OutlinedTextField(value = gwInput, onValueChange = { gwInput = it }, label = { Text("HTTPS шлюз") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
-                                    OutlinedTextField(value = didInput, onValueChange = { didInput = it }, label = { Text("Device ID") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
-                                    OutlinedTextField(value = tokInput, onValueChange = { tokInput = it }, label = { Text("Bearer токен") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
-                                    Button(
-                                        onClick = {
-                                            val cfg = RelayConfig(gwInput.trim(), didInput.trim(), tokInput.trim())
-                                            relayConfig = cfg
-                                            storage.saveRelayConfig(cfg)
-                                            client.connectRelay(cfg.gatewayUrl, cfg.deviceId, cfg.token)
-                                        },
-                                        enabled = gwInput.trim().startsWith("https://") && didInput.isNotBlank() && tokInput.isNotBlank(),
-                                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                                        shape = RoundedCornerShape(99.dp)
-                                    ) { Text("Подключиться", fontWeight = FontWeight.Bold) }
-                                }
-                            }
-                        }
                     }
-                }
-            }
-        } else {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                snackbarHost = {
-                    SnackbarHost(snackbarHostState) { data ->
-                        val dismissState = rememberSwipeToDismissBoxState(
-                            confirmValueChange = { value ->
-                                if (value != SwipeToDismissBoxValue.Settled) {
-                                    data.dismiss()
-                                    true
-                                } else false
-                            }
-                        )
-                        SwipeToDismissBox(
-                            state = dismissState,
-                            backgroundContent = {},
-                            content = {
-                                Snackbar(
-                                    containerColor = Color(0xFF2B121A),
-                                    contentColor = Color(0xFFFFD6DC),
-                                    shape = RoundedCornerShape(14.dp),
-                                    dismissAction = {
-                                        IconButton(onClick = { data.dismiss() }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color(0xFFFFD6DC), modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                ) {
-                                    Text(data.visuals.message, color = Color(0xFFFFD6DC), fontSize = 13.sp)
-                                }
-                            }
-                        )
-                    }
-                },
-                bottomBar = {
-                    val navBarBg = if (palette.isYandexOriginal) Color(0xEE121214) else Color(0xF2171820)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = navBarBg
@@ -1103,12 +1009,16 @@ fun AtriOSApp(
                                             .weight(1f)
                                             .clip(RoundedCornerShape(14.dp))
                                             .clickable {
+                                                if (tab == AppTab.HOME && selectedTab == AppTab.HOME) {
+                                                    openedSpeakerMac = null
+                                                    speakerSettingsPage = null
+                                                }
                                                 selectedTab = tab
-                                                if (tab == AppTab.SETTINGS) settingsPage = SettingsPage.ROOT
+                                                if (tab == AppTab.SETTINGS) appSettingsPage = AppSettingsPage.ROOT
                                                 when (tab) {
-                                                    AppTab.HOME -> client.ymusicStatus()
+                                                    AppTab.HOME -> if (connected) client.ymusicStatus()
                                                     AppTab.INTEGRATIONS -> {
-                                                        client.ymusicStatus()
+                                                        if (connected) client.ymusicStatus()
                                                         if (accountState.loggedIn) {
                                                             scope.launch {
                                                                 withContext(Dispatchers.IO) { accountClient.syncVault() }
@@ -1116,8 +1026,11 @@ fun AtriOSApp(
                                                             }
                                                         }
                                                     }
-                                                    AppTab.TIMERS -> { client.getTimers(); client.getAlarms() }
-                                                    AppTab.SETTINGS -> client.otaStatus()
+                                                    AppTab.TIMERS -> if (connected) {
+                                                        client.getTimers()
+                                                        client.getAlarms()
+                                                    }
+                                                    AppTab.SETTINGS -> Unit
                                                 }
                                             }
                                             .padding(vertical = 4.dp),
@@ -1152,7 +1065,8 @@ fun AtriOSApp(
                         }
                     }
                 }
-            ) { pad ->
+            }
+        ) { pad ->
                 AnimatedContent(
                     targetState = selectedTab,
                     modifier = Modifier.fillMaxSize().padding(pad),
@@ -1184,43 +1098,1074 @@ fun AtriOSApp(
                                     ?: liveElapsedMs
                                 (position.toFloat() / status.ymusic.durationMs.toFloat()).coerceIn(0f, 1f)
                             } else 0f
-                            AtriHomeScreen(
-                                status = status,
-                                speakerName = currentSpeakerName,
-                                transportLabel = transportLabel,
-                                accountState = accountState,
-                                palette = palette,
-                                volumePct = sliderVol.roundToInt().coerceIn(0, 100),
-                                progressFrac = homeProgress,
-                                orbs = ymOrbs,
-                                onBlobTap = {
-                                    when {
-                                        status.ymusic.state == "loading" -> client.ymusicStatus()
-                                        status.ymusic.state == "playing" -> dispatchYMusicControl("pause")
-                                        status.ymusic.title.isNotBlank() -> dispatchYMusicControl("play")
-                                        status.ymusic.loggedIn -> dispatchYMusicPlay("wave", null)
-                                        else -> selectedTab = AppTab.INTEGRATIONS
+
+                            if (openedSpeakerMac == null) {
+                                val servicesConnectedCount = (if (accountState.loggedIn) 1 else 0) +
+                                    (if (status.ymusic.loggedIn || storage.loadYMusicToken().isNotBlank()) 1 else 0)
+                                AtriHomeHubScreen(
+                                    palette = palette,
+                                    savedSpeakers = savedSpeakers,
+                                    connectedMac = connectedMac,
+                                    connectingMac = connectingMac,
+                                    isConnecting = isConnecting,
+                                    activeSpeakerName = currentSpeakerName,
+                                    activeSpeakerRoom = status.room.orEmpty(),
+                                    activeSpeakerVolume = sliderVol.roundToInt().coerceIn(0, 100),
+                                    activeSpeakerPlaying = status.ymusic.state == "playing",
+                                    activeSpeakerTrack = status.ymusic.title,
+                                    timersCount = timers.size,
+                                    servicesConnectedCount = servicesConnectedCount,
+                                    onOpenSpeaker = { speaker ->
+                                        openedSpeakerMac = speaker.mac
+                                        speakerSettingsPage = null
+                                        val isThisConnected = connected && connectedMac.equals(speaker.mac, ignoreCase = true)
+                                        if (!isThisConnected) {
+                                            val dev = bondedDevices.firstOrNull { it.address.equals(speaker.mac, ignoreCase = true) }
+                                            if (dev != null) {
+                                                connectingMac = dev.address
+                                                autoConnectState = "trying"
+                                                client.connect(dev)
+                                            } else {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Колонка «${speaker.name.ifBlank { speaker.mac }}» не найдена рядом по Bluetooth")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onToggleConnectSpeaker = { speaker ->
+                                        val isThisConnected = connected && connectedMac.equals(speaker.mac, ignoreCase = true)
+                                        if (isThisConnected) {
+                                            autoConnectState = "manual"
+                                            connectingMac = null
+                                            client.disconnect()
+                                        } else {
+                                            val dev = bondedDevices.firstOrNull { it.address.equals(speaker.mac, ignoreCase = true) }
+                                            if (dev != null) {
+                                                connectingMac = dev.address
+                                                autoConnectState = "trying"
+                                                client.connect(dev)
+                                            } else {
+                                                bondedRefreshSeq++
+                                                showAddSpeakerSheet = true
+                                            }
+                                        }
+                                    },
+                                    onOpenActiveSpeaker = {
+                                        openedSpeakerMac = connectedMac ?: "__active__"
+                                        speakerSettingsPage = null
+                                    },
+                                    onOpenAddSpeaker = {
+                                        bondedRefreshSeq++
+                                        showAddSpeakerSheet = true
+                                    },
+                                    onOpenAppSettings = {
+                                        selectedTab = AppTab.SETTINGS
+                                        appSettingsPage = AppSettingsPage.ROOT
+                                    },
+                                    onOpenTimers = {
+                                        selectedTab = AppTab.TIMERS
+                                        if (connected) {
+                                            client.getTimers()
+                                            client.getAlarms()
+                                        }
+                                    },
+                                    onOpenServices = {
+                                        selectedTab = AppTab.INTEGRATIONS
+                                    },
+                                    onOpenPalette = {
+                                        selectedTab = AppTab.SETTINGS
+                                        appSettingsPage = AppSettingsPage.PALETTE
                                     }
-                                },
-                                onPrev = { dispatchYMusicControl("prev") },
-                                onPlayPause = {
-                                    dispatchYMusicControl(if (status.ymusic.state == "playing") "pause" else "play")
-                                },
-                                onNext = { dispatchYMusicControl("next") },
-                                onSeek = { targetMs ->
-                                    val music = status.ymusic
-                                    if (music.trackId.isNotBlank() && music.isActive) {
-                                        val request = PendingMusicSeek(java.util.UUID.randomUUID().toString(), music.trackId, targetMs, music.seq)
-                                        pendingSeek = request
-                                        client.ymusicSeek(request.targetMs, request.trackId, request.id)
+                                )
+                            } else {
+                                val targetMac = openedSpeakerMac!!
+                                val openedSavedSpeaker = savedSpeakers.firstOrNull { it.mac.equals(targetMac, ignoreCase = true) }
+                                val isOpenedSpeakerConnected = connected && (
+                                    targetMac == "__active__" ||
+                                        (activeDevice != null && activeDevice!!.address.equals(targetMac, ignoreCase = true)) ||
+                                        (activeDevice == null && client.isRelayActive())
+                                    )
+                                val isOpenedSpeakerConnecting = isConnecting && (
+                                    connectingMac == null || connectingMac.equals(targetMac, ignoreCase = true)
+                                    )
+                                val openedSpeakerTitle = when {
+                                    isOpenedSpeakerConnected -> currentSpeakerName
+                                    openedSavedSpeaker != null && openedSavedSpeaker.name.isNotBlank() -> openedSavedSpeaker.name
+                                    else -> "Яндекс Станция"
+                                }
+
+                                if (speakerSettingsPage == null) {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .statusBarsPadding()
+                                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                onClick = {
+                                                    openedSpeakerMac = null
+                                                    speakerSettingsPage = null
+                                                },
+                                                shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                                color = palette.cardBg,
+                                                border = BorderStroke(1.dp, TypeUI.Hairline)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                        contentDescription = "Мой дом",
+                                                        tint = TypeUI.TextPrimary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Мой дом",
+                                                        color = TypeUI.TextPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                }
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    text = openedSpeakerTitle,
+                                                    color = TypeUI.TextPrimary,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                when {
+                                                                    isOpenedSpeakerConnected -> Color(0xFF4ADE80)
+                                                                    isOpenedSpeakerConnecting -> palette.accent
+                                                                    else -> TypeUI.TextSecondary
+                                                                }
+                                                            )
+                                                    )
+                                                    Text(
+                                                        text = when {
+                                                            isOpenedSpeakerConnected -> transportLabel
+                                                            isOpenedSpeakerConnecting -> "Подключение..."
+                                                            else -> "Не в сети"
+                                                        },
+                                                        color = TypeUI.TextSecondary,
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                onClick = { speakerSettingsPage = SpeakerSettingsPage.ROOT },
+                                                modifier = Modifier.size(36.dp),
+                                                shape = CircleShape,
+                                                color = palette.cardBg,
+                                                border = BorderStroke(1.dp, TypeUI.Hairline)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Settings,
+                                                        contentDescription = "Управление станцией",
+                                                        tint = TypeUI.TextPrimary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (!isOpenedSpeakerConnected) {
+                                            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                                                AtriActionBannerCard(
+                                                    icon = if (isOpenedSpeakerConnecting) Icons.Rounded.BluetoothSearching else Icons.Rounded.WifiOff,
+                                                    title = if (isOpenedSpeakerConnecting) "Подключение к колонке..." else "Колонка не в сети",
+                                                    subtitle = if (isOpenedSpeakerConnecting) connText.ifBlank { "Устанавливаем соединение..." } else "Нажмите, чтобы переподключиться",
+                                                    accentColor = palette.accent,
+                                                    trailingIcon = if (isOpenedSpeakerConnecting) null else Icons.Rounded.Refresh,
+                                                    onClick = {
+                                                        val dev = bondedDevices.firstOrNull { it.address.equals(targetMac, ignoreCase = true) }
+                                                        if (dev != null) {
+                                                            connectingMac = dev.address
+                                                            autoConnectState = "trying"
+                                                            client.connect(dev)
+                                                        } else if (relayConfig.gatewayUrl.startsWith("https://") && relayConfig.deviceId.isNotBlank() && relayConfig.token.isNotBlank()) {
+                                                            connectingMac = null
+                                                            autoConnectState = "trying"
+                                                            client.connectRelay(relayConfig.gatewayUrl, relayConfig.deviceId, relayConfig.token)
+                                                        } else {
+                                                            bondedRefreshSeq++
+                                                            showAddSpeakerSheet = true
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .consumeWindowInsets(WindowInsets.statusBars)
+                                        ) {
+                                            AtriHomeScreen(
+                                                status = status,
+                                                speakerName = openedSpeakerTitle,
+                                                transportLabel = if (isOpenedSpeakerConnected) transportLabel else "Не в сети",
+                                                accountState = accountState,
+                                                palette = palette,
+                                                volumePct = sliderVol.roundToInt().coerceIn(0, 100),
+                                                progressFrac = homeProgress,
+                                                orbs = ymOrbs,
+                                                onBlobTap = {
+                                                    when {
+                                                        status.ymusic.state == "loading" -> client.ymusicStatus()
+                                                        status.ymusic.state == "playing" -> dispatchYMusicControl("pause")
+                                                        status.ymusic.title.isNotBlank() -> dispatchYMusicControl("play")
+                                                        status.ymusic.loggedIn -> dispatchYMusicPlay("wave", null)
+                                                        else -> selectedTab = AppTab.INTEGRATIONS
+                                                    }
+                                                },
+                                                onPrev = { dispatchYMusicControl("prev") },
+                                                onPlayPause = {
+                                                    dispatchYMusicControl(if (status.ymusic.state == "playing") "pause" else "play")
+                                                },
+                                                onNext = { dispatchYMusicControl("next") },
+                                                onSeek = { targetMs ->
+                                                    val music = status.ymusic
+                                                    if (music.trackId.isNotBlank() && music.isActive) {
+                                                        val request = PendingMusicSeek(java.util.UUID.randomUUID().toString(), music.trackId, targetMs, music.seq)
+                                                        pendingSeek = request
+                                                        client.ymusicSeek(request.targetMs, request.trackId, request.id)
+                                                    }
+                                                },
+                                                onPlayWavePreset = { mode, query -> dispatchYMusicPlay(mode, query) },
+                                                onOpenVolume = { showVolumeSheet = true },
+                                                onOpenEq = { showEqSheet = true },
+                                                onOpenIntegrations = { selectedTab = AppTab.INTEGRATIONS },
+                                                onOpenTimers = { selectedTab = AppTab.TIMERS }
+                                            )
+                                        }
                                     }
-                                },
-                                onPlayWavePreset = { mode, query -> dispatchYMusicPlay(mode, query) },
-                                onOpenVolume = { showVolumeSheet = true },
-                                onOpenEq = { showEqSheet = true },
-                                onOpenIntegrations = { selectedTab = AppTab.INTEGRATIONS },
-                                onOpenTimers = { selectedTab = AppTab.TIMERS }
-                            )
+                                } else {
+                                    AnimatedContent(
+                                        targetState = speakerSettingsPage!!,
+                                        transitionSpec = {
+                                            val forward = targetState != initialState.parent
+                                            val dir = if (forward) 1 else -1
+                                            (slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 340f)) { (it * 0.32f).toInt() * dir } +
+                                                scaleIn(initialScale = 0.96f, animationSpec = tween(220)) +
+                                                fadeIn(tween(200)))
+                                                .togetherWith(
+                                                    slideOutHorizontally(spring(dampingRatio = 0.86f, stiffness = 340f)) { -(it * 0.25f).toInt() * dir } +
+                                                        scaleOut(targetScale = 0.96f, animationSpec = tween(170)) +
+                                                        fadeOut(tween(150))
+                                                )
+                                        },
+                                        label = "speakerSettingsTransition"
+                                    ) { curPage ->
+                                        LazyColumn(
+                                            modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            contentPadding = PaddingValues(top = 12.dp, bottom = 100.dp)
+                                        ) {
+                                            if (curPage == SpeakerSettingsPage.ROOT) {
+                                                item {
+                                                    AtriSheetHeader(
+                                                        title = "Управление станцией",
+                                                        onBack = { speakerSettingsPage = null }
+                                                    )
+                                                }
+                                                item {
+                                                    AtriActionBannerCard(
+                                                        icon = Icons.Rounded.Sensors,
+                                                        title = "Проверить связь с колонкой",
+                                                        subtitle = "Если она в сети, издаст звук и мигнёт",
+                                                        accentColor = palette.accent,
+                                                        onClick = { client.audioTest() }
+                                                    )
+                                                }
+                                                item {
+                                                    AtriSectionTitle(
+                                                        text = "Управление станцией",
+                                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                                    )
+                                                }
+                                                item {
+                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.LightMode,
+                                                            title = "Экран и кольцо",
+                                                            subtitle = "Индикация на колонке",
+                                                            accentColor = palette.accent,
+                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.LIGHTING }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.Home,
+                                                            title = "Комната и имя",
+                                                            subtitle = status.room.orEmpty().ifBlank { "Не указана" },
+                                                            accentColor = palette.accent,
+                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.ROOM }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.RestartAlt,
+                                                            title = "Перезагрузить колонку",
+                                                            subtitle = "Мягкая перезагрузка системы",
+                                                            accentColor = palette.accent,
+                                                            onClick = { showRebootDialog = true }
+                                                        )
+                                                    }
+                                                }
+                                                item {
+                                                    AtriSectionTitle(
+                                                        text = "Звук и ассистент",
+                                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                                    )
+                                                }
+                                                item {
+                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.GraphicEq,
+                                                            title = "Звук и эквалайзер",
+                                                            subtitle = "Громкость, эквалайзер, качество",
+                                                            accentColor = palette.accent,
+                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.SOUND }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.AutoAwesome,
+                                                            title = "Голосовой стек Atri",
+                                                            subtitle = if (ovosPluginSupport) "Активация, ${ovosPlugins.size} модулей" else "Активация, плагины, погода",
+                                                            accentColor = palette.accent,
+                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.ASSISTANT }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.Extension,
+                                                            title = "Модули и плагины",
+                                                            subtitle = "Слово активации, настройки служб",
+                                                            accentColor = palette.accent,
+                                                            onClick = {
+                                                                speakerSettingsPage = SpeakerSettingsPage.PLUGINS
+                                                                client.requestOvosPlugins()
+                                                            }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.WbSunny,
+                                                            title = "Погода",
+                                                            subtitle = status.weather?.city.orEmpty().ifBlank { "Город для голосового ответа" },
+                                                            accentColor = palette.accent,
+                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.WEATHER }
+                                                        )
+                                                    }
+                                                }
+                                                item {
+                                                    AtriSectionTitle(
+                                                        text = "Подключения и система",
+                                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                                    )
+                                                }
+                                                item {
+                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.Wifi,
+                                                            title = "Wi-Fi и сеть",
+                                                            subtitle = if (status.wifiConnected) "${status.wifiSsid.ifBlank { "Wi-Fi OK" }} (${status.wifiIp})" else "Текущая сеть и подключение",
+                                                            accentColor = palette.accent,
+                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.WIFI }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.Bluetooth,
+                                                            title = "Bluetooth",
+                                                            subtitle = status.bluetoothVisibility.ifBlank { "Видимость и сопряжение" },
+                                                            accentColor = palette.accent,
+                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.BLUETOOTH }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.Schedule,
+                                                            title = "Время и регион",
+                                                            subtitle = status.timezone.ifBlank { "NTP и часовой пояс" },
+                                                            accentColor = palette.accent,
+                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.TIME }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.SystemUpdate,
+                                                            title = "Обновление прошивки (OTA)",
+                                                            subtitle = if (status.fwVersion.isNotBlank()) "Прошивка v${status.fwVersion}" else "Прошивка колонки",
+                                                            accentColor = palette.accent,
+                                                            onClick = {
+                                                                speakerSettingsPage = SpeakerSettingsPage.FIRMWARE_OTA
+                                                                client.otaStatus()
+                                                            }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.Info,
+                                                            title = "Об устройстве",
+                                                            subtitle = status.model.ifBlank { "Модель, ревизия, серийный номер" },
+                                                            accentColor = palette.accent,
+                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.ABOUT }
+                                                        )
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        AtriSettingsRow(
+                                                            icon = Icons.Rounded.BugReport,
+                                                            title = "Диагностика",
+                                                            subtitle = "Логи, VQE, терминал, тест звука",
+                                                            accentColor = palette.accent,
+                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.DEBUG }
+                                                        )
+                                                    }
+                                                }
+                                                item {
+                                                    HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(vertical = 4.dp))
+                                                    AtriSettingsRow(
+                                                        icon = Icons.Rounded.LinkOff,
+                                                        title = "Удалить колонку из списка",
+                                                        subtitle = "Отвязать устройство от приложения",
+                                                        isDestructive = true,
+                                                        showChevron = false,
+                                                        onClick = {
+                                                            if (targetMac != "__active__") {
+                                                                savedSpeakers = storage.removeSpeaker(targetMac)
+                                                            }
+                                                            if (isOpenedSpeakerConnected) {
+                                                                autoConnectState = "manual"
+                                                                connectingMac = null
+                                                                client.disconnect()
+                                                            }
+                                                            openedSpeakerMac = null
+                                                            speakerSettingsPage = null
+                                                        }
+                                                    )
+                                                }
+                                            } else {
+                                                item {
+                                                    Column(
+                                                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        AtriSheetHeader(
+                                                            title = curPage.title,
+                                                            onBack = { speakerSettingsPage = curPage.parent }
+                                                        )
+                                                        if (curPage != SpeakerSettingsPage.ASSISTANT && curPage != SpeakerSettingsPage.SOUND && curPage.subtitle.isNotBlank()) {
+                                                            Text(
+                                                                text = curPage.subtitle,
+                                                                color = TypeUI.TextSecondary,
+                                                                fontSize = 14.sp,
+                                                                lineHeight = 19.sp
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                when (curPage) {
+                                                    SpeakerSettingsPage.WIFI -> {
+                                                        item {
+                                                            WifiCard(
+                                                                wifiConnected = status.wifiConnected,
+                                                                wifiSsid = status.wifiSsid,
+                                                                wifiIp = status.wifiIp,
+                                                                canChangeNetwork = activeDevice != null && !client.isRelayActive(),
+                                                                onConnectWifi = { ssid, psk -> client.wifiConnect(ssid, psk) }
+                                                            )
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.BLUETOOTH -> {
+                                                        item {
+                                                            BluetoothCard(
+                                                                status = status,
+                                                                onPair = { client.btPair(120) },
+                                                                onHide = { client.btHide() }
+                                                            )
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.ROOM -> {
+                                                        item {
+                                                            RoomCard(status.room.orEmpty(), client::setRoom)
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.ASSISTANT -> {
+                                                        item {
+                                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                                AtriSettingsRow(
+                                                                    icon = SpeakerSettingsPage.PLUGINS.icon,
+                                                                    title = SpeakerSettingsPage.PLUGINS.title,
+                                                                    subtitle = SpeakerSettingsPage.PLUGINS.subtitle,
+                                                                    accentColor = palette.accent,
+                                                                    onClick = {
+                                                                        speakerSettingsPage = SpeakerSettingsPage.PLUGINS
+                                                                        client.requestOvosPlugins()
+                                                                    }
+                                                                )
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                AtriSettingsRow(
+                                                                    icon = SpeakerSettingsPage.WEATHER.icon,
+                                                                    title = SpeakerSettingsPage.WEATHER.title,
+                                                                    subtitle = status.weather?.city.orEmpty().ifBlank { SpeakerSettingsPage.WEATHER.subtitle },
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { speakerSettingsPage = SpeakerSettingsPage.WEATHER }
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.PLUGINS -> {
+                                                        item {
+                                                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                                val readyCount = ovosPlugins.count { it.enabled && it.running && it.ready && it.lastError.isEmpty() }
+                                                                AtriActionBannerCard(
+                                                                    icon = Icons.Rounded.Extension,
+                                                                    title = "Службы Atri",
+                                                                    subtitle = if (ovosPluginSupport) "Готовы $readyCount из ${ovosPlugins.size}" else "Нет соединения с менеджером",
+                                                                    accentColor = palette.accent,
+                                                                    trailingIcon = Icons.Rounded.Refresh,
+                                                                    onClick = { client.requestOvosPlugins() }
+                                                                )
+                                                                if (client.isRelayActive()) {
+                                                                    AtriSurfaceCard(
+                                                                        containerColor = palette.cardBg,
+                                                                        contentPadding = PaddingValues(14.dp)
+                                                                    ) {
+                                                                        Text(
+                                                                            "Список можно просматривать через интернет, а включать плагины — только при прямом подключении по Bluetooth.",
+                                                                            color = TypeUI.TextSecondary,
+                                                                            fontSize = 13.sp,
+                                                                            lineHeight = 18.sp
+                                                                        )
+                                                                    }
+                                                                }
+                                                                when {
+                                                                    !ovosPluginSupport -> {
+                                                                        AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                                            AtriSectionTitle(
+                                                                                text = "Atri Runtime не найден",
+                                                                                subtitle = "Установите прошивку Atri с локальной шиной и менеджером модулей. Исполняемый код поступает только в подписанных OTA-обновлениях."
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    ovosPlugins.isEmpty() -> {
+                                                                        AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                                            AtriSectionTitle(
+                                                                                text = "Плагины пока не установлены",
+                                                                                subtitle = "Здесь отображаются нативные сервисы Atri: модули активации, VAD, STT, TTS и обработки намерений."
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    else -> ovosPlugins.forEach { plugin ->
+                                                                        AtriSurfaceCard(
+                                                                            containerColor = palette.cardBg,
+                                                                            contentPadding = PaddingValues(16.dp)
+                                                                        ) {
+                                                                            Column(
+                                                                                Modifier.fillMaxWidth(),
+                                                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                                            ) {
+                                                                                Row(
+                                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                                                ) {
+                                                                                    Column(Modifier.weight(1f)) {
+                                                                                        Text(plugin.name, color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                                                                        Text(
+                                                                                            "${plugin.id} · v${plugin.version}",
+                                                                                            color = TypeUI.TextSecondary,
+                                                                                            fontSize = 12.sp
+                                                                                        )
+                                                                                    }
+                                                                                    AtriSwitch(
+                                                                                        checked = plugin.enabled,
+                                                                                        onCheckedChange = { client.setOvosPlugin(plugin.id, it) },
+                                                                                        enabled = !client.isRelayActive(),
+                                                                                        accentColor = palette.accent
+                                                                                    )
+                                                                                }
+                                                                                if (plugin.capabilities.isNotEmpty()) {
+                                                                                    Text(
+                                                                                        plugin.capabilities.joinToString(" · ") { cap ->
+                                                                                            when (cap) {
+                                                                                                "wake_word" -> "Активация"
+                                                                                                "audio.capture" -> "Микрофон"
+                                                                                                "audio.playback" -> "Звук"
+                                                                                                "vad" -> "VAD"
+                                                                                                "stt" -> "Распознавание речи"
+                                                                                                "tts" -> "Синтез речи"
+                                                                                                "intent" -> "Намерения"
+                                                                                                "persona" -> "ИИ-персона"
+                                                                                                "transformer" -> "Обработка текста"
+                                                                                                "word_correction" -> "Коррекция слов"
+                                                                                                else -> cap
+                                                                                            }
+                                                                                        },
+                                                                                        color = palette.accent,
+                                                                                        fontSize = 12.sp,
+                                                                                        fontWeight = FontWeight.Medium
+                                                                                    )
+                                                                                }
+                                                                                val runtimeText = when {
+                                                                                    !plugin.enabled -> "Отключён"
+                                                                                    plugin.lastError.isNotEmpty() -> "Не готов"
+                                                                                    !plugin.running -> "Ожидает запуска"
+                                                                                    !plugin.ready -> "Запускается"
+                                                                                    else -> "Работает" + if (plugin.restarts > 0) " · перезапусков: ${plugin.restarts}" else ""
+                                                                                }
+                                                                                Text(
+                                                                                    runtimeText,
+                                                                                    color = if (plugin.running && plugin.ready && plugin.lastError.isEmpty()) Color(0xFF4ADE80) else TypeUI.TextSecondary,
+                                                                                    fontSize = 12.sp
+                                                                                )
+                                                                                if (plugin.lastError.isNotEmpty()) {
+                                                                                    Text(
+                                                                                        "Ошибка: ${plugin.lastError}",
+                                                                                        color = TypeUI.Destructive,
+                                                                                        fontSize = 12.sp
+                                                                                    )
+                                                                                }
+                                                                                plugin.settingSchema.forEach { setting ->
+                                                                                    AtriPluginSetting(
+                                                                                        plugin = plugin,
+                                                                                        setting = setting,
+                                                                                        enabled = !client.isRelayActive() && plugin.enabled,
+                                                                                        onChange = { value -> client.setOvosPluginSetting(plugin.id, setting.key, value) }
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                Text(
+                                                                    "Каждый модуль показывает готовность и ошибку запуска. Настройки берутся из манифеста; новые версии и плагины устанавливаются только подписанным OTA-пакетом.",
+                                                                    color = TypeUI.TextSecondary,
+                                                                    fontSize = 12.sp,
+                                                                    lineHeight = 17.sp
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.SOUND -> {
+                                                        item {
+                                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.GraphicEq,
+                                                                    title = "Громкость",
+                                                                    subtitle = "${status.volume}%",
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { showVolumeSheet = true }
+                                                                )
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.Equalizer,
+                                                                    title = "Эквалайзер",
+                                                                    subtitle = "Пресеты и пять полос",
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { showEqSheet = true }
+                                                                )
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                AtriSettingsRow(
+                                                                    icon = SpeakerSettingsPage.QUALITY.icon,
+                                                                    title = SpeakerSettingsPage.QUALITY.title,
+                                                                    subtitle = SpeakerSettingsPage.QUALITY.subtitle,
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { speakerSettingsPage = SpeakerSettingsPage.QUALITY }
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.QUALITY -> {
+                                                        item {
+                                                            MusicQualityCard(status.musicQuality, client::setMusicQuality)
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.LIGHTING -> {
+                                                        item {
+                                                            LedAndScreenCard(
+                                                                capabilities = status.capabilities,
+                                                                currentScreenMode = status.screenMode,
+                                                                currentRingMode = status.ringMode,
+                                                                onSetScreen = { mode, st, txt -> client.setScreen(mode, st, txt) },
+                                                                onSetRing = { mode -> status = status.copy(ringMode = mode); client.setRing(mode) }
+                                                            )
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.WEATHER -> {
+                                                        item {
+                                                            WeatherCard(
+                                                                settings = status.weather,
+                                                                forecast = weatherForecast,
+                                                                onSave = { weatherForecast = ""; client.setWeather(it) },
+                                                                onForecast = { weatherForecast = ""; client.getWeather() }
+                                                            )
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.TIME -> {
+                                                        item {
+                                                            TimeAndTimezoneCard(
+                                                                localTime = status.localTime,
+                                                                timezone = status.timezone,
+                                                                onSyncNtp = { client.ntpSync() },
+                                                                onSetTimezone = { tz -> client.setTimezone(tz) }
+                                                            )
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.FIRMWARE_OTA -> {
+                                                        item {
+                                                            FirmwareOtaCard(
+                                                                fwVersion = status.fwVersion,
+                                                                ota = status.ota,
+                                                                palette = palette,
+                                                                onCheckOta = { client.otaCheck() },
+                                                                onRefreshOtaStatus = { client.otaStatus() },
+                                                                onApplyOta = { reboot -> client.otaApply(reboot) },
+                                                                onRollbackOta = { reboot -> client.otaRollback(reboot) },
+                                                                onRebootNow = { showRebootDialog = true }
+                                                            )
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.ABOUT -> {
+                                                        item {
+                                                            AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                                    AtriSectionTitle(text = "Сведения об устройстве")
+                                                                    InfoRow("Модель", status.model.ifBlank { "—" })
+                                                                    InfoRow("Кодовое имя", status.codename.ifBlank { "—" })
+                                                                    InfoRow("Ревизия", status.rev.ifBlank { "—" })
+                                                                    InfoRow("Платформа (SoC)", status.soc.substringBefore("(").trim().ifBlank { "—" })
+                                                                    InfoRow("Прошивка", if (status.fwVersion.isNotBlank()) "v${status.fwVersion}" else "—")
+                                                                    if (relayConfig.deviceId.isNotBlank()) {
+                                                                        InfoRow("Device ID", relayConfig.deviceId)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        item {
+                                                            AtriSettingsRow(
+                                                                icon = SpeakerSettingsPage.DEBUG.icon,
+                                                                title = SpeakerSettingsPage.DEBUG.title,
+                                                                subtitle = SpeakerSettingsPage.DEBUG.subtitle,
+                                                                accentColor = palette.accent,
+                                                                onClick = { speakerSettingsPage = SpeakerSettingsPage.DEBUG }
+                                                            )
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.DEBUG -> {
+                                                        item {
+                                                            val canUseTerminal = activeDevice != null && !client.isRelayActive()
+                                                            var debugSection by remember { mutableStateOf("ALL") }
+                                                            var logFilter by remember { mutableStateOf("ALL") }
+                                                            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                                                            var logRev by remember { mutableIntStateOf(DebugLogStore.version) }
+                                                            DisposableEffect(Unit) {
+                                                                DebugLogStore.onChanged = { logRev = DebugLogStore.version }
+                                                                onDispose { DebugLogStore.onChanged = null }
+                                                            }
+                                                            val filteredLogs = remember(logRev, logFilter) {
+                                                                DebugLogStore.entries.filter { entry ->
+                                                                    when (logFilter) {
+                                                                        "ERR" -> entry.level == "ERR" || entry.level == "WARN"
+                                                                        "RELAY" -> entry.tag == "RELAY" || entry.tag == "OFFLOAD"
+                                                                        "BT" -> entry.tag == "BT"
+                                                                        "YM" -> entry.tag == "DIRECT_YM" || entry.message.contains("ymusic", ignoreCase = true)
+                                                                        "E2EE" -> entry.tag == "E2EE"
+                                                                        else -> true
+                                                                    }
+                                                                }.take(80)
+                                                            }
+
+                                                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                                    val secChips = listOf(
+                                                                        "ALL" to "Все",
+                                                                        "DIAG" to "Диагностика",
+                                                                        "LOGS" to "Логи (${DebugLogStore.entries.size})",
+                                                                        "E2EE" to "Терминал",
+                                                                        "HW" to "Тест звука"
+                                                                    ).filter { (id, _) -> id != "E2EE" || canUseTerminal }
+                                                                    items(secChips.size) { i ->
+                                                                        val (id, label) = secChips[i]
+                                                                        FilterChip(
+                                                                            selected = debugSection == id,
+                                                                            onClick = { debugSection = id },
+                                                                            label = { Text(label, fontSize = 12.sp) }
+                                                                        )
+                                                                    }
+                                                                }
+
+                                                                if (debugSection == "ALL" || debugSection == "DIAG") {
+                                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                                        Column(
+                                                                            modifier = Modifier.fillMaxWidth(),
+                                                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                                        ) {
+                                                                            Row(
+                                                                                modifier = Modifier.fillMaxWidth(),
+                                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                                verticalAlignment = Alignment.CenterVertically
+                                                                            ) {
+                                                                                Text("Соединение и телеметрия", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                                                                Surface(
+                                                                                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                                                                    color = palette.accent.copy(alpha = 0.16f)
+                                                                                ) {
+                                                                                    Text(
+                                                                                        if (client.isRelayActive()) "TLS Relay" else "BT RFCOMM",
+                                                                                        color = palette.accent,
+                                                                                        fontSize = 11.sp,
+                                                                                        fontWeight = FontWeight.SemiBold,
+                                                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                            InfoRow("Задержка (RTT)", "${DebugLogStore.lastLatencyMs} мс (ср. ${DebugLogStore.avgLatencyMs} мс)")
+                                                                            InfoRow("Запросы / Повторы / Ош.", "${DebugLogStore.totalRequests.get()} / ${DebugLogStore.retryCount.get()} / ${DebugLogStore.errorCount.get()}")
+                                                                            InfoRow("Кэш Яндекс Музыки", "Сфер: ${ymOrbs.size} · Коллекция: ${if (ymCollection.loaded) "${ymCollection.likesCount} л." else "—"}")
+                                                                            InfoRow("VQE / AEC", if (status.vqe.refActive) "ERLE %.1f дБ · SNR %.1f дБ · MIC #%d".format(status.vqe.erleDb, status.vqe.snrDb, status.vqe.bestMic) else "Ожидание опорного сигнала")
+                                                                            val vqe = status.vqe
+                                                                            vqe.noiseSuppression?.let { ns ->
+                                                                                val mode = if (vqe.sampleAgeMs != null && vqe.sampleAgeMs > 5000) {
+                                                                                    "Нет свежих данных"
+                                                                                } else if (ns.active) "Активен" else ns.mode
+                                                                                InfoRow("Шумодав GTCRN", mode)
+                                                                                InfoRow("Обработка", "%.1f мс в среднем · %.1f мс макс.".format(ns.averageMs, ns.peakMs))
+                                                                                InfoRow("Блоки с превышением 16 мс", "${ns.deadlineMisses} из ${ns.hops}")
+                                                                            }
+                                                                            InfoRow("Задержка VQE / Barge-In", "${status.vqe.lagMs} мс · ${if (status.vqe.bargeIn) "Речь" else "Готово"}")
+                                                                        }
+                                                                    }
+                                                                    TelemetryCard(status = status)
+                                                                }
+
+                                                                if (debugSection == "ALL" || debugSection == "LOGS") {
+                                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                                        Column(
+                                                                            modifier = Modifier.fillMaxWidth(),
+                                                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                                        ) {
+                                                                            Row(
+                                                                                modifier = Modifier.fillMaxWidth(),
+                                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                                verticalAlignment = Alignment.CenterVertically
+                                                                            ) {
+                                                                                Column {
+                                                                                    Text("Логи диагностики", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                                                                    Text(
+                                                                                        "Показано: ${filteredLogs.size} из ${DebugLogStore.entries.size}",
+                                                                                        color = TypeUI.TextSecondary,
+                                                                                        fontSize = 12.sp
+                                                                                    )
+                                                                                }
+                                                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                                    IconButton(
+                                                                                        onClick = {
+                                                                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(DebugLogStore.dumpText()))
+                                                                                            scope.launch { snackbarHostState.showSnackbar("Логи скопированы") }
+                                                                                        },
+                                                                                        modifier = Modifier.size(34.dp).clip(CircleShape).background(palette.cardHighBg)
+                                                                                    ) {
+                                                                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать", tint = TypeUI.TextPrimary, modifier = Modifier.size(16.dp))
+                                                                                    }
+                                                                                    IconButton(
+                                                                                        onClick = { DebugLogStore.clear() },
+                                                                                        modifier = Modifier.size(34.dp).clip(CircleShape).background(palette.cardHighBg)
+                                                                                    ) {
+                                                                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Очистить", tint = TypeUI.Destructive, modifier = Modifier.size(16.dp))
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                                val filters = listOf("ALL" to "ALL", "ERR" to "ERR/WARN", "RELAY" to "RELAY", "BT" to "BT", "YM" to "YM", "E2EE" to "E2EE")
+                                                                                items(filters.size) { i ->
+                                                                                    val (fid, flabel) = filters[i]
+                                                                                    FilterChip(
+                                                                                        selected = logFilter == fid,
+                                                                                        onClick = { logFilter = fid },
+                                                                                        label = { Text(flabel, fontSize = 11.sp) }
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                            if (filteredLogs.isEmpty()) {
+                                                                                Text(
+                                                                                    "Нет записей для фильтра «$logFilter».",
+                                                                                    color = TypeUI.TextSecondary,
+                                                                                    fontSize = 12.sp
+                                                                                )
+                                                                            } else {
+                                                                                Column(
+                                                                                    modifier = Modifier
+                                                                                        .fillMaxWidth()
+                                                                                        .heightIn(max = 240.dp)
+                                                                                        .clip(RoundedCornerShape(12.dp))
+                                                                                        .background(Color(0xFF0A0A0E))
+                                                                                        .verticalScroll(rememberScrollState())
+                                                                                        .padding(10.dp),
+                                                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                                                ) {
+                                                                                    filteredLogs.forEach { entry ->
+                                                                                        val col = when (entry.level) {
+                                                                                            "ERR" -> Color(0xFFFF5C77)
+                                                                                            "WARN" -> Color(0xFFFFC845)
+                                                                                            "OK" -> if (entry.tag == "OFFLOAD") Color(0xFF4DD0E1) else Color(0xFF69F0AE)
+                                                                                            else -> Color(0xFFB8B8C4)
+                                                                                        }
+                                                                                        Text(
+                                                                                            "${entry.time} [${entry.level}/${entry.tag}] ${entry.message}",
+                                                                                            color = col,
+                                                                                            fontSize = 11.sp,
+                                                                                            lineHeight = 14.sp,
+                                                                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                if (canUseTerminal && (debugSection == "ALL" || debugSection == "E2EE")) {
+                                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                                        Column(
+                                                                            modifier = Modifier.fillMaxWidth(),
+                                                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                                        ) {
+                                                                            Row(
+                                                                                modifier = Modifier.fillMaxWidth(),
+                                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                                verticalAlignment = Alignment.CenterVertically
+                                                                            ) {
+                                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                                    Text("Терминал станции (E2EE)", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                                                                    Text(
+                                                                                        termE2eeStatus,
+                                                                                        color = if (termE2eeReady) Color(0xFF69F0AE) else TypeUI.TextSecondary,
+                                                                                        fontSize = 12.sp,
+                                                                                        maxLines = 1,
+                                                                                        overflow = TextOverflow.Ellipsis
+                                                                                    )
+                                                                                }
+                                                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                                                    if (termOutputLog.isNotBlank()) {
+                                                                                        IconButton(
+                                                                                            onClick = { termOutputLog = "" },
+                                                                                            modifier = Modifier.size(32.dp).clip(CircleShape).background(palette.cardHighBg)
+                                                                                        ) {
+                                                                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Очистить вывод", tint = TypeUI.Destructive, modifier = Modifier.size(16.dp))
+                                                                                        }
+                                                                                    }
+                                                                                    AtriPillButton(
+                                                                                        text = if (termE2eeReady) "Обновить" else "Подключить",
+                                                                                        accentColor = palette.accent,
+                                                                                        onClick = { client.termE2eeInit() }
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                                                                listOf("uptime", "free -m", "uname -a", "ps | head -n 12").forEach { qc ->
+                                                                                    Surface(
+                                                                                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                                                                        color = palette.cardHighBg,
+                                                                                        border = BorderStroke(1.dp, TypeUI.Hairline),
+                                                                                        modifier = Modifier
+                                                                                            .clickable {
+                                                                                                termOutputLog = (termOutputLog + "\n$ $qc").trim()
+                                                                                                client.termE2eeExec(qc)
+                                                                                            }
+                                                                                    ) {
+                                                                                        Text(qc.substringBefore(" "), color = TypeUI.TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                            Row(
+                                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                                                modifier = Modifier.fillMaxWidth()
+                                                                            ) {
+                                                                                OutlinedTextField(
+                                                                                    value = termCmdInput,
+                                                                                    onValueChange = { termCmdInput = it },
+                                                                                    placeholder = { Text("sh команда (шифруется E2EE)...", fontSize = 12.sp) },
+                                                                                    singleLine = true,
+                                                                                    modifier = Modifier.weight(1f),
+                                                                                    shape = RoundedCornerShape(12.dp)
+                                                                                )
+                                                                                IconButton(
+                                                                                    onClick = {
+                                                                                        val cmd = termCmdInput.trim()
+                                                                                        if (cmd.isNotEmpty()) {
+                                                                                            termOutputLog = (termOutputLog + "\n$ $cmd").trim()
+                                                                                            client.termE2eeExec(cmd)
+                                                                                            termCmdInput = ""
+                                                                                        }
+                                                                                    },
+                                                                                    modifier = Modifier.size(44.dp).clip(CircleShape).background(palette.accent)
+                                                                                ) {
+                                                                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Выполнить", tint = palette.onAccent)
+                                                                                }
+                                                                            }
+                                                                            if (termOutputLog.isNotBlank()) {
+                                                                                Column(
+                                                                                    modifier = Modifier
+                                                                                        .fillMaxWidth()
+                                                                                        .heightIn(max = 200.dp)
+                                                                                        .clip(RoundedCornerShape(10.dp))
+                                                                                        .background(Color(0xFF070A08))
+                                                                                        .verticalScroll(rememberScrollState())
+                                                                                        .padding(10.dp)
+                                                                                ) {
+                                                                                    Text(
+                                                                                        termOutputLog,
+                                                                                        color = Color(0xFF7CFF9E),
+                                                                                        fontSize = 11.sp,
+                                                                                        lineHeight = 14.sp,
+                                                                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                if (debugSection == "ALL" || debugSection == "HW") {
+                                                                    AtriActionBannerCard(
+                                                                        icon = Icons.Rounded.GraphicEq,
+                                                                        title = "Тест динамиков",
+                                                                        subtitle = "Проверка аудиовыхода колонки",
+                                                                        accentColor = palette.accent,
+                                                                        trailingIcon = Icons.Rounded.PlayArrow,
+                                                                        onClick = { client.audioTest() }
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    SpeakerSettingsPage.ROOT -> Unit
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         AppTab.INTEGRATIONS -> {
                             IntegrationsScreen(
@@ -1355,83 +2300,127 @@ fun AtriOSApp(
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                                contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp)
+                                contentPadding = PaddingValues(top = 14.dp, bottom = 100.dp)
                             ) {
                                 item {
                                     AtriSheetHeader(
                                         title = "Таймеры",
-                                        trailing = {
-                                            AtriPillButton(
-                                                text = "Обновить",
-                                                accentColor = palette.accent,
-                                                onClick = { client.getTimers(); client.getAlarms() }
-                                            )
-                                        }
+                                        trailing = if (connected) {
+                                            {
+                                                AtriPillButton(
+                                                    text = "Обновить",
+                                                    accentColor = palette.accent,
+                                                    onClick = { client.getTimers(); client.getAlarms() }
+                                                )
+                                            }
+                                        } else null
                                     )
                                 }
-                                item {
-                                    AtriSurfaceCard(
-                                        containerColor = palette.cardBg,
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                if (!connected) {
+                                    item {
+                                        AtriSurfaceCard(
+                                            containerColor = palette.cardBg,
+                                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp)
                                         ) {
-                                            AtriIconBadge(
-                                                icon = Icons.Rounded.Timer,
-                                                tint = palette.accent,
-                                                size = 40.dp,
-                                                iconSize = 20.dp
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    "Таймеры и будильники",
-                                                    color = TypeUI.TextPrimary,
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.SemiBold
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                AtriIconBadge(
+                                                    icon = Icons.Rounded.Timer,
+                                                    tint = palette.accent,
+                                                    size = 48.dp,
+                                                    iconSize = 24.dp
                                                 )
                                                 Text(
-                                                    "Активно таймеров: ${timers.size} · Будильников: ${alarms.size}",
+                                                    text = "Колонка не подключена",
+                                                    color = TypeUI.TextPrimary,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                                Text(
+                                                    text = "Выберите или подключите колонку на вкладке «Мой дом», чтобы управлять таймерами и будильниками.",
                                                     color = TypeUI.TextSecondary,
-                                                    fontSize = 13.sp
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 18.sp,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                AtriPillButton(
+                                                    text = "Выбрать колонку",
+                                                    accentColor = palette.accent,
+                                                    onClick = {
+                                                        selectedTab = AppTab.HOME
+                                                        openedSpeakerMac = null
+                                                    }
                                                 )
                                             }
                                         }
                                     }
-                                }
-                                item {
-                                    TimersAndAlarmsCard(
-                                        timers = timers,
-                                        alarms = alarms,
-                                        onRefresh = { client.getTimers(); client.getAlarms() },
-                                        onAddTimer = { secs ->
-                                            val nowSec = System.currentTimeMillis() / 1000L
-                                            val nextId = (timers.maxOfOrNull { it.id } ?: 0) + 1
-                                            timers = timers + TimerItem(id = nextId, fireAt = nowSec + secs, totalSecs = secs, remainingSecs = secs)
-                                            client.setTimer(secs)
-                                        },
-                                        onCancelTimer = { id ->
-                                            timers = if (id == null) emptyList() else timers.filterNot { it.id == id }
-                                            client.cancelTimers(id)
-                                        },
-                                        onAddAlarm = { h, m -> client.setAlarm(h, m) },
-                                        onCancelAlarm = { id -> client.cancelAlarms(id) },
-                                        showHeader = false
-                                    )
+                                } else {
+                                    item {
+                                        AtriSurfaceCard(
+                                            containerColor = palette.cardBg,
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                            ) {
+                                                AtriIconBadge(
+                                                    icon = Icons.Rounded.Timer,
+                                                    tint = palette.accent,
+                                                    size = 40.dp,
+                                                    iconSize = 20.dp
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        "Таймеры и будильники",
+                                                        color = TypeUI.TextPrimary,
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        "Активно таймеров: ${timers.size} · Будильников: ${alarms.size}",
+                                                        color = TypeUI.TextSecondary,
+                                                        fontSize = 13.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    item {
+                                        TimersAndAlarmsCard(
+                                            timers = timers,
+                                            alarms = alarms,
+                                            onRefresh = { client.getTimers(); client.getAlarms() },
+                                            onAddTimer = { secs ->
+                                                val nowSec = System.currentTimeMillis() / 1000L
+                                                val nextId = (timers.maxOfOrNull { it.id } ?: 0) + 1
+                                                timers = timers + TimerItem(id = nextId, fireAt = nowSec + secs, totalSecs = secs, remainingSecs = secs)
+                                                client.setTimer(secs)
+                                            },
+                                            onCancelTimer = { id ->
+                                                timers = if (id == null) emptyList() else timers.filterNot { it.id == id }
+                                                client.cancelTimers(id)
+                                            },
+                                            onAddAlarm = { h, m -> client.setAlarm(h, m) },
+                                            onCancelAlarm = { id -> client.cancelAlarms(id) },
+                                            showHeader = false
+                                        )
+                                    }
                                 }
                             }
                         }
 
                         AppTab.SETTINGS -> {
-                            BackHandler(enabled = settingsPage != SettingsPage.ROOT && !showBigPlayer && !showVolumeSheet && !showEqSheet) {
-                                settingsPage = settingsPage.parent
-                            }
                             AnimatedContent(
-                                targetState = settingsPage,
+                                targetState = appSettingsPage,
                                 transitionSpec = {
-                                    val forward = targetState != initialState.parent
+                                    val forward = targetState != AppSettingsPage.ROOT
                                     val dir = if (forward) 1 else -1
                                     (slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 340f)) { (it * 0.32f).toInt() * dir } +
                                         scaleIn(initialScale = 0.96f, animationSpec = tween(220)) +
@@ -1442,935 +2431,473 @@ fun AtriOSApp(
                                                 fadeOut(tween(150))
                                         )
                                 },
-                                label = "settingsSubmenuTransition"
+                                label = "appSettingsTransition"
                             ) { curPage ->
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                contentPadding = PaddingValues(top = 12.dp, bottom = 100.dp)
-                            ) {
-                                if (curPage == SettingsPage.ROOT) {
-                                    item {
-                                        val transportLabel = if (client.isRelayActive()) "Через интернет" else "Bluetooth"
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            AtriSheetHeader(
-                                                title = curPage.title,
-                                                trailing = {
-                                                    IconButton(
-                                                        onClick = { client.disconnect(); autoConnectState = "manual" },
-                                                        modifier = Modifier.size(40.dp).clip(CircleShape).background(palette.cardBg)
-                                                    ) {
-                                                        Icon(Icons.Rounded.LinkOff, contentDescription = "Отключить колонку", tint = TypeUI.TextPrimary, modifier = Modifier.size(19.dp))
-                                                    }
-                                                }
-                                            )
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(TypeUI.RadiusPill),
-                                                    color = palette.accent.copy(alpha = 0.16f)
-                                                ) {
-                                                    Text(
-                                                        transportLabel,
-                                                        color = palette.accent,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                                    )
-                                                }
-                                                Text(
-                                                    "${status.model}${if (status.fwVersion.isNotBlank()) " · v${status.fwVersion}" else ""}",
-                                                    color = TypeUI.TextSecondary,
-                                                    fontSize = 13.sp
-                                                )
-                                            }
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    contentPadding = PaddingValues(top = 12.dp, bottom = 100.dp)
+                                ) {
+                                    if (curPage == AppSettingsPage.ROOT) {
+                                        item {
+                                            AtriSheetHeader(title = "Настройки приложения")
                                         }
-                                    }
-                                    val curAppVer = AppUpdater.currentVersionName(context)
-                                    val sections = listOf(
-                                        "Подключение" to listOf(
-                                            SettingsPage.WIFI to if (status.wifiConnected) "${status.wifiSsid.ifBlank { "Wi-Fi OK" }} (${status.wifiIp})" else "Wi-Fi не подключён",
-                                            SettingsPage.BLUETOOTH to status.bluetoothVisibility
-                                        ),
-                                        "Управление колонкой" to listOf(
-                                            SettingsPage.ASSISTANT to if (ovosPluginSupport) "Atri · ${ovosPlugins.size} модулей" else "Компоненты голосового стека",
-                                            SettingsPage.SOUND to "Громкость, эквалайзер, дисплей и кольцо",
-                                            SettingsPage.WEATHER to status.weather?.city.orEmpty().ifBlank { "Город и голосовой ответ" }
-                                        ),
-                                        "Интерфейс и время" to listOf(
-                                            SettingsPage.PALETTE to palette.label,
-                                            SettingsPage.TIME to status.timezone.ifBlank { "UTC" }
-                                        ),
-                                        "Система" to listOf(
-                                            SettingsPage.UPDATES to "Прошивка v${status.fwVersion.ifBlank { "—" }} · App v$curAppVer",
-                                            SettingsPage.ABOUT to status.room.orEmpty().ifBlank { status.model }
-                                        )
-                                    )
-                                    sections.forEach { (sectionTitle, entries) ->
                                         item {
                                             AtriSectionTitle(
-                                                text = sectionTitle,
+                                                text = "Интерфейс",
+                                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                            )
+                                        }
+                                        item {
+                                            AtriSettingsRow(
+                                                icon = Icons.Rounded.Palette,
+                                                title = "Оформление и палитра",
+                                                subtitle = palette.label,
+                                                accentColor = palette.accent,
+                                                onClick = { appSettingsPage = AppSettingsPage.PALETTE }
+                                            )
+                                        }
+                                        item {
+                                            AtriSectionTitle(
+                                                text = "Аккаунт и подключения",
                                                 modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
                                             )
                                         }
                                         item {
                                             Column(modifier = Modifier.fillMaxWidth()) {
-                                                entries.forEachIndexed { idx, (page, dynamicSub) ->
-                                                    if (idx > 0) {
-                                                        HorizontalDivider(
-                                                            color = TypeUI.Hairline,
-                                                            modifier = Modifier.padding(start = 56.dp)
-                                                        )
-                                                    }
-                                                    AtriSettingsRow(
-                                                        icon = page.icon,
-                                                        title = page.title,
-                                                        subtitle = dynamicSub,
-                                                        accentColor = palette.accent,
-                                                        onClick = {
-                                                            settingsPage = page
-                                                            if (page == SettingsPage.UPDATES) client.otaStatus()
-                                                            if (page == SettingsPage.PLUGINS) client.requestOvosPlugins()
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    item {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            AtriSheetHeader(
-                                                title = curPage.title,
-                                                onBack = { settingsPage = curPage.parent }
-                                            )
-                                            if (curPage != SettingsPage.ASSISTANT && curPage != SettingsPage.SOUND && curPage.subtitle.isNotBlank()) {
-                                                Text(
-                                                    text = curPage.subtitle,
-                                                    color = TypeUI.TextSecondary,
-                                                    fontSize = 14.sp,
-                                                    lineHeight = 19.sp
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    when (curPage) {
-                                        SettingsPage.WIFI -> {
-                                            item {
-                                                WifiCard(
-                                                    wifiConnected = status.wifiConnected,
-                                                    wifiSsid = status.wifiSsid,
-                                                    wifiIp = status.wifiIp,
-                                                    canChangeNetwork = activeDevice != null && !client.isRelayActive(),
-                                                    onConnectWifi = { ssid, psk -> client.wifiConnect(ssid, psk) }
-                                                )
-                                            }
-                                        }
-                                        SettingsPage.BLUETOOTH -> {
-                                            item {
-                                                BluetoothCard(
-                                                    status = status,
-                                                    onPair = { client.btPair(120) },
-                                                    onHide = { client.btHide() }
-                                                )
-                                            }
-                                        }
-                                        SettingsPage.ASSISTANT -> {
-                                            listOf(SettingsPage.PLUGINS).forEach { page ->
-                                                item {
-                                                    AtriSettingsRow(
-                                                        icon = page.icon,
-                                                        title = page.title,
-                                                        subtitle = page.subtitle,
-                                                        accentColor = palette.accent,
-                                                        onClick = {
-                                                            settingsPage = page
-                                                            if (page == SettingsPage.PLUGINS) client.requestOvosPlugins()
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        SettingsPage.PLUGINS -> {
-                                            item {
-                                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                    val readyCount = ovosPlugins.count { it.enabled && it.running && it.ready && it.lastError.isEmpty() }
-                                                    AtriActionBannerCard(
-                                                        icon = Icons.Rounded.Extension,
-                                                        title = "Службы Atri",
-                                                        subtitle = if (ovosPluginSupport) "Готовы $readyCount из ${ovosPlugins.size}" else "Нет соединения с менеджером",
-                                                        accentColor = palette.accent,
-                                                        trailingIcon = Icons.Rounded.Refresh,
-                                                        onClick = { client.requestOvosPlugins() }
-                                                    )
-                                                    if (client.isRelayActive()) {
-                                                        AtriSurfaceCard(
-                                                            containerColor = palette.cardBg,
-                                                            contentPadding = PaddingValues(14.dp)
-                                                        ) {
-                                                            Text(
-                                                                "Список можно просматривать через интернет, а включать плагины — только при прямом подключении по Bluetooth.",
-                                                                color = TypeUI.TextSecondary,
-                                                                fontSize = 13.sp,
-                                                                lineHeight = 18.sp
-                                                            )
-                                                        }
-                                                    }
-                                                    when {
-                                                        !ovosPluginSupport -> {
-                                                            AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                                AtriSectionTitle(
-                                                                    text = "Atri Runtime не найден",
-                                                                    subtitle = "Установите прошивку Atri с локальной шиной и менеджером модулей. Исполняемый код поступает только в подписанных OTA-обновлениях."
-                                                                )
-                                                            }
-                                                        }
-                                                        ovosPlugins.isEmpty() -> {
-                                                            AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                                AtriSectionTitle(
-                                                                    text = "Плагины пока не установлены",
-                                                                    subtitle = "Здесь отображаются нативные сервисы Atri: модули активации, VAD, STT, TTS и обработки намерений."
-                                                                )
-                                                            }
-                                                        }
-                                                        else -> ovosPlugins.forEach { plugin ->
-                                                            AtriSurfaceCard(
-                                                                containerColor = palette.cardBg,
-                                                                contentPadding = PaddingValues(16.dp)
-                                                            ) {
-                                                                Column(
-                                                                    Modifier.fillMaxWidth(),
-                                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                                ) {
-                                                                    Row(
-                                                                        modifier = Modifier.fillMaxWidth(),
-                                                                        verticalAlignment = Alignment.CenterVertically,
-                                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                                    ) {
-                                                                        Column(Modifier.weight(1f)) {
-                                                                            Text(plugin.name, color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                                                                            Text(
-                                                                                "${plugin.id} · v${plugin.version}",
-                                                                                color = TypeUI.TextSecondary,
-                                                                                fontSize = 12.sp
-                                                                            )
-                                                                        }
-                                                                        AtriSwitch(
-                                                                            checked = plugin.enabled,
-                                                                            onCheckedChange = { client.setOvosPlugin(plugin.id, it) },
-                                                                            enabled = !client.isRelayActive(),
-                                                                            accentColor = palette.accent
-                                                                        )
-                                                                    }
-                                                                    if (plugin.capabilities.isNotEmpty()) {
-                                                                        Text(
-                                                                            plugin.capabilities.joinToString(" · ") { cap ->
-                                                                                when (cap) {
-                                                                                    "wake_word" -> "Активация"
-                                                                                    "audio.capture" -> "Микрофон"
-                                                                                    "audio.playback" -> "Звук"
-                                                                                    "vad" -> "VAD"
-                                                                                    "stt" -> "Распознавание речи"
-                                                                                    "tts" -> "Синтез речи"
-                                                                                    "intent" -> "Намерения"
-                                                                                    "persona" -> "ИИ-персона"
-                                                                                    "transformer" -> "Обработка текста"
-                                                                                    "word_correction" -> "Коррекция слов"
-                                                                                    else -> cap
-                                                                                }
-                                                                            },
-                                                                            color = palette.accent,
-                                                                            fontSize = 12.sp,
-                                                                            fontWeight = FontWeight.Medium
-                                                                        )
-                                                                    }
-                                                                    val runtimeText = when {
-                                                                        !plugin.enabled -> "Отключён"
-                                                                        plugin.lastError.isNotEmpty() -> "Не готов"
-                                                                        !plugin.running -> "Ожидает запуска"
-                                                                        !plugin.ready -> "Запускается"
-                                                                        else -> "Работает" + if (plugin.restarts > 0) " · перезапусков: ${plugin.restarts}" else ""
-                                                                    }
-                                                                    Text(
-                                                                        runtimeText,
-                                                                        color = if (plugin.running && plugin.ready && plugin.lastError.isEmpty()) Color(0xFF4ADE80) else TypeUI.TextSecondary,
-                                                                        fontSize = 12.sp
-                                                                    )
-                                                                    if (plugin.lastError.isNotEmpty()) {
-                                                                        Text(
-                                                                            "Ошибка: ${plugin.lastError}",
-                                                                            color = TypeUI.Destructive,
-                                                                            fontSize = 12.sp
-                                                                        )
-                                                                    }
-                                                                    plugin.settingSchema.forEach { setting ->
-                                                                        AtriPluginSetting(
-                                                                            plugin = plugin,
-                                                                            setting = setting,
-                                                                            enabled = !client.isRelayActive() && plugin.enabled,
-                                                                            onChange = { value -> client.setOvosPluginSetting(plugin.id, setting.key, value) }
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    Text(
-                                                        "Каждый модуль показывает готовность и ошибку запуска. Настройки берутся из манифеста; новые версии и плагины устанавливаются только подписанным OTA-пакетом.",
-                                                        color = TypeUI.TextSecondary,
-                                                        fontSize = 12.sp,
-                                                        lineHeight = 17.sp
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        SettingsPage.SOUND -> {
-                                            item {
-                                                Column(modifier = Modifier.fillMaxWidth()) {
-                                                    AtriSettingsRow(
-                                                        icon = Icons.Rounded.GraphicEq,
-                                                        title = "Громкость",
-                                                        subtitle = "${status.volume}%",
-                                                        accentColor = palette.accent,
-                                                        onClick = { showVolumeSheet = true }
-                                                    )
-                                                    HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                    AtriSettingsRow(
-                                                        icon = Icons.Rounded.Equalizer,
-                                                        title = "Эквалайзер",
-                                                        subtitle = "Пресеты и пять полос",
-                                                        accentColor = palette.accent,
-                                                        onClick = { showEqSheet = true }
-                                                    )
-                                                    listOf(SettingsPage.QUALITY, SettingsPage.LIGHTING).forEach { page ->
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = page.icon,
-                                                            title = page.title,
-                                                            subtitle = page.subtitle,
-                                                            accentColor = palette.accent,
-                                                            onClick = { settingsPage = page }
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        SettingsPage.QUALITY -> {
-                                            item {
-                                                MusicQualityCard(status.musicQuality, client::setMusicQuality)
-                                            }
-                                        }
-                                        SettingsPage.LIGHTING -> {
-                                            item {
-                                                LedAndScreenCard(
-                                                    capabilities = status.capabilities,
-                                                    currentScreenMode = status.screenMode,
-                                                    currentRingMode = status.ringMode,
-                                                    onSetScreen = { mode, st, txt -> client.setScreen(mode, st, txt) },
-                                                    onSetRing = { mode -> status = status.copy(ringMode = mode); client.setRing(mode) }
-                                                )
-                                            }
-                                        }
-                                        SettingsPage.WEATHER -> {
-                                            item {
-                                                WeatherCard(
-                                                    settings = status.weather,
-                                                    forecast = weatherForecast,
-                                                    onSave = { weatherForecast = ""; client.setWeather(it) },
-                                                    onForecast = { weatherForecast = ""; client.getWeather() }
-                                                )
-                                            }
-                                        }
-                                        SettingsPage.PALETTE -> {
-                                            item {
-                                                AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                        AtriSectionTitle(text = "Выберите палитру приложения")
-                                                        AppPalette.entries.forEach { p ->
-                                                            val sel = p.id == palette.id
-                                                            Row(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .clip(RoundedCornerShape(16.dp))
-                                                                    .background(if (sel) p.accent.copy(alpha = 0.14f) else palette.cardHighBg)
-                                                                    .border(1.dp, if (sel) p.accent else TypeUI.Hairline, RoundedCornerShape(16.dp))
-                                                                    .clickable { onPaletteChange(p) }
-                                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                                            ) {
-                                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                                    Box(Modifier.size(20.dp).clip(CircleShape).background(p.aura1))
-                                                                    Box(Modifier.size(20.dp).clip(CircleShape).background(p.aura2))
-                                                                    Box(Modifier.size(20.dp).clip(CircleShape).background(p.aura3))
-                                                                }
-                                                                Text(p.label, color = TypeUI.TextPrimary, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.weight(1f))
-                                                                if (sel) Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = p.accent)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            item {
-                                                val savedCustom = remember { storage.loadCustomColors() }
-                                                var customAccent by remember {
-                                                    mutableStateOf(if (palette.id == "custom") palette.accent else Color(savedCustom.first))
-                                                }
-                                                var customSecondary by remember {
-                                                    mutableStateOf(if (palette.id == "custom") palette.aura2 else Color(savedCustom.second))
-                                                }
-                                                var accentHue by remember {
-                                                    mutableFloatStateOf(
-                                                        FloatArray(3).also {
-                                                            android.graphics.Color.colorToHSV(customAccent.toArgb(), it)
-                                                        }[0]
-                                                    )
-                                                }
-                                                var secondaryHue by remember {
-                                                    mutableFloatStateOf(
-                                                        FloatArray(3).also {
-                                                            android.graphics.Color.colorToHSV(customSecondary.toArgb(), it)
-                                                        }[0]
-                                                    )
-                                                }
-                                                val swatches = listOf(
-                                                    Color(0xFF00E5FF), Color(0xFFFF2E7A), Color(0xFFFFEE00),
-                                                    Color(0xFF00E676), Color(0xFFB388FF), Color(0xFFFF6D00),
-                                                    Color(0xFF448AFF), Color(0xFFFF5252)
-                                                )
-                                                val isCustomActive = palette.id == "custom"
-                                                AtriSurfaceCard(
-                                                    containerColor = palette.cardBg,
-                                                    modifier = if (isCustomActive) {
-                                                        Modifier.border(1.dp, palette.accent, RoundedCornerShape(TypeUI.RadiusCard))
-                                                    } else Modifier
-                                                ) {
-                                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                                AtriIconBadge(
-                                                                    icon = Icons.Rounded.ColorLens,
-                                                                    tint = customAccent,
-                                                                    size = 36.dp,
-                                                                    iconSize = 18.dp
-                                                                )
-                                                                Text("Своя тема", color = TypeUI.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                                            }
-                                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                                Box(Modifier.size(20.dp).clip(CircleShape).background(customAccent))
-                                                                Box(Modifier.size(20.dp).clip(CircleShape).background(customSecondary))
-                                                            }
-                                                        }
-                                                        Text("Акцентный цвет", color = TypeUI.TextSecondary, fontSize = 13.sp)
-                                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                            swatches.forEach { sw ->
-                                                                Box(
-                                                                    modifier = Modifier
-                                                                        .size(28.dp)
-                                                                        .clip(CircleShape)
-                                                                        .background(sw)
-                                                                        .border(
-                                                                            if (sw.toArgb() == customAccent.toArgb()) 2.dp else 0.dp,
-                                                                            Color.White,
-                                                                            CircleShape
-                                                                        )
-                                                                        .clickable {
-                                                                            customAccent = sw
-                                                                            accentHue = FloatArray(3).also {
-                                                                                android.graphics.Color.colorToHSV(sw.toArgb(), it)
-                                                                            }[0]
-                                                                            onPaletteChange(AppPalette.custom(sw.toArgb(), customSecondary.toArgb()))
-                                                                        }
-                                                                )
-                                                            }
-                                                        }
-                                                        Slider(
-                                                            value = accentHue,
-                                                            onValueChange = { h ->
-                                                                accentHue = h
-                                                                val argb = android.graphics.Color.HSVToColor(floatArrayOf(h, 0.92f, 1.0f))
-                                                                customAccent = Color(argb)
-                                                                onPaletteChange(AppPalette.custom(argb, customSecondary.toArgb()))
-                                                            },
-                                                            valueRange = 0f..360f,
-                                                            colors = SliderDefaults.colors(thumbColor = customAccent, activeTrackColor = customAccent)
-                                                        )
-                                                        Text("Цвет свечения сферы", color = TypeUI.TextSecondary, fontSize = 13.sp)
-                                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                            swatches.forEach { sw ->
-                                                                Box(
-                                                                    modifier = Modifier
-                                                                        .size(28.dp)
-                                                                        .clip(CircleShape)
-                                                                        .background(sw)
-                                                                        .border(
-                                                                            if (sw.toArgb() == customSecondary.toArgb()) 2.dp else 0.dp,
-                                                                            Color.White,
-                                                                            CircleShape
-                                                                        )
-                                                                        .clickable {
-                                                                            customSecondary = sw
-                                                                            secondaryHue = FloatArray(3).also {
-                                                                                android.graphics.Color.colorToHSV(sw.toArgb(), it)
-                                                                            }[0]
-                                                                            onPaletteChange(AppPalette.custom(customAccent.toArgb(), sw.toArgb()))
-                                                                        }
-                                                                )
-                                                            }
-                                                        }
-                                                        Slider(
-                                                            value = secondaryHue,
-                                                            onValueChange = { h ->
-                                                                secondaryHue = h
-                                                                val argb = android.graphics.Color.HSVToColor(floatArrayOf(h, 0.92f, 1.0f))
-                                                                customSecondary = Color(argb)
-                                                                onPaletteChange(AppPalette.custom(customAccent.toArgb(), argb))
-                                                            },
-                                                            valueRange = 0f..360f,
-                                                            colors = SliderDefaults.colors(thumbColor = customSecondary, activeTrackColor = customSecondary)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        SettingsPage.TIME -> {
-                                            item {
-                                                TimeAndTimezoneCard(
-                                                    localTime = status.localTime,
-                                                    timezone = status.timezone,
-                                                    onSyncNtp = { client.ntpSync() },
-                                                    onSetTimezone = { tz -> client.setTimezone(tz) }
-                                                )
-                                            }
-                                        }
-                                        SettingsPage.UPDATES -> {
-                                            item {
-                                                val curAppVer = remember { AppUpdater.currentVersionName(context) }
-                                                UnifiedUpdatesCard(
-                                                    fwVersion = status.fwVersion,
-                                                    ota = status.ota,
-                                                    palette = palette,
-                                                    curAppVer = curAppVer,
-                                                    appUpdateStatusMsg = appUpdateStatusMsg,
-                                                    availableAppUpdate = availableAppUpdate,
-                                                    appUpdateProgress = appUpdateProgress,
-                                                    checkingAppUpdate = checkingAppUpdate,
-                                                    onCheckOta = { client.otaCheck() },
-                                                    onRefreshOtaStatus = { client.otaStatus() },
-                                                    onApplyOta = { reboot -> client.otaApply(reboot) },
-                                                    onRollbackOta = { reboot -> client.otaRollback(reboot) },
-                                                    onRebootNow = { showRebootDialog = true },
-                                                    onCheckAppUpdate = {
-                                                        scope.launch {
-                                                            checkingAppUpdate = true
-                                                            appUpdateStatusMsg = "Проверка обновлений..."
-                                                            val found = AppUpdater.checkForUpdate(context)
-                                                            availableAppUpdate = found
-                                                            checkingAppUpdate = false
-                                                            appUpdateStatusMsg = if (found != null) {
-                                                                "Доступна новая версия v${found.version}"
-                                                            } else {
-                                                                "Установлена актуальная версия v$curAppVer"
-                                                            }
-                                                        }
-                                                    },
-                                                    onDownloadAndInstallApp = { rel ->
-                                                        scope.launch {
-                                                            appUpdateProgress = 0f
-                                                            val res = AppUpdater.downloadAndInstall(context, rel) { p -> appUpdateProgress = p }
-                                                            appUpdateProgress = null
-                                                            res.onFailure { e -> snackbarHostState.showSnackbar("Ошибка загрузки APK: ${e.message}") }
-                                                        }
-                                                    }
-                                                )
-                                            }
-                                        }
-                                        SettingsPage.ABOUT -> {
-                                            status.room?.let { room ->
-                                                item { RoomCard(room, client::setRoom) }
-                                            }
-                                            item {
-                                                AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                        AtriSectionTitle(text = "Сведения об устройстве")
-                                                        InfoRow("Модель", status.model)
-                                                        InfoRow("Кодовое имя", status.codename.ifBlank { "—" })
-                                                        InfoRow("Ревизия", status.rev.ifBlank { "—" })
-                                                        InfoRow("Платформа (SoC)", status.soc.substringBefore("(").trim().ifBlank { "—" })
-                                                        InfoRow("Прошивка", "v${status.fwVersion}")
-                                                        if (relayConfig.deviceId.isNotBlank()) {
-                                                            InfoRow("Device ID", relayConfig.deviceId)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            item {
-                                                val page = SettingsPage.DEBUG
                                                 AtriSettingsRow(
-                                                    icon = page.icon,
-                                                    title = page.title,
-                                                    subtitle = page.subtitle,
+                                                    icon = Icons.Rounded.Extension,
+                                                    title = "Аккаунт AtriOS и сервисы",
+                                                    subtitle = if (accountState.loggedIn) accountState.username else "Яндекс Музыка, Atri ID",
                                                     accentColor = palette.accent,
-                                                    onClick = { settingsPage = page }
+                                                    onClick = { selectedTab = AppTab.INTEGRATIONS }
+                                                )
+                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                AtriSettingsRow(
+                                                    icon = Icons.Rounded.Cloud,
+                                                    title = "Подключение через интернет",
+                                                    subtitle = if (relayConfig.gatewayUrl.isNotBlank() && relayConfig.deviceId.isNotBlank()) "Настроен HTTPS шлюз" else "Удалённое управление (Relay)",
+                                                    accentColor = palette.accent,
+                                                    onClick = { appSettingsPage = AppSettingsPage.RELAY }
+                                                )
+                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                AtriSettingsRow(
+                                                    icon = Icons.Rounded.Add,
+                                                    title = "Добавить колонку",
+                                                    subtitle = "Поиск по Bluetooth или Relay",
+                                                    accentColor = palette.accent,
+                                                    onClick = {
+                                                        bondedRefreshSeq++
+                                                        showAddSpeakerSheet = true
+                                                    }
                                                 )
                                             }
                                         }
-                                        SettingsPage.DEBUG -> {
-                                            item {
-                                                val canUseTerminal = activeDevice != null && !client.isRelayActive()
-                                                var debugSection by remember { mutableStateOf("ALL") }
-                                                var logFilter by remember { mutableStateOf("ALL") }
-                                                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                                                var logRev by remember { mutableIntStateOf(DebugLogStore.version) }
-                                                DisposableEffect(Unit) {
-                                                    DebugLogStore.onChanged = { logRev = DebugLogStore.version }
-                                                    onDispose { DebugLogStore.onChanged = null }
-                                                }
-                                                val filteredLogs = remember(logRev, logFilter) {
-                                                    DebugLogStore.entries.filter { entry ->
-                                                        when (logFilter) {
-                                                            "ERR" -> entry.level == "ERR" || entry.level == "WARN"
-                                                            "RELAY" -> entry.tag == "RELAY" || entry.tag == "OFFLOAD"
-                                                            "BT" -> entry.tag == "BT"
-                                                            "YM" -> entry.tag == "DIRECT_YM" || entry.message.contains("ymusic", ignoreCase = true)
-                                                            "E2EE" -> entry.tag == "E2EE"
-                                                            else -> true
-                                                        }
-                                                    }.take(80)
-                                                }
-
-                                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                    // Section selector pills
-                                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                        val secChips = listOf(
-                                                            "ALL" to "Все",
-                                                            "DIAG" to "Диагностика",
-                                                            "LOGS" to "Логи (${DebugLogStore.entries.size})",
-                                                            "E2EE" to "Терминал",
-                                                            "HW" to "Тест звука"
-                                                        ).filter { (id, _) -> id != "E2EE" || canUseTerminal }
-                                                        items(secChips.size) { i ->
-                                                            val (id, label) = secChips[i]
-                                                            FilterChip(
-                                                                selected = debugSection == id,
-                                                                onClick = { debugSection = id },
-                                                                label = { Text(label, fontSize = 12.sp) }
-                                                            )
-                                                        }
-                                                    }
-
-                                                    // 1. TOP: Live Connection & Hardware Diagnostics
-                                                    if (debugSection == "ALL" || debugSection == "DIAG") {
-                                                        AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                            Column(
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                            ) {
-                                                                Row(
-                                                                    modifier = Modifier.fillMaxWidth(),
-                                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                                    verticalAlignment = Alignment.CenterVertically
-                                                                ) {
-                                                                    Text("Соединение и телеметрия", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                                                                    Surface(
-                                                                        shape = RoundedCornerShape(TypeUI.RadiusPill),
-                                                                        color = palette.accent.copy(alpha = 0.16f)
-                                                                    ) {
-                                                                        Text(
-                                                                            if (client.isRelayActive()) "TLS Relay" else "BT RFCOMM",
-                                                                            color = palette.accent,
-                                                                            fontSize = 11.sp,
-                                                                            fontWeight = FontWeight.SemiBold,
-                                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                                        )
-                                                                    }
-                                                                }
-                                                                InfoRow("Задержка (RTT)", "${DebugLogStore.lastLatencyMs} мс (ср. ${DebugLogStore.avgLatencyMs} мс)")
-                                                                InfoRow("Запросы / Повторы / Ош.", "${DebugLogStore.totalRequests.get()} / ${DebugLogStore.retryCount.get()} / ${DebugLogStore.errorCount.get()}")
-                                                                InfoRow("Кэш Яндекс Музыки", "Сфер: ${ymOrbs.size} · Коллекция: ${if (ymCollection.loaded) "${ymCollection.likesCount} л." else "—"}")
-                                                                InfoRow("VQE / AEC", if (status.vqe.refActive) "ERLE %.1f дБ · SNR %.1f дБ · MIC #%d".format(status.vqe.erleDb, status.vqe.snrDb, status.vqe.bestMic) else "Ожидание опорного сигнала")
-                                                                val vqe = status.vqe
-                                                                vqe.noiseSuppression?.let { ns ->
-                                                                    val mode = if (vqe.sampleAgeMs != null && vqe.sampleAgeMs > 5000) {
-                                                                        "Нет свежих данных"
-                                                                    } else if (ns.active) "Активен" else ns.mode
-                                                                    InfoRow("Шумодав GTCRN", mode)
-                                                                    InfoRow("Обработка", "%.1f мс в среднем · %.1f мс макс.".format(ns.averageMs, ns.peakMs))
-                                                                    InfoRow("Блоки с превышением 16 мс", "${ns.deadlineMisses} из ${ns.hops}")
-                                                                }
-                                                                InfoRow("Задержка VQE / Barge-In", "${status.vqe.lagMs} мс · ${if (status.vqe.bargeIn) "Речь" else "Готово"}")
-                                                            }
-                                                        }
-                                                        TelemetryCard(status = status)
-                                                    }
-
-                                                    // 2. Filterable Bounded Diagnostic Logs
-                                                    if (debugSection == "ALL" || debugSection == "LOGS") {
-                                                        AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                            Column(
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                                                            ) {
-                                                                Row(
-                                                                    modifier = Modifier.fillMaxWidth(),
-                                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                                    verticalAlignment = Alignment.CenterVertically
-                                                                ) {
-                                                                    Column {
-                                                                        Text("Логи диагностики", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                                                                        Text(
-                                                                            "Показано: ${filteredLogs.size} из ${DebugLogStore.entries.size}",
-                                                                            color = TypeUI.TextSecondary,
-                                                                            fontSize = 12.sp
-                                                                        )
-                                                                    }
-                                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                                        IconButton(
-                                                                            onClick = {
-                                                                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(DebugLogStore.dumpText()))
-                                                                                scope.launch { snackbarHostState.showSnackbar("Логи скопированы") }
-                                                                            },
-                                                                            modifier = Modifier.size(34.dp).clip(CircleShape).background(palette.cardHighBg)
-                                                                        ) {
-                                                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать", tint = TypeUI.TextPrimary, modifier = Modifier.size(16.dp))
-                                                                        }
-                                                                        IconButton(
-                                                                            onClick = { DebugLogStore.clear() },
-                                                                            modifier = Modifier.size(34.dp).clip(CircleShape).background(palette.cardHighBg)
-                                                                        ) {
-                                                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Очистить", tint = TypeUI.Destructive, modifier = Modifier.size(16.dp))
-                                                                        }
-                                                                    }
-                                                                }
-                                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                                    val filters = listOf("ALL" to "ALL", "ERR" to "ERR/WARN", "RELAY" to "RELAY", "BT" to "BT", "YM" to "YM", "E2EE" to "E2EE")
-                                                                    items(filters.size) { i ->
-                                                                        val (fid, flabel) = filters[i]
-                                                                        FilterChip(
-                                                                            selected = logFilter == fid,
-                                                                            onClick = { logFilter = fid },
-                                                                            label = { Text(flabel, fontSize = 11.sp) }
-                                                                        )
-                                                                    }
-                                                                }
-                                                                if (filteredLogs.isEmpty()) {
-                                                                    Text(
-                                                                        "Нет записей для фильтра «$logFilter».",
-                                                                        color = TypeUI.TextSecondary,
-                                                                        fontSize = 12.sp
-                                                                    )
-                                                                } else {
-                                                                    Column(
-                                                                        modifier = Modifier
-                                                                            .fillMaxWidth()
-                                                                            .heightIn(max = 240.dp)
-                                                                            .clip(RoundedCornerShape(12.dp))
-                                                                            .background(Color(0xFF0A0A0E))
-                                                                            .verticalScroll(rememberScrollState())
-                                                                            .padding(10.dp),
-                                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                                                    ) {
-                                                                        filteredLogs.forEach { entry ->
-                                                                            val col = when (entry.level) {
-                                                                                "ERR" -> Color(0xFFFF5C77)
-                                                                                "WARN" -> Color(0xFFFFC845)
-                                                                                "OK" -> if (entry.tag == "OFFLOAD") Color(0xFF4DD0E1) else Color(0xFF69F0AE)
-                                                                                else -> Color(0xFFB8B8C4)
-                                                                            }
-                                                                            Text(
-                                                                                "${entry.time} [${entry.level}/${entry.tag}] ${entry.message}",
-                                                                                color = col,
-                                                                                fontSize = 11.sp,
-                                                                                lineHeight = 14.sp,
-                                                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-
-                                                    // 3. E2EE Station Terminal
-                                                    if (canUseTerminal && (debugSection == "ALL" || debugSection == "E2EE")) {
-                                                        AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                            Column(
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                                                            ) {
-                                                                Row(
-                                                                    modifier = Modifier.fillMaxWidth(),
-                                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                                    verticalAlignment = Alignment.CenterVertically
-                                                                ) {
-                                                                    Column(modifier = Modifier.weight(1f)) {
-                                                                        Text("Терминал станции (E2EE)", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                                                                        Text(
-                                                                            termE2eeStatus,
-                                                                            color = if (termE2eeReady) Color(0xFF69F0AE) else TypeUI.TextSecondary,
-                                                                            fontSize = 12.sp,
-                                                                            maxLines = 1,
-                                                                            overflow = TextOverflow.Ellipsis
-                                                                        )
-                                                                    }
-                                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                                        if (termOutputLog.isNotBlank()) {
-                                                                            IconButton(
-                                                                                onClick = { termOutputLog = "" },
-                                                                                modifier = Modifier.size(32.dp).clip(CircleShape).background(palette.cardHighBg)
-                                                                            ) {
-                                                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Очистить вывод", tint = TypeUI.Destructive, modifier = Modifier.size(16.dp))
-                                                                            }
-                                                                        }
-                                                                        AtriPillButton(
-                                                                            text = if (termE2eeReady) "Обновить" else "Подключить",
-                                                                            accentColor = palette.accent,
-                                                                            onClick = { client.termE2eeInit() }
-                                                                        )
-                                                                    }
-                                                                }
-                                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                                                    listOf("uptime", "free -m", "uname -a", "ps | head -n 12").forEach { qc ->
-                                                                        Surface(
-                                                                            shape = RoundedCornerShape(TypeUI.RadiusPill),
-                                                                            color = palette.cardHighBg,
-                                                                            border = BorderStroke(1.dp, TypeUI.Hairline),
-                                                                            modifier = Modifier
-                                                                                .clickable {
-                                                                                    termOutputLog = (termOutputLog + "\n$ $qc").trim()
-                                                                                    client.termE2eeExec(qc)
-                                                                                }
-                                                                        ) {
-                                                                            Text(qc.substringBefore(" "), color = TypeUI.TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
-                                                                        }
-                                                                    }
-                                                                }
-                                                                Row(
-                                                                    verticalAlignment = Alignment.CenterVertically,
-                                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                                    modifier = Modifier.fillMaxWidth()
-                                                                ) {
-                                                                    OutlinedTextField(
-                                                                        value = termCmdInput,
-                                                                        onValueChange = { termCmdInput = it },
-                                                                        placeholder = { Text("sh команда (шифруется E2EE)...", fontSize = 12.sp) },
-                                                                        singleLine = true,
-                                                                        modifier = Modifier.weight(1f),
-                                                                        shape = RoundedCornerShape(12.dp)
-                                                                    )
-                                                                    IconButton(
-                                                                        onClick = {
-                                                                            val cmd = termCmdInput.trim()
-                                                                            if (cmd.isNotEmpty()) {
-                                                                                termOutputLog = (termOutputLog + "\n$ $cmd").trim()
-                                                                                client.termE2eeExec(cmd)
-                                                                                termCmdInput = ""
-                                                                            }
-                                                                        },
-                                                                        modifier = Modifier.size(44.dp).clip(CircleShape).background(palette.accent)
-                                                                    ) {
-                                                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Выполнить", tint = palette.onAccent)
-                                                                    }
-                                                                }
-                                                                if (termOutputLog.isNotBlank()) {
-                                                                    Column(
-                                                                        modifier = Modifier
-                                                                            .fillMaxWidth()
-                                                                            .heightIn(max = 200.dp)
-                                                                            .clip(RoundedCornerShape(10.dp))
-                                                                            .background(Color(0xFF070A08))
-                                                                            .verticalScroll(rememberScrollState())
-                                                                            .padding(10.dp)
-                                                                    ) {
-                                                                        Text(
-                                                                            termOutputLog,
-                                                                            color = Color(0xFF7CFF9E),
-                                                                            fontSize = 11.sp,
-                                                                            lineHeight = 14.sp,
-                                                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-
-                                                    if (debugSection == "ALL" || debugSection == "HW") {
-                                                        AtriActionBannerCard(
-                                                            icon = Icons.Rounded.GraphicEq,
-                                                            title = "Тест динамиков",
-                                                            subtitle = "Проверка аудиовыхода колонки",
-                                                            accentColor = palette.accent,
-                                                            trailingIcon = Icons.Rounded.PlayArrow,
-                                                            onClick = { client.audioTest() }
-                                                        )
-                                                    }
+                                        item {
+                                            AtriSectionTitle(
+                                                text = "Приложение",
+                                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                            )
+                                        }
+                                        item {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                AtriSettingsRow(
+                                                    icon = Icons.Rounded.InstallMobile,
+                                                    title = "Обновление приложения",
+                                                    subtitle = "Версия $curAppVer",
+                                                    accentColor = palette.accent,
+                                                    onClick = { appSettingsPage = AppSettingsPage.APP_UPDATES }
+                                                )
+                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                AtriSettingsRow(
+                                                    icon = Icons.Rounded.Info,
+                                                    title = "О приложении",
+                                                    subtitle = "AtriOS Control • $curAppVer",
+                                                    accentColor = palette.accent,
+                                                    onClick = { appSettingsPage = AppSettingsPage.APP_ABOUT }
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        item {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                AtriSheetHeader(
+                                                    title = curPage.title,
+                                                    onBack = { appSettingsPage = AppSettingsPage.ROOT }
+                                                )
+                                                if (curPage.subtitle.isNotBlank()) {
+                                                    Text(
+                                                        text = curPage.subtitle,
+                                                        color = TypeUI.TextSecondary,
+                                                        fontSize = 14.sp,
+                                                        lineHeight = 19.sp
+                                                    )
                                                 }
                                             }
                                         }
-                                        SettingsPage.ROOT -> Unit
+                                        when (curPage) {
+                                            AppSettingsPage.PALETTE -> {
+                                                item {
+                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                            AtriSectionTitle(text = "Выберите палитру приложения")
+                                                            AppPalette.entries.forEach { p ->
+                                                                val sel = p.id == palette.id
+                                                                Row(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .clip(RoundedCornerShape(16.dp))
+                                                                        .background(if (sel) p.accent.copy(alpha = 0.14f) else palette.cardHighBg)
+                                                                        .border(1.dp, if (sel) p.accent else TypeUI.Hairline, RoundedCornerShape(16.dp))
+                                                                        .clickable { onPaletteChange(p) }
+                                                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                                ) {
+                                                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                                        Box(Modifier.size(20.dp).clip(CircleShape).background(p.aura1))
+                                                                        Box(Modifier.size(20.dp).clip(CircleShape).background(p.aura2))
+                                                                        Box(Modifier.size(20.dp).clip(CircleShape).background(p.aura3))
+                                                                    }
+                                                                    Text(p.label, color = TypeUI.TextPrimary, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.weight(1f))
+                                                                    if (sel) Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = p.accent)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                item {
+                                                    val savedCustom = remember { storage.loadCustomColors() }
+                                                    var customAccent by remember {
+                                                        mutableStateOf(if (palette.id == "custom") palette.accent else Color(savedCustom.first))
+                                                    }
+                                                    var customSecondary by remember {
+                                                        mutableStateOf(if (palette.id == "custom") palette.aura2 else Color(savedCustom.second))
+                                                    }
+                                                    var accentHue by remember {
+                                                        mutableFloatStateOf(
+                                                            FloatArray(3).also {
+                                                                android.graphics.Color.colorToHSV(customAccent.toArgb(), it)
+                                                            }[0]
+                                                        )
+                                                    }
+                                                    var secondaryHue by remember {
+                                                        mutableFloatStateOf(
+                                                            FloatArray(3).also {
+                                                                android.graphics.Color.colorToHSV(customSecondary.toArgb(), it)
+                                                            }[0]
+                                                        )
+                                                    }
+                                                    val swatches = listOf(
+                                                        Color(0xFF00E5FF), Color(0xFFFF2E7A), Color(0xFFFFEE00),
+                                                        Color(0xFF00E676), Color(0xFFB388FF), Color(0xFFFF6D00),
+                                                        Color(0xFF448AFF), Color(0xFFFF5252)
+                                                    )
+                                                    val isCustomActive = palette.id == "custom"
+                                                    AtriSurfaceCard(
+                                                        containerColor = palette.cardBg,
+                                                        modifier = if (isCustomActive) {
+                                                            Modifier.border(1.dp, palette.accent, RoundedCornerShape(TypeUI.RadiusCard))
+                                                        } else Modifier
+                                                    ) {
+                                                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                                    AtriIconBadge(
+                                                                        icon = Icons.Rounded.ColorLens,
+                                                                        tint = customAccent,
+                                                                        size = 36.dp,
+                                                                        iconSize = 18.dp
+                                                                    )
+                                                                    Text("Своя тема", color = TypeUI.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                                                }
+                                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                                    Box(Modifier.size(20.dp).clip(CircleShape).background(customAccent))
+                                                                    Box(Modifier.size(20.dp).clip(CircleShape).background(customSecondary))
+                                                                }
+                                                            }
+                                                            Text("Акцентный цвет", color = TypeUI.TextSecondary, fontSize = 13.sp)
+                                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                                swatches.forEach { sw ->
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .size(28.dp)
+                                                                            .clip(CircleShape)
+                                                                            .background(sw)
+                                                                            .border(
+                                                                                if (sw.toArgb() == customAccent.toArgb()) 2.dp else 0.dp,
+                                                                                Color.White,
+                                                                                CircleShape
+                                                                            )
+                                                                            .clickable {
+                                                                                customAccent = sw
+                                                                                accentHue = FloatArray(3).also {
+                                                                                    android.graphics.Color.colorToHSV(sw.toArgb(), it)
+                                                                                }[0]
+                                                                                onPaletteChange(AppPalette.custom(sw.toArgb(), customSecondary.toArgb()))
+                                                                            }
+                                                                    )
+                                                                }
+                                                            }
+                                                            Slider(
+                                                                value = accentHue,
+                                                                onValueChange = { h ->
+                                                                    accentHue = h
+                                                                    val argb = android.graphics.Color.HSVToColor(floatArrayOf(h, 0.92f, 1.0f))
+                                                                    customAccent = Color(argb)
+                                                                    onPaletteChange(AppPalette.custom(argb, customSecondary.toArgb()))
+                                                                },
+                                                                valueRange = 0f..360f,
+                                                                colors = SliderDefaults.colors(thumbColor = customAccent, activeTrackColor = customAccent)
+                                                            )
+                                                            Text("Цвет свечения сферы", color = TypeUI.TextSecondary, fontSize = 13.sp)
+                                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                                swatches.forEach { sw ->
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .size(28.dp)
+                                                                            .clip(CircleShape)
+                                                                            .background(sw)
+                                                                            .border(
+                                                                                if (sw.toArgb() == customSecondary.toArgb()) 2.dp else 0.dp,
+                                                                                Color.White,
+                                                                                CircleShape
+                                                                            )
+                                                                            .clickable {
+                                                                                customSecondary = sw
+                                                                                secondaryHue = FloatArray(3).also {
+                                                                                    android.graphics.Color.colorToHSV(sw.toArgb(), it)
+                                                                                }[0]
+                                                                                onPaletteChange(AppPalette.custom(customAccent.toArgb(), sw.toArgb()))
+                                                                            }
+                                                                    )
+                                                                }
+                                                            }
+                                                            Slider(
+                                                                value = secondaryHue,
+                                                                onValueChange = { h ->
+                                                                    secondaryHue = h
+                                                                    val argb = android.graphics.Color.HSVToColor(floatArrayOf(h, 0.92f, 1.0f))
+                                                                    customSecondary = Color(argb)
+                                                                    onPaletteChange(AppPalette.custom(customAccent.toArgb(), argb))
+                                                                },
+                                                                valueRange = 0f..360f,
+                                                                colors = SliderDefaults.colors(thumbColor = customSecondary, activeTrackColor = customSecondary)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            AppSettingsPage.APP_UPDATES -> {
+                                                item {
+                                                    AppUpdateCard(
+                                                        palette = palette,
+                                                        curAppVer = curAppVer,
+                                                        appUpdateStatusMsg = appUpdateStatusMsg,
+                                                        availableAppUpdate = availableAppUpdate,
+                                                        appUpdateProgress = appUpdateProgress,
+                                                        checkingAppUpdate = checkingAppUpdate,
+                                                        onCheckAppUpdate = {
+                                                            scope.launch {
+                                                                checkingAppUpdate = true
+                                                                appUpdateStatusMsg = "Проверка обновлений..."
+                                                                val found = AppUpdater.checkForUpdate(context)
+                                                                availableAppUpdate = found
+                                                                checkingAppUpdate = false
+                                                                appUpdateStatusMsg = if (found != null) {
+                                                                    "Доступна новая версия v${found.version}"
+                                                                } else {
+                                                                    "Установлена актуальная версия v$curAppVer"
+                                                                }
+                                                            }
+                                                        },
+                                                        onDownloadAndInstallApp = { rel ->
+                                                            scope.launch {
+                                                                appUpdateProgress = 0f
+                                                                val res = AppUpdater.downloadAndInstall(context, rel) { p -> appUpdateProgress = p }
+                                                                appUpdateProgress = null
+                                                                res.onFailure { e -> snackbarHostState.showSnackbar("Ошибка загрузки APK: ${e.message}") }
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                            AppSettingsPage.RELAY -> {
+                                                item {
+                                                    var gwInput by remember(relayConfig.gatewayUrl) { mutableStateOf(relayConfig.gatewayUrl) }
+                                                    var didInput by remember(relayConfig.deviceId) { mutableStateOf(relayConfig.deviceId) }
+                                                    var tokInput by remember(relayConfig.token) { mutableStateOf(relayConfig.token) }
+                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                            AtriSectionTitle(
+                                                                text = "HTTPS Relay шлюз",
+                                                                subtitle = "Позволяет управлять колонкой через интернет вне зоны Bluetooth."
+                                                            )
+                                                            OutlinedTextField(
+                                                                value = gwInput,
+                                                                onValueChange = { gwInput = it },
+                                                                label = { Text("HTTPS шлюз") },
+                                                                placeholder = { Text("https://ai.leftymods.tech") },
+                                                                singleLine = true,
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                shape = RoundedCornerShape(14.dp)
+                                                            )
+                                                            OutlinedTextField(
+                                                                value = didInput,
+                                                                onValueChange = { didInput = it },
+                                                                label = { Text("Device ID") },
+                                                                singleLine = true,
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                shape = RoundedCornerShape(14.dp)
+                                                            )
+                                                            OutlinedTextField(
+                                                                value = tokInput,
+                                                                onValueChange = { tokInput = it },
+                                                                label = { Text("Bearer токен") },
+                                                                singleLine = true,
+                                                                visualTransformation = PasswordVisualTransformation(),
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                shape = RoundedCornerShape(14.dp)
+                                                            )
+                                                            Button(
+                                                                onClick = {
+                                                                    val cfg = RelayConfig(gwInput.trim(), didInput.trim(), tokInput.trim())
+                                                                    relayConfig = cfg
+                                                                    storage.saveRelayConfig(cfg)
+                                                                    connectingMac = null
+                                                                    autoConnectState = "trying"
+                                                                    client.connectRelay(cfg.gatewayUrl, cfg.deviceId, cfg.token)
+                                                                    scope.launch { snackbarHostState.showSnackbar("Relay сохранён, подключаемся...") }
+                                                                },
+                                                                enabled = gwInput.trim().startsWith("https://") && didInput.isNotBlank() && tokInput.isNotBlank(),
+                                                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                                                                shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
+                                                            ) {
+                                                                Text("Сохранить и подключиться", fontWeight = FontWeight.Bold)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            AppSettingsPage.APP_ABOUT -> {
+                                                item {
+                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                            AtriSectionTitle(text = "AtriOS Control")
+                                                            InfoRow("Версия", "v$curAppVer")
+                                                            InfoRow("Код сборки", "$curAppCode")
+                                                            InfoRow("Сохранённых колонок", "${savedSpeakers.size}")
+                                                            InfoRow("Репозиторий", "leftymods/MainlineAtriOS-app")
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            AppSettingsPage.ROOT -> Unit
+                                        }
                                     }
                                 }
                             }
-                            }
                         }
                     }
                 }
             }
 
-            // Volume quick-sheet overlay accessible right from the main Wave screen!
-            if (showVolumeSheet) {
-                ModalBottomSheet(
-                    onDismissRequest = { showVolumeSheet = false },
-                    containerColor = palette.surfaceBg
-                ) {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).padding(bottom = 24.dp)) {
-                        AudioCard(
-                            volume = sliderVol,
-                            mute = status.mute,
-                            speakersDesc = status.speakersDesc,
-                            onVolumeChange = { dispatchVolumeLive(it, forceCommit = false) },
-                            onVolumeCommit = { dispatchVolumeLive(latestSliderPctRef.get().toFloat(), forceCommit = true) },
-                            onToggleMute = { client.setMute(!status.mute) },
-                            onAudioTest = { client.audioTest() },
-                            showAudioTest = false
-                        )
-                    }
-                }
-            }
-
-            // 5-Band Live Equalizer Bottom Sheet!
-            if (showEqSheet) {
-                val eqSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-                ModalBottomSheet(
-                    onDismissRequest = { showEqSheet = false },
-                    sheetState = eqSheetState,
-                    containerColor = palette.surfaceBg
-                ) {
-                    EqualizerPanel(
-                        eq = status.eq,
-                        palette = palette,
-                        onApplyEq = { en, pr, b ->
-                            pendingEqUntilRef.set(System.currentTimeMillis() + 2500L)
-                            status = status.copy(eq = status.eq.copy(enabled = en, preset = pr, bands = b))
-                            client.setEq(en, pr, b)
-                        }
+        // Volume quick-sheet overlay accessible right from the main Wave screen!
+        if (showVolumeSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showVolumeSheet = false },
+                containerColor = palette.surfaceBg
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).padding(bottom = 24.dp)) {
+                    AudioCard(
+                        volume = sliderVol,
+                        mute = status.mute,
+                        speakersDesc = status.speakersDesc,
+                        onVolumeChange = { dispatchVolumeLive(it, forceCommit = false) },
+                        onVolumeCommit = { dispatchVolumeLive(latestSliderPctRef.get().toFloat(), forceCommit = true) },
+                        onToggleMute = { client.setMute(!status.mute) },
+                        onAudioTest = { client.audioTest() },
+                        showAudioTest = false
                     )
                 }
             }
+        }
+
+        // 5-Band Live Equalizer Bottom Sheet!
+        if (showEqSheet) {
+            val eqSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showEqSheet = false },
+                sheetState = eqSheetState,
+                containerColor = palette.surfaceBg
+            ) {
+                EqualizerPanel(
+                    eq = status.eq,
+                    palette = palette,
+                    onApplyEq = { en, pr, b ->
+                        pendingEqUntilRef.set(System.currentTimeMillis() + 2500L)
+                        status = status.copy(eq = status.eq.copy(enabled = en, preset = pr, bands = b))
+                        client.setEq(en, pr, b)
+                    }
+                )
+            }
+        }
+
+        if (showAddSpeakerSheet) {
+            AddSpeakerSheet(
+                palette = palette,
+                hasBtPermissions = hasPerms,
+                savedSpeakers = savedSpeakers,
+                bondedDevices = bondedDevices,
+                relayConfig = relayConfig,
+                isConnecting = isConnecting,
+                connStatusText = connText,
+                onRequestBtPermissions = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        permLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.BLUETOOTH_CONNECT,
+                                Manifest.permission.BLUETOOTH_SCAN
+                            )
+                        )
+                    }
+                },
+                onRefreshBonded = { bondedRefreshSeq++ },
+                onConnectDevice = { dev ->
+                    connectingMac = dev.address
+                    autoConnectState = "trying"
+                    openedSpeakerMac = dev.address
+                    speakerSettingsPage = null
+                    selectedTab = AppTab.HOME
+                    client.connect(dev)
+                },
+                onForgetSpeaker = { mac ->
+                    savedSpeakers = storage.removeSpeaker(mac)
+                    if (openedSpeakerMac.equals(mac, ignoreCase = true)) {
+                        openedSpeakerMac = null
+                        speakerSettingsPage = null
+                    }
+                },
+                onConnectRelay = { cfg ->
+                    relayConfig = cfg
+                    storage.saveRelayConfig(cfg)
+                    connectingMac = null
+                    autoConnectState = "trying"
+                    openedSpeakerMac = "__active__"
+                    speakerSettingsPage = null
+                    selectedTab = AppTab.HOME
+                    client.connectRelay(cfg.gatewayUrl, cfg.deviceId, cfg.token)
+                },
+                onDismiss = { showAddSpeakerSheet = false }
+            )
         }
 
         if (showRebootDialog) {
