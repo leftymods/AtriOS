@@ -37,3 +37,11 @@ sandbox. Only plugins shipped by a verified firmware package should be enabled.
 ### Wake word on Station Max
 
 The default wake word is “Алиса”, detected by the bundled OEM Yandex Station spotter model. Vosk is used only to transcribe speech after a spotter hit. The OTA includes the original “Алиса” activation model but no trained “Атри” acoustic model. With “Атри” selected, wake detection fails closed and reports the missing model instead of falling back to Vosk. A compatible trained model must be installed at /usr/share/atrios/models/spotter/activation/atri.
+
+### OEM VQE on Station Max (verified on hardware, v1.19.0-beta.13)
+
+ runs the OEM  engine (, 7-mic , , NEON Kalman AEC,  BNR, +12 dB PDM gain matching OEM ) via  inside the isolated Bionic runtime, feeding clean  directly to  (). Far-field wake detection verified on live YNDX-0053 hardware (only far-field whisper remains to tune).
+
+### OEM VQE on Station Max (verified on hardware, v1.19.0-beta.13)
+
+`atri-aec --dual-vqe` runs the OEM `libyandex_vqe.so` engine (`yandexstation_2_rev1`, 7-mic `CIRC_6_PLUS_1_R425`, `DELAY_SUM`, NEON Kalman AEC, `STEREO_KALMAN` BNR, +12 dB PDM gain matching OEM `mixer_paths.xml`) via `/usr/lib/atrios/atri-vqe-host` inside the isolated Bionic runtime, feeding clean `vqe` directly to `/usr/lib/atrios/atri-spotter-host` (`alisa`). Far-field wake detection verified on live YNDX-0053 hardware (only far-field whisper remains to tune).
