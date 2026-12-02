@@ -37,6 +37,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -51,6 +52,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -316,6 +318,12 @@ fun AtriOSApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val showOfflineSnackbar: () -> Unit = {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar("Колонка не в сети")
+        }
+    }
     val btManager = remember { context.getSystemService(BluetoothManager::class.java) }
     val adapter: BluetoothAdapter? = btManager?.adapter
 
@@ -336,7 +344,7 @@ fun AtriOSApp(
     var connText by remember { mutableStateOf("Ищем колонку…") }
     var autoConnectState by remember { mutableStateOf("trying") }
     var autoAttemptSeq by remember { mutableIntStateOf(0) }
-    var btUnavailableThisSession by remember { mutableStateOf(false) }
+    var lastBtAutoAttemptMs by remember { mutableStateOf(0L) }
 
     var status by remember { mutableStateOf(SpeakerStatus()) }
     var sliderVol by remember { mutableFloatStateOf(60f) }
@@ -850,15 +858,19 @@ fun AtriOSApp(
             return@LaunchedEffect
         }
 
-        // If Relay loop is already polling and no fresh BT target is available, do not flip back to "trying"
-        if (client.isRelayActive() && (btTarget == null || btUnavailableThisSession)) {
+        val btCooldownElapsed = (System.currentTimeMillis() - lastBtAutoAttemptMs) >= 12_000L
+        val canTryBt = btTarget != null && (lastBtAutoAttemptMs == 0L || btCooldownElapsed)
+
+        // If Relay loop is already polling and BT is on cooldown (or unavailable), do not flip back to "trying"
+        if (client.isRelayActive() && !canTryBt) {
             if (autoConnectState == "trying") autoConnectState = "failed"
             connectingMac = null
             return@LaunchedEffect
         }
 
         autoConnectState = "trying"
-        if (btTarget != null && !btUnavailableThisSession) {
+        if (canTryBt && btTarget != null) {
+            lastBtAutoAttemptMs = System.currentTimeMillis()
             connectingMac = btTarget.address
             client.connect(btTarget, failFast = hasRelay)
             val deadline = System.currentTimeMillis() + if (hasRelay) 4800L else 5500L
@@ -867,7 +879,6 @@ fun AtriOSApp(
                 delay(100)
             }
             if (connected) return@LaunchedEffect
-            if (hasRelay) btUnavailableThisSession = true
         }
 
         if (hasRelay) {
@@ -883,18 +894,36 @@ fun AtriOSApp(
     }
 
     // Persistent auto-reconnect watchdog if connection ever drops unexpectedly.
-    // Skip when Relay loop is already active (it polls /status on its own) to prevent periodic UI flicker.
+    // Even while Relay is polling offline, retry bonded BT speaker every ~12s when Relay hasn't found it online.
     LaunchedEffect(connected, autoConnectState) {
-        if (!connected && autoConnectState == "failed" && !client.isRelayActive()) {
-            delay(5000L)
-            if (!connected && autoConnectState == "failed" && !client.isRelayActive()) {
-                autoAttemptSeq++
+        if (!connected && autoConnectState == "failed") {
+            if (!client.isRelayActive()) {
+                delay(5000L)
+                if (!connected && autoConnectState == "failed" && !client.isRelayActive()) {
+                    autoAttemptSeq++
+                }
+            } else {
+                val btTarget = if (hasPerms && adapter?.isEnabled == true) {
+                    val saved = storage.loadSpeakers()
+                    val bonded = adapter.bondedDevices.orEmpty()
+                    saved.firstNotNullOfOrNull { s -> bonded.firstOrNull { it.address.equals(s.mac, ignoreCase = true) } }
+                        ?: bonded.firstOrNull { (it.name ?: "").contains("Atri", ignoreCase = true) }
+                } else null
+                if (btTarget != null) {
+                    val elapsed = System.currentTimeMillis() - lastBtAutoAttemptMs
+                    val waitMs = (12_000L - elapsed).coerceAtLeast(1000L)
+                    delay(waitMs)
+                    if (!connected && autoConnectState == "failed") {
+                        autoAttemptSeq++
+                    }
+                }
             }
         }
     }
 
     LaunchedEffect(connected) {
         if (connected) {
+            lastBtAutoAttemptMs = 0L
             // BtControlClient.connect() and startRelayLoop() already fetch get_status, get_timers, get_alarms
             client.ymusicOrbs()
         }
@@ -1419,7 +1448,12 @@ fun AtriOSApp(
                                                 .weight(1f)
                                                 .consumeWindowInsets(WindowInsets.statusBars)
                                         ) {
-                                            AtriHomeScreen(
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .alpha(if (isOpenedSpeakerConnected) 1f else 0.42f)
+                                            ) {
+                                                AtriHomeScreen(
                                                 status = status,
                                                 speakerName = openedSpeakerTitle,
                                                 transportLabel = if (isOpenedSpeakerConnected) transportLabel else "Не в сети",
@@ -1458,6 +1492,18 @@ fun AtriOSApp(
                                                 onOpenIntegrations = { selectedTab = AppTab.INTEGRATIONS },
                                                 onOpenTimers = { selectedTab = AppTab.TIMERS }
                                             )
+                                            }
+                                            if (!isOpenedSpeakerConnected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .matchParentSize()
+                                                        .clickable(
+                                                            interactionSource = remember { MutableInteractionSource() },
+                                                            indication = null,
+                                                            onClick = showOfflineSnackbar
+                                                        )
+                                                )
+                                            }
                                         }
                                     }
                                 } else {
@@ -1490,21 +1536,32 @@ fun AtriOSApp(
                                                     )
                                                 }
                                                 item {
-                                                    AtriActionBannerCard(
-                                                        icon = Icons.Rounded.Sensors,
-                                                        title = "Проверить связь с колонкой",
-                                                        subtitle = "Если она в сети, издаст звук и мигнёт",
-                                                        accentColor = palette.accent,
-                                                        onClick = { client.audioTest() }
-                                                    )
+                                                    OfflineGuardBox(
+                                                        isOnline = isOpenedSpeakerConnected,
+                                                        onOfflineTap = showOfflineSnackbar
+                                                    ) {
+                                                        AtriActionBannerCard(
+                                                            icon = Icons.Rounded.Sensors,
+                                                            title = "Проверить связь с колонкой",
+                                                            subtitle = "Если она в сети, издаст звук и мигнёт",
+                                                            accentColor = palette.accent,
+                                                            onClick = { client.audioTest() }
+                                                        )
+                                                    }
                                                 }
                                                 item {
                                                     AtriSectionTitle(
                                                         text = "Станция",
-                                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                                        modifier = Modifier
+                                                            .padding(top = 8.dp, bottom = 2.dp)
+                                                            .alpha(if (isOpenedSpeakerConnected) 1f else 0.42f)
                                                     )
                                                 }
                                                 item {
+                                                    OfflineGuardBox(
+                                                        isOnline = isOpenedSpeakerConnected,
+                                                        onOfflineTap = showOfflineSnackbar
+                                                    ) {
                                                     Column(modifier = Modifier.fillMaxWidth()) {
                                                         AtriSettingsRow(
                                                             icon = Icons.Rounded.LightMode,
@@ -1538,14 +1595,21 @@ fun AtriOSApp(
                                                             onClick = { speakerSettingsPage = SpeakerSettingsPage.ASSISTANT }
                                                         )
                                                     }
+                                                    }
                                                 }
                                                 item {
                                                     AtriSectionTitle(
                                                         text = "Подключения и система",
-                                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                                        modifier = Modifier
+                                                            .padding(top = 8.dp, bottom = 2.dp)
+                                                            .alpha(if (isOpenedSpeakerConnected) 1f else 0.42f)
                                                     )
                                                 }
                                                 item {
+                                                    OfflineGuardBox(
+                                                        isOnline = isOpenedSpeakerConnected,
+                                                        onOfflineTap = showOfflineSnackbar
+                                                    ) {
                                                     Column(modifier = Modifier.fillMaxWidth()) {
                                                         AtriSettingsRow(
                                                             icon = Icons.Rounded.Wifi,
@@ -1590,6 +1654,7 @@ fun AtriOSApp(
                                                             onClick = { speakerSettingsPage = SpeakerSettingsPage.ABOUT }
                                                         )
                                                     }
+                                                    }
                                                 }
                                                 item {
                                                     AtriSectionTitle(
@@ -1599,13 +1664,18 @@ fun AtriOSApp(
                                                 }
                                                 item {
                                                     Column(modifier = Modifier.fillMaxWidth()) {
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.RestartAlt,
-                                                            title = "Перезагрузить колонку",
-                                                            subtitle = "Мягкая перезагрузка системы",
-                                                            accentColor = palette.accent,
-                                                            onClick = { showRebootDialog = true }
-                                                        )
+                                                        OfflineGuardBox(
+                                                            isOnline = isOpenedSpeakerConnected,
+                                                            onOfflineTap = showOfflineSnackbar
+                                                        ) {
+                                                            AtriSettingsRow(
+                                                                icon = Icons.Rounded.RestartAlt,
+                                                                title = "Перезагрузить колонку",
+                                                                subtitle = "Мягкая перезагрузка системы",
+                                                                accentColor = palette.accent,
+                                                                onClick = { showRebootDialog = true }
+                                                            )
+                                                        }
                                                         HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
                                                         AtriSettingsRow(
                                                             icon = Icons.Rounded.LinkOff,
@@ -1648,9 +1718,21 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                 }
+                                                fun androidx.compose.foundation.lazy.LazyListScope.guardedItem(
+                                                    content: @Composable () -> Unit
+                                                ) {
+                                                    item {
+                                                        OfflineGuardBox(
+                                                            isOnline = isOpenedSpeakerConnected,
+                                                            onOfflineTap = showOfflineSnackbar
+                                                        ) {
+                                                            content()
+                                                        }
+                                                    }
+                                                }
                                                 when (curPage) {
                                                     SpeakerSettingsPage.WIFI -> {
-                                                        item {
+                                                        guardedItem {
                                                             WifiCard(
                                                                 wifiConnected = status.wifiConnected,
                                                                 wifiSsid = status.wifiSsid,
@@ -1661,7 +1743,7 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.BLUETOOTH -> {
-                                                        item {
+                                                        guardedItem {
                                                             BluetoothCard(
                                                                 status = status,
                                                                 onPair = { client.btPair(120) },
@@ -1670,12 +1752,12 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.ROOM -> {
-                                                        item {
+                                                        guardedItem {
                                                             RoomCard(status.room.orEmpty(), client::setRoom)
                                                         }
                                                     }
                                                     SpeakerSettingsPage.ASSISTANT -> {
-                                                        item {
+                                                        guardedItem {
                                                             Column(modifier = Modifier.fillMaxWidth()) {
                                                                 AtriSettingsRow(
                                                                     icon = SpeakerSettingsPage.PLUGINS.icon,
@@ -1699,7 +1781,7 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.PLUGINS -> {
-                                                        item {
+                                                        guardedItem {
                                                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                                                 val readyCount = ovosPlugins.count { it.enabled && it.running && it.ready && it.lastError.isEmpty() }
                                                                 AtriActionBannerCard(
@@ -1832,7 +1914,7 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.SOUND -> {
-                                                        item {
+                                                        guardedItem {
                                                             Column(modifier = Modifier.fillMaxWidth()) {
                                                                 AtriSettingsRow(
                                                                     icon = Icons.Rounded.GraphicEq,
@@ -1861,12 +1943,12 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.QUALITY -> {
-                                                        item {
+                                                        guardedItem {
                                                             MusicQualityCard(status.musicQuality, client::setMusicQuality)
                                                         }
                                                     }
                                                     SpeakerSettingsPage.LIGHTING -> {
-                                                        item {
+                                                        guardedItem {
                                                             LedAndScreenCard(
                                                                 capabilities = status.capabilities,
                                                                 currentScreenMode = status.screenMode,
@@ -1877,7 +1959,7 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.WEATHER -> {
-                                                        item {
+                                                        guardedItem {
                                                             WeatherCard(
                                                                 settings = status.weather,
                                                                 forecast = weatherForecast,
@@ -1887,7 +1969,7 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.TIME -> {
-                                                        item {
+                                                        guardedItem {
                                                             TimeAndTimezoneCard(
                                                                 localTime = status.localTime,
                                                                 timezone = status.timezone,
@@ -1897,7 +1979,7 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.FIRMWARE_OTA -> {
-                                                        item {
+                                                        guardedItem {
                                                             FirmwareOtaCard(
                                                                 fwVersion = status.fwVersion,
                                                                 ota = status.ota,
@@ -1911,7 +1993,7 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.ABOUT -> {
-                                                        item {
+                                                        guardedItem {
                                                             AtriSurfaceCard(containerColor = palette.cardBg) {
                                                                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                                                     AtriSectionTitle(text = "Сведения об устройстве")
@@ -1926,7 +2008,7 @@ fun AtriOSApp(
                                                                 }
                                                             }
                                                         }
-                                                        item {
+                                                        guardedItem {
                                                             AtriSettingsRow(
                                                                 icon = SpeakerSettingsPage.DEBUG.icon,
                                                                 title = SpeakerSettingsPage.DEBUG.title,
@@ -1937,7 +2019,7 @@ fun AtriOSApp(
                                                         }
                                                     }
                                                     SpeakerSettingsPage.DEBUG -> {
-                                                        item {
+                                                        guardedItem {
                                                             val canUseTerminal = activeDevice != null && !client.isRelayActive()
                                                             var debugSection by remember { mutableStateOf("ALL") }
                                                             var logFilter by remember { mutableStateOf("ALL") }
@@ -3139,5 +3221,34 @@ private fun InfoRow(label: String, value: String) {
     ) {
         Text(label, color = TypeUI.TextSecondary, fontSize = 14.sp)
         Text(value, color = TypeUI.TextPrimary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun OfflineGuardBox(
+    isOnline: Boolean,
+    onOfflineTap: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Box(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (isOnline) 1f else 0.42f)
+        ) {
+            content()
+        }
+        if (!isOnline) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onOfflineTap
+                    )
+            )
+        }
     }
 }

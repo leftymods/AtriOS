@@ -1,5 +1,9 @@
 package com.leftymods.atrios.ui
 
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.net.Uri
+import android.view.TextureView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +39,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +53,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.leftymods.atrios.R
 import com.leftymods.atrios.model.SavedSpeaker
 import com.leftymods.atrios.ui.theme.AppPalette
 import com.leftymods.atrios.ui.theme.TypeUI
@@ -205,20 +213,12 @@ fun AtriHomeHubScreen(
     ) {
         val minSheetHeight = (maxHeight - 138.dp).coerceAtLeast(360.dp)
 
-        // Subtle top ambient gradient backdrop
-        Box(
+        // Looping muted video hero backdrop behind "AtriStation"
+        HomeHeroVideoBackdrop(
+            palette = palette,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(240.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            palette.aura1.copy(alpha = 0.24f),
-                            palette.aura2.copy(alpha = 0.09f),
-                            Color.Transparent
-                        )
-                    )
-                )
+                .height(260.dp)
         )
 
         Column(
@@ -758,3 +758,119 @@ private fun HomeSpeakerCard(
 }
 
 private fun pluralizeDevice(count: Int): String = "устр"
+
+@Composable
+private fun HomeHeroVideoBackdrop(
+    palette: AppPalette,
+    modifier: Modifier = Modifier
+) {
+    val mediaPlayerRef = remember { mutableStateOf<MediaPlayer?>(null) }
+    val surfaceRef = remember { mutableStateOf<android.view.Surface?>(null) }
+
+    fun releasePlayer() {
+        try {
+            mediaPlayerRef.value?.apply {
+                try {
+                    if (isPlaying) stop()
+                } catch (_: Exception) {}
+                release()
+            }
+        } catch (_: Exception) {}
+        mediaPlayerRef.value = null
+        try {
+            surfaceRef.value?.release()
+        } catch (_: Exception) {}
+        surfaceRef.value = null
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { releasePlayer() }
+    }
+
+    Box(modifier = modifier) {
+        // Fallback gradient shown before the first video frame or on headless emulators
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            palette.aura1.copy(alpha = 0.24f),
+                            palette.aura2.copy(alpha = 0.09f),
+                            palette.surfaceBg
+                        )
+                    )
+                )
+        )
+
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    isOpaque = false
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(
+                            st: SurfaceTexture,
+                            width: Int,
+                            height: Int
+                        ) {
+                            releasePlayer()
+                            try {
+                                val androidSurface = android.view.Surface(st)
+                                surfaceRef.value = androidSurface
+                                val uri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.home_hero_bg}")
+                                val mp = MediaPlayer().apply {
+                                    setDataSource(ctx, uri)
+                                    setSurface(androidSurface)
+                                    isLooping = true
+                                    setVolume(0f, 0f)
+                                    setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
+                                    setOnPreparedListener { player ->
+                                        try {
+                                            player.isLooping = true
+                                            player.setVolume(0f, 0f)
+                                            player.start()
+                                        } catch (_: Exception) {}
+                                    }
+                                    setOnErrorListener { _, _, _ -> true }
+                                    prepareAsync()
+                                }
+                                mediaPlayerRef.value = mp
+                            } catch (_: Exception) {
+                                releasePlayer()
+                            }
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(
+                            st: SurfaceTexture,
+                            width: Int,
+                            height: Int
+                        ) = Unit
+
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            releasePlayer()
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Smooth dark vertical scrim so hero text stays crisp and blends into the sheet below
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0x55000000),
+                            Color(0x9913141A),
+                            palette.surfaceBg
+                        )
+                    )
+                )
+        )
+    }
+}

@@ -1,6 +1,7 @@
 package com.leftymods.atrios
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.os.Handler
@@ -37,6 +38,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.text.SimpleDateFormat
@@ -268,6 +270,49 @@ class BtControlClient(
     }
 
     @SuppressLint("MissingPermission")
+    private fun openRfcommSocket(device: BluetoothDevice): BluetoothSocket {
+        // 1. Standard secure RFCOMM SDP lookup (SPP UUID)
+        var s: BluetoothSocket? = null
+        try {
+            s = device.createRfcommSocketToServiceRecord(SPP_UUID)
+            s.connect()
+            DebugLogStore.log("OK", "BT", "Connected via secure RFCOMM SPP to ${device.name ?: device.address}")
+            return s
+        } catch (e: IOException) {
+            DebugLogStore.log("WARN", "BT", "Secure RFCOMM SPP failed (${e.message}), trying insecure SPP")
+            try { s?.close() } catch (_: Exception) {}
+        }
+
+        // 2. Insecure RFCOMM SDP lookup (SPP UUID)
+        s = null
+        try {
+            s = device.createInsecureRfcommSocketToServiceRecord(SPP_UUID)
+            s.connect()
+            DebugLogStore.log("OK", "BT", "Connected via insecure RFCOMM SPP to ${device.name ?: device.address}")
+            return s
+        } catch (e: IOException) {
+            DebugLogStore.log("WARN", "BT", "Insecure RFCOMM SPP failed (${e.message}), trying direct RFCOMM ch 1")
+            try { s?.close() } catch (_: Exception) {}
+        }
+
+        // 3. Direct RFCOMM channel 1 via reflection (bypasses SDP when bluetoothd is absent on speaker)
+        s = null
+        try {
+            val m = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+            s = m.invoke(device, 1) as BluetoothSocket
+            s.connect()
+            DebugLogStore.log("OK", "BT", "Connected via direct RFCOMM ch 1 to ${device.name ?: device.address}")
+            return s
+        } catch (e: Exception) {
+            try { s?.close() } catch (_: Exception) {}
+            if (e is IOException) throw e
+            val cause = e.cause
+            if (cause is IOException) throw cause
+            throw IOException("Direct RFCOMM ch 1 failed: ${e.message}", e)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     fun connect(device: BluetoothDevice, failFast: Boolean = false) {
         // Already actively connected to this exact Bluetooth speaker: avoid redundant reconnect flicker.
         if (readJob?.isActive == true &&
@@ -290,9 +335,12 @@ class BtControlClient(
                 var wasConnected = false
                 try {
                     emitConnectionState(mySession, false, "Ищем колонку…", device)
-                    val s = device.createRfcommSocketToServiceRecord(SPP_UUID)
+                    try {
+                        @Suppress("DEPRECATION")
+                        BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()
+                    } catch (_: Exception) {}
+                    val s = openRfcommSocket(device)
                     sock = s
-                    s.connect()
                     if (!isCurrentSession(mySession)) {
                         closeSocket(s, null)
                         return@launch
