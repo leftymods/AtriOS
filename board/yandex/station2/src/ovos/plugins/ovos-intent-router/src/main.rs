@@ -14,14 +14,52 @@ struct IntentRouterPlugin {
     timer_cancel: Arc<AtomicBool>,
 }
 
-fn adjust_volume(delta: i32) {
-    let sign = if delta >= 0 { format!("{}%+", delta) } else { format!("{}%-", -delta) };
-    let _ = Command::new("/usr/bin/amixer")
-        .args(["-q", "sset", "Master", &sign])
+fn reset_visual_to_clock() {
+    let _ = Command::new("/usr/bin/pkill")
+        .args(["-f", "/usr/lib/atrios/light ring"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+    let _ = Command::new("/usr/lib/atrios/light")
+        .args(["ring", "off"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let _ = Command::new("/usr/lib/atrios/light")
+        .args(["screen", "clock"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+fn adjust_volume(delta: i32) {
+    let cur = std::fs::read_to_string("/var/lib/atrios/volume")
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .unwrap_or(50);
+    let next = (cur + delta).clamp(5, 100);
+    let next_str = next.to_string();
+    let _ = Command::new("/usr/lib/atrios/audio")
+        .args(["volume", &next_str])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = Command::new("/usr/lib/atrios/light")
+        .args(["ring", "volume", &next_str])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let _ = Command::new("/usr/lib/atrios/light")
+        .args(["screen", "clock"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 fn control_ymusic(arg: &str) {
@@ -255,17 +293,22 @@ impl OvosPlugin for IntentRouterPlugin {
         info!(%utterance, ?intent, whisper, "ovos-intent-router: matched intent");
 
         match intent {
-            RoutedIntent::Stop => vec![OvosMessage::stop()],
+            RoutedIntent::Stop => {
+                reset_visual_to_clock();
+                vec![OvosMessage::stop()]
+            }
             RoutedIntent::VolumeDelta(d) => {
                 adjust_volume(d);
                 Vec::new()
             }
             RoutedIntent::Music(cmd) => {
                 control_ymusic(cmd);
+                reset_visual_to_clock();
                 Vec::new()
             }
             RoutedIntent::Bluetooth(enable) => {
                 control_bluetooth(enable);
+                reset_visual_to_clock();
                 Vec::new()
             }
             RoutedIntent::SpeakTime => vec![OvosMessage::speak(local_time_ru(), "ru-ru", whisper)],

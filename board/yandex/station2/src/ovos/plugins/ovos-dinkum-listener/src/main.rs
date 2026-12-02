@@ -894,8 +894,7 @@ fn spawn_audio_loop(
                             MSG_RECORD_BEGIN,
                             json!({"mode": "active", "spotter": "station_oem"}),
                         ));
-                        trigger_light(&["ring", "green", "2"]);
-                        trigger_light(&["screen", "heard", "OK", "2"]);
+                        trigger_light(&["ring", "green", "6"]);
                         trigger_light(&["screen", "eyes", "listening"]);
                     }
                 }
@@ -1066,6 +1065,15 @@ fn spawn_audio_loop(
                 let clean = normalize_ru(&text.replace("[unk]", ""));
 
                 if clean.is_empty() {
+                    if active_until.is_some() {
+                        active_until = None;
+                        let _ = sender.emit(OvosMessage::new(
+                            MSG_RECORD_END,
+                            json!({"duration_ms": dur_ms, "peak_rms": peak_rms}),
+                        ));
+                        trigger_light(&["ring", "off"]);
+                        trigger_light(&["screen", "clock"]);
+                    }
                     utt.clear();
                     continue;
                 }
@@ -1122,7 +1130,7 @@ fn spawn_audio_loop(
                         MSG_RECORD_END,
                         json!({"duration_ms": dur_ms, "peak_rms": peak_rms}),
                     ));
-                    trigger_light(&["ring", "amber_thinking", "30"]);
+                    trigger_light(&["ring", "fill", "122", "90", "248"]);
                     trigger_light(&["screen", "eyes", "thinking"]);
                     info!(text = %active_text, stt_ms, is_whisper, "ovos-dinkum-listener: emitting active utterance");
                     let _ = sender.emit(OvosMessage::new(

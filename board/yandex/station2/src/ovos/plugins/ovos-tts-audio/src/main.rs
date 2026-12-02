@@ -210,7 +210,7 @@ impl TtsAudioPlugin {
                 MSG_AUDIO_OUTPUT_START,
                 json!({"whisper": whisper}),
             ));
-            set_visual_state(&["amber_green", "60"], &["eyes", "speaking:default"], "ai");
+            set_visual_state(&["fill", "122", "90", "248"], &["eyes", "speaking:default"], "ai");
 
             let voice = if whisper { "ru+whisper" } else { "ru" };
             let wav_result: Result<Vec<u8>, String> = if let Some(vp) = try_voice_pack_wav(&utterance) {

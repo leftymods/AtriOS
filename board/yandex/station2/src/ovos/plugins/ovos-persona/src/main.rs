@@ -81,6 +81,18 @@ impl OvosPlugin for PersonaPlugin {
                 }
                 Err(problem) => {
                     error!(%problem, "ovos-persona: HTTPS request failed");
+                    let _ = std::process::Command::new("/usr/lib/atrios/light")
+                        .args(["ring", "off"])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
+                    let _ = std::process::Command::new("/usr/lib/atrios/light")
+                        .args(["screen", "clock"])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
                     let _ = tx.emit(OvosMessage::new(
                         MSG_PLUGIN_ERROR,
                         json!({"plugin_id": "ovos-persona", "error": problem}),
