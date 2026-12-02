@@ -2,7 +2,10 @@ package com.leftymods.atrios.ui
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -10,9 +13,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.leftymods.atrios.model.SavedSpeaker
+import com.leftymods.atrios.ui.theme.TypeUI
 
 @SuppressLint("MissingPermission")
 @Composable
@@ -23,58 +31,105 @@ fun DevicePickerSection(
     onForgetSaved: (String) -> Unit
 ) {
     val bondedByMac = bondedDevices.associateBy { it.address.uppercase() }
+    val accent = MaterialTheme.colorScheme.primary
 
     if (savedSpeakers.isNotEmpty()) {
-        ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+        AtriSurfaceCard(
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentPadding = PaddingValues(16.dp)
+        ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Rounded.DevicesOther, contentDescription = null)
-                    Text("Сохранённые колонки AtriOS", style = MaterialTheme.typography.titleMedium)
+                    AtriIconBadge(
+                        icon = Icons.Rounded.DevicesOther,
+                        tint = accent,
+                        size = 38.dp,
+                        iconSize = 20.dp
+                    )
+                    Text(
+                        text = "Сохранённые колонки AtriOS",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
                 savedSpeakers.forEach { saved ->
                     val bonded = bondedByMac[saved.mac.uppercase()]
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, TypeUI.Hairline)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (bonded != null) Color(0xFF4ADE80) else TypeUI.TextSecondary.copy(alpha = 0.45f))
+                            )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(saved.model.ifBlank { saved.name }, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = saved.model.ifBlank { saved.name },
+                                    color = TypeUI.TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 val meta = buildList {
                                     if (saved.codename.isNotBlank()) add(saved.codename)
                                     if (saved.fwVersion.isNotBlank()) add("v${saved.fwVersion}")
                                     add(saved.mac)
                                 }.joinToString(" · ")
                                 Text(
-                                    meta,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = meta,
+                                    color = TypeUI.TextSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 if (bonded != null) {
-                                    FilledTonalButton(onClick = { onConnect(bonded) }) {
-                                        Text("Подкл.")
-                                    }
+                                    AtriPillButton(
+                                        text = "Подкл.",
+                                        accentColor = accent,
+                                        onClick = { onConnect(bonded) }
+                                    )
                                 } else {
                                     Text(
-                                        "Нет пары",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error
+                                        text = "Нет пары",
+                                        color = TypeUI.Destructive,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
-                                IconButton(onClick = { onForgetSaved(saved.mac) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Забыть")
+                                IconButton(
+                                    onClick = { onForgetSaved(saved.mac) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Забыть",
+                                        tint = TypeUI.TextSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
                                 }
                             }
                         }
@@ -84,33 +139,82 @@ fun DevicePickerSection(
         }
     }
 
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(16.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Rounded.Bluetooth, contentDescription = null)
-                Text("Сопряжённые Bluetooth-устройства", style = MaterialTheme.typography.titleMedium)
+                AtriIconBadge(
+                    icon = Icons.Rounded.Bluetooth,
+                    tint = accent,
+                    size = 38.dp,
+                    iconSize = 20.dp
+                )
+                Text(
+                    text = "Сопряжённые Bluetooth-устройства",
+                    color = TypeUI.TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
             if (bondedDevices.isEmpty()) {
                 Text(
-                    "Нет сопряжённых колонок. Сначала выполните сопряжение в настройках Bluetooth телефона.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Нет сопряжённых колонок. Сначала выполните сопряжение в настройках Bluetooth телефона.",
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
                 )
             } else {
                 bondedDevices.forEach { dev ->
-                    FilledTonalButton(
+                    Surface(
                         onClick = { onConnect(dev) },
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, TypeUI.Hairline)
                     ) {
-                        Icon(Icons.Rounded.Speaker, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("${dev.name ?: "AtriOS Speaker"} (${dev.address})")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AtriIconBadge(
+                                icon = Icons.Rounded.Speaker,
+                                tint = accent,
+                                size = 36.dp,
+                                iconSize = 18.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = dev.name ?: "AtriOS Speaker",
+                                    color = TypeUI.TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = dev.address,
+                                    color = TypeUI.TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = TypeUI.TextChevron,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -14,10 +14,21 @@ object TypeUI {
     val RadiusMd = 18.dp
     val RadiusLg = 24.dp
     val RadiusPill = 99.dp
+    val RadiusCard = 20.dp
+    val RadiusSheet = 24.dp
 
-    val Hairline = Color.White.copy(alpha = 0.09f)
-    val SurfaceElevated = Color(0xFF141418)
-    val SurfaceInteractive = Color(0xFF1E1E24)
+    val Hairline = Color.White.copy(alpha = 0.07f)
+    val SurfaceBackdrop = Color(0xFF13141A)
+    val SurfaceElevated = Color(0xFF1B1D24)
+    val SurfaceCard = Color(0xFF232530)
+    val SurfaceInteractive = Color(0xFF252732)
+    val SurfaceCardPressed = Color(0xFF2B2E3B)
+    val SwitchTrackOff = Color(0xFF343745)
+
+    val TextPrimary = Color(0xFFF3F4F8)
+    val TextSecondary = Color(0xFF8B90A0)
+    val TextChevron = Color(0xFF727686)
+    val Destructive = Color(0xFFEF6565)
 
     const val MotionFastMs = 180
     const val MotionMediumMs = 260

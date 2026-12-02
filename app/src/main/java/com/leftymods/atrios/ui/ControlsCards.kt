@@ -1,5 +1,6 @@
 package com.leftymods.atrios.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
@@ -17,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.leftymods.atrios.model.AiStatus
 import com.leftymods.atrios.model.AlarmItem
 import com.leftymods.atrios.model.DeviceCapabilities
@@ -26,52 +28,71 @@ import com.leftymods.atrios.model.TimerItem
 import com.leftymods.atrios.model.VoicePreference
 import com.leftymods.atrios.model.WeatherOption
 import com.leftymods.atrios.model.WeatherSettings
+import com.leftymods.atrios.ui.theme.TypeUI
 import kotlinx.coroutines.delay
 import java.util.TimeZone
 
 @Composable
 fun TelemetryCard(status: SpeakerStatus) {
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+    val accent = MaterialTheme.colorScheme.primary
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    buildString {
-                        val cleanOs = status.os.replace(Regex("\\s*\\(v[^)]+\\)"), "").trim()
-                        append(cleanOs.ifBlank { status.os })
-                        if (status.fwVersion.isNotBlank()) append(" v${status.fwVersion}")
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                AtriIconBadge(
+                    icon = Icons.Rounded.Memory,
+                    tint = accent,
+                    size = 38.dp,
+                    iconSize = 20.dp
                 )
-                if (status.codename.isNotBlank()) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        status.codename,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        text = buildString {
+                            val cleanOs = status.os.replace(Regex("\\s*\\(v[^)]+\\)"), "").trim()
+                            append(cleanOs.ifBlank { status.os })
+                            if (status.fwVersion.isNotBlank()) append(" v${status.fwVersion}")
+                        },
+                        color = TypeUI.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
+                    if (status.kernel.isNotBlank()) {
+                        Text(
+                            text = "Ядро: ${status.kernel}${if (status.arch.isNotBlank()) " (${status.arch})" else ""}",
+                            color = TypeUI.TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+                if (status.codename.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                        color = accent.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = status.codename,
+                            color = accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
-            if (status.kernel.isNotBlank()) {
-                Text(
-                    "Ядро: ${status.kernel}${if (status.arch.isNotBlank()) " (${status.arch})" else ""}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
+            HorizontalDivider(color = TypeUI.Hairline)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("CPU: ${status.cpuTemp} °C", fontWeight = FontWeight.Medium)
-                Text("ОЗУ: ${status.memUsedMb}/${status.memTotalMb} МБ")
+                Text("CPU: ${status.cpuTemp} °C", color = TypeUI.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text("ОЗУ: ${status.memUsedMb}/${status.memTotalMb} МБ", color = TypeUI.TextPrimary, fontSize = 14.sp)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 val wifiText = if (status.wifiConnected) {
@@ -79,21 +100,23 @@ fun TelemetryCard(status: SpeakerStatus) {
                 } else {
                     "Wi-Fi: не подключён"
                 }
-                Text(wifiText, style = MaterialTheme.typography.bodySmall)
+                Text(wifiText, color = TypeUI.TextSecondary, fontSize = 13.sp)
                 if (status.capabilities.hasLuxSensor && status.lux != null) {
-                    Text("Свет: ${status.lux} лк", style = MaterialTheme.typography.bodySmall)
+                    Text("Свет: ${status.lux} лк", color = TypeUI.TextSecondary, fontSize = 13.sp)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
                     "Аптайм: ${formatDuration(status.uptimeSec)}",
-                    style = MaterialTheme.typography.bodySmall
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp
                 )
                 if (status.micMuted) {
                     Text(
                         "Микрофон выкл.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
+                        color = TypeUI.Destructive,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -112,10 +135,15 @@ fun AudioCard(
     onAudioTest: () -> Unit,
     showAudioTest: Boolean = false
 ) {
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    val accent = MaterialTheme.colorScheme.primary
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -124,37 +152,60 @@ fun AudioCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        if (mute || volume.toInt() == 0) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = null
+                    AtriIconBadge(
+                        icon = if (mute || volume.toInt() == 0) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                        tint = if (mute) TypeUI.Destructive else accent,
+                        size = 38.dp,
+                        iconSize = 20.dp
                     )
-                    Text("Аудио и громкость", style = MaterialTheme.typography.titleMedium)
+                    Column {
+                        Text(
+                            text = "Аудио и громкость",
+                            color = TypeUI.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (speakersDesc.isNotBlank()) {
+                            Text(
+                                text = speakersDesc,
+                                color = TypeUI.TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
                 }
-                Text("${volume.toInt()}%", fontWeight = FontWeight.SemiBold)
-            }
-            if (speakersDesc.isNotBlank()) {
                 Text(
-                    speakersDesc,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "${volume.toInt()}%",
+                    color = accent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
             Slider(
                 value = volume,
                 onValueChange = onVolumeChange,
                 onValueChangeFinished = { onVolumeCommit(volume.toInt()) },
-                valueRange = 0f..100f
+                valueRange = 0f..100f,
+                colors = SliderDefaults.colors(
+                    thumbColor = accent,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = TypeUI.SwitchTrackOff
+                )
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = onToggleMute) {
-                    Text(if (mute) "Вкл. звук" else "Без звука")
-                }
+                AtriPillButton(
+                    text = if (mute) "Вкл. звук" else "Без звука",
+                    accentColor = if (mute) TypeUI.Destructive else accent,
+                    onClick = onToggleMute
+                )
                 if (showAudioTest) {
-                    FilledTonalButton(onClick = onAudioTest) {
-                        Text("Тест звука")
-                    }
+                    AtriPillButton(
+                        text = "Тест звука",
+                        accentColor = accent,
+                        onClick = onAudioTest
+                    )
                 }
             }
         }
@@ -172,22 +223,37 @@ fun LedAndScreenCard(
 ) {
     var tickerText by remember { mutableStateOf("") }
     var eyesState by remember { mutableStateOf("happy") }
+    val accent = MaterialTheme.colorScheme.primary
 
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Rounded.LightMode, contentDescription = null)
-                Text("LED-экран и кольцо", style = MaterialTheme.typography.titleMedium)
+                AtriIconBadge(
+                    icon = Icons.Rounded.LightMode,
+                    tint = accent,
+                    size = 38.dp,
+                    iconSize = 20.dp
+                )
+                Text(
+                    text = "LED-экран и кольцо",
+                    color = TypeUI.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             if (capabilities.hasLedMatrix) {
-                Text("Режим матрицы", style = MaterialTheme.typography.labelLarge)
+                Text("Режим матрицы", color = TypeUI.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -248,13 +314,14 @@ fun LedAndScreenCard(
                             if (tickerText.isNotBlank()) {
                                 onSetScreen("ticker", null, tickerText.trim())
                             }
-                        }
+                        },
+                        shape = RoundedCornerShape(TypeUI.RadiusPill)
                     ) { Text("OK") }
                 }
             }
 
             if (capabilities.hasRgbRing) {
-                Text("Верхнее RGB-кольцо", style = MaterialTheme.typography.labelLarge)
+                Text("Верхнее RGB-кольцо", color = TypeUI.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -305,9 +372,14 @@ fun TimersAndAlarmsCard(
         }
     }
 
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    val accent = MaterialTheme.colorScheme.primary
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (showHeader) {
@@ -318,46 +390,63 @@ fun TimersAndAlarmsCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Rounded.Timer, contentDescription = null)
-                        Text("Таймеры и будильники", style = MaterialTheme.typography.titleMedium)
+                        AtriIconBadge(
+                            icon = Icons.Rounded.Timer,
+                            tint = accent,
+                            size = 38.dp,
+                            iconSize = 20.dp
+                        )
+                        Text(
+                            text = "Таймеры и будильники",
+                            color = TypeUI.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                     IconButton(onClick = onRefresh) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Обновить")
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = "Обновить",
+                            tint = TypeUI.TextSecondary
+                        )
                     }
                 }
             }
 
             // Timers section
-            Text("Таймеры", style = MaterialTheme.typography.labelLarge)
+            Text("Таймеры", color = TypeUI.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             if (timers.isEmpty()) {
                 Text(
                     "Нет активных таймеров",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp
                 )
             } else {
                 timers.forEach { t ->
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, TypeUI.Hairline)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text("Таймер #${t.id}", fontWeight = FontWeight.Medium)
+                                Text("Таймер #${t.id}", color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                 val liveRem = (t.remainingSecs - tickElapsed).coerceAtLeast(0)
                                 Text(
                                     "Осталось: ${formatDuration(liveRem)} из ${formatDuration(t.totalSecs)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = TypeUI.TextSecondary,
+                                    fontSize = 13.sp
                                 )
                             }
-                            TextButton(onClick = { onCancelTimer(t.id) }) { Text("Отменить") }
+                            TextButton(onClick = { onCancelTimer(t.id) }) {
+                                Text("Отменить", color = TypeUI.Destructive)
+                            }
                         }
                     }
                 }
@@ -385,33 +474,37 @@ fun TimersAndAlarmsCard(
                     modifier = Modifier.weight(1f),
                     singleLine = true
                 )
-                Button(onClick = {
-                    val mins = customMinutes.toIntOrNull() ?: 0
-                    if (mins in 1..1440) onAddTimer(mins * 60)
-                }) { Text("Запустить") }
+                Button(
+                    onClick = {
+                        val mins = customMinutes.toIntOrNull() ?: 0
+                        if (mins in 1..1440) onAddTimer(mins * 60)
+                    },
+                    shape = RoundedCornerShape(TypeUI.RadiusPill)
+                ) { Text("Запустить") }
                 if (timers.isNotEmpty()) {
-                    TextButton(onClick = { onCancelTimer(null) }) { Text("Сброс всех") }
+                    TextButton(onClick = { onCancelTimer(null) }) { Text("Сброс всех", color = TypeUI.Destructive) }
                 }
             }
 
-            HorizontalDivider()
+            HorizontalDivider(color = TypeUI.Hairline)
 
             // Alarms section
-            Text("Будильники", style = MaterialTheme.typography.labelLarge)
+            Text("Будильники", color = TypeUI.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             if (alarms.isEmpty()) {
                 Text(
                     "Нет установленных будильников",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp
                 )
             } else {
                 alarms.forEach { a ->
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, TypeUI.Hairline)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -419,15 +512,22 @@ fun TimersAndAlarmsCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Rounded.Alarm, contentDescription = null)
-                                Text(a.formattedTime, style = MaterialTheme.typography.titleMedium)
+                                AtriIconBadge(
+                                    icon = Icons.Rounded.Alarm,
+                                    tint = accent,
+                                    size = 34.dp,
+                                    iconSize = 18.dp
+                                )
+                                Text(a.formattedTime, color = TypeUI.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     if (a.enabled) "Вкл" else "Выкл",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = TypeUI.TextSecondary,
+                                    fontSize = 12.sp
                                 )
                             }
-                            TextButton(onClick = { onCancelAlarm(a.id) }) { Text("Удалить") }
+                            TextButton(onClick = { onCancelAlarm(a.id) }) {
+                                Text("Удалить", color = TypeUI.Destructive)
+                            }
                         }
                     }
                 }
@@ -453,14 +553,19 @@ fun TimersAndAlarmsCard(
                     modifier = Modifier.weight(1f),
                     singleLine = true
                 )
-                Button(onClick = {
-                    val h = (alarmHour.toIntOrNull() ?: 7).coerceIn(0, 23)
-                    val m = (alarmMinute.toIntOrNull() ?: 0).coerceIn(0, 59)
-                    onAddAlarm(h, m)
-                }) { Text("Добавить") }
+                Button(
+                    onClick = {
+                        val h = (alarmHour.toIntOrNull() ?: 7).coerceIn(0, 23)
+                        val m = (alarmMinute.toIntOrNull() ?: 0).coerceIn(0, 59)
+                        onAddAlarm(h, m)
+                    },
+                    shape = RoundedCornerShape(TypeUI.RadiusPill)
+                ) { Text("Добавить") }
             }
             if (alarms.isNotEmpty()) {
-                TextButton(onClick = { onCancelAlarm(null) }) { Text("Удалить все будильники") }
+                TextButton(onClick = { onCancelAlarm(null) }) {
+                    Text("Удалить все будильники", color = TypeUI.Destructive)
+                }
             }
         }
     }
@@ -469,10 +574,14 @@ fun TimersAndAlarmsCard(
 @Composable
 fun RoomCard(room: String, onSave: (String) -> Unit) {
     var name by remember(room) { mutableStateOf(room) }
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             OutlinedTextField(
                 value = name,
@@ -495,13 +604,17 @@ fun WeatherCard(
     onSave: (WeatherSettings) -> Unit,
     onForecast: () -> Unit
 ) {
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (settings == null) {
-                Text("Обновите прошивку колонки, чтобы настроить погоду.")
+                Text("Обновите прошивку колонки, чтобы настроить погоду.", color = TypeUI.TextSecondary, fontSize = 13.sp)
                 return@Column
             }
             var city by remember(settings.city) { mutableStateOf(settings.city) }
@@ -516,23 +629,37 @@ fun WeatherCard(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
-            Text("Дополнительно озвучивать", style = MaterialTheme.typography.titleSmall)
+            Text("Дополнительно озвучивать", color = TypeUI.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             WeatherOption.entries.forEach { option ->
                 VoicePreferenceRow(option.label, option.subtitle, option in options) { checked ->
                     options = if (checked) options + option else options - option
                 }
             }
-            Button(onClick = { onSave(draft) }, enabled = draft != settings) {
-                Text("Сохранить")
-            }
-            OutlinedButton(onClick = onForecast, enabled = settings.city.isNotBlank() && draft == settings) {
-                Text("Показать погоду сейчас")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onSave(draft) },
+                    enabled = draft != settings,
+                    shape = RoundedCornerShape(TypeUI.RadiusPill)
+                ) {
+                    Text("Сохранить")
+                }
+                OutlinedButton(
+                    onClick = onForecast,
+                    enabled = settings.city.isNotBlank() && draft == settings,
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    border = BorderStroke(1.dp, TypeUI.Hairline)
+                ) {
+                    Text("Показать погоду сейчас")
+                }
             }
             if (draft == settings && forecast.isNotBlank()) {
-                Text(forecast, style = MaterialTheme.typography.bodyMedium)
+                Text(forecast, color = TypeUI.TextPrimary, fontSize = 14.sp)
             }
-            Text("Данные Open-Meteo.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "Данные Open-Meteo.",
+                color = TypeUI.TextSecondary,
+                fontSize = 12.sp
+            )
         }
     }
 }
@@ -540,13 +667,17 @@ fun WeatherCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MusicQualityCard(quality: MusicQuality?, onChange: (MusicQuality) -> Unit) {
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (quality == null) {
-                Text("Для этой настройки обновите прошивку колонки.", style = MaterialTheme.typography.bodySmall)
+                Text("Для этой настройки обновите прошивку колонки.", color = TypeUI.TextSecondary, fontSize = 13.sp)
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MusicQuality.entries.forEach { option ->
@@ -568,16 +699,20 @@ fun VoicePreferencesCard(
     quickCommands: Boolean,
     onChange: (Map<VoicePreference, Boolean>) -> Unit
 ) {
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (preferences == null) {
                 Text(
                     "Обновите прошивку колонки, чтобы менять эти настройки.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp
                 )
                 return@Column
             }
@@ -627,8 +762,8 @@ fun VoicePreferencesCard(
             }
             Text(
                 "Команда «Стоп» работает всегда.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = TypeUI.TextSecondary,
+                fontSize = 12.sp
             )
         }
     }
@@ -651,16 +786,17 @@ private fun VoicePreferenceRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             if (subtitle.isNotBlank()) {
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = null)
+        AtriSwitch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -672,13 +808,34 @@ fun MiniBrainAndVadCard(
     onClearMemory: () -> Unit
 ) {
     var confirmClear by remember { mutableStateOf(false) }
+    val accent = MaterialTheme.colorScheme.primary
 
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Мини-Мозг и Silero VAD v5", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AtriIconBadge(
+                    icon = Icons.Rounded.Psychology,
+                    tint = accent,
+                    size = 38.dp,
+                    iconSize = 20.dp
+                )
+                Text(
+                    text = "Мини-Мозг и Silero VAD v5",
+                    color = TypeUI.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
 
             if (sileroVad != null) {
                 val vadSubtitle = when {
@@ -698,7 +855,7 @@ fun MiniBrainAndVadCard(
             }
 
             if (aiMemory != null) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                HorizontalDivider(color = TypeUI.Hairline)
                 val copies = when {
                     aiMemory.primaryOk && aiMemory.backupOk -> "2 зашифрованные копии OK"
                     aiMemory.primaryOk || aiMemory.backupOk -> "1 копия (автовосстановление)"
@@ -706,17 +863,22 @@ fun MiniBrainAndVadCard(
                 }
                 val syncTag = if (aiMemory.serverSync) " · leftymods.tech" else ""
                 Text(
-                    "Векторная память ИИ: ${aiMemory.count} / ${aiMemory.maxEntries}",
-                    style = MaterialTheme.typography.bodyLarge
+                    text = "Векторная память ИИ: ${aiMemory.count} / ${aiMemory.maxEntries}",
+                    color = TypeUI.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
                 )
                 Text(
-                    "$copies$syncTag (читает только ИИ)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "$copies$syncTag (читает только ИИ)",
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp
                 )
                 OutlinedButton(
                     onClick = { confirmClear = true },
-                    enabled = aiMemory.count > 0
+                    enabled = aiMemory.count > 0,
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    border = BorderStroke(1.dp, TypeUI.Destructive.copy(alpha = 0.35f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TypeUI.Destructive)
                 ) {
                     Text("Очистить память ИИ")
                 }
@@ -727,13 +889,22 @@ fun MiniBrainAndVadCard(
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("Очистить память ИИ?") },
-            text = { Text("Все сохранённые факты и заметки в обеих зашифрованных копиях векторной базы будут удалены.") },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Очистить память ИИ?", color = TypeUI.TextPrimary) },
+            text = {
+                Text(
+                    "Все сохранённые факты и заметки в обеих зашифрованных копиях векторной базы будут удалены.",
+                    color = TypeUI.TextSecondary
+                )
+            },
             confirmButton = {
-                Button(onClick = {
-                    confirmClear = false
-                    onClearMemory()
-                }) { Text("Очистить") }
+                Button(
+                    onClick = {
+                        confirmClear = false
+                        onClearMemory()
+                    },
+                    shape = RoundedCornerShape(TypeUI.RadiusPill)
+                ) { Text("Очистить") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClear = false }) { Text("Отмена") }
@@ -752,9 +923,13 @@ fun AiAssistantCard(
     val serverChanged = serverText.trim() != ai.server
     val wakeChanged = wakeText.trim() != ai.wakeWord
 
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             VoicePreferenceRow("Ассистент", "", ai.enabled) { enabled ->
@@ -762,7 +937,7 @@ fun AiAssistantCard(
             }
 
             if (ai.error.isNotBlank()) {
-                Text(ai.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text(ai.error, color = TypeUI.Destructive, fontSize = 13.sp)
             }
 
             OutlinedTextField(
@@ -784,7 +959,8 @@ fun AiAssistantCard(
                 onClick = {
                     onApplyAi(null, serverText.trim().takeIf { serverChanged }, wakeText.trim().takeIf { wakeChanged })
                 },
-                enabled = (serverChanged || wakeChanged) && (!serverChanged || serverText.trim().startsWith("https://"))
+                enabled = (serverChanged || wakeChanged) && (!serverChanged || serverText.trim().startsWith("https://")),
+                shape = RoundedCornerShape(TypeUI.RadiusPill)
             ) {
                 Text("Сохранить")
             }
@@ -796,6 +972,7 @@ fun AiAssistantCard(
 @Composable
 fun BluetoothCard(status: SpeakerStatus, onPair: () -> Unit, onHide: () -> Unit) {
     var requestedVisibility by remember { mutableStateOf<Boolean?>(null) }
+    val accent = MaterialTheme.colorScheme.primary
     LaunchedEffect(requestedVisibility, status.btDiscoverable, status.btPairRemainingSec) {
         val requested = requestedVisibility ?: return@LaunchedEffect
         if (requested == status.btDiscoverable && (!requested || status.btPairRemainingSec > 0)) {
@@ -808,9 +985,13 @@ fun BluetoothCard(status: SpeakerStatus, onPair: () -> Unit, onHide: () -> Unit)
             requestedVisibility = null
         }
     }
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             val title = when (requestedVisibility) {
@@ -818,12 +999,29 @@ fun BluetoothCard(status: SpeakerStatus, onPair: () -> Unit, onHide: () -> Unit)
                 false -> "Скрываем колонку…"
                 null -> status.bluetoothVisibility
             }
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AtriIconBadge(
+                    icon = Icons.Rounded.Bluetooth,
+                    tint = accent,
+                    size = 38.dp,
+                    iconSize = 20.dp
+                )
+                Text(
+                    text = title,
+                    color = TypeUI.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             if (status.btAvailable) {
                 Text(
-                    "Текущие подключения сохраняются при скрытии колонки из поиска.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Текущие подключения сохраняются при скрытии колонки из поиска.",
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -831,7 +1029,8 @@ fun BluetoothCard(status: SpeakerStatus, onPair: () -> Unit, onHide: () -> Unit)
                         onClick = {
                             requestedVisibility = true
                             onPair()
-                        }
+                        },
+                        shape = RoundedCornerShape(TypeUI.RadiusPill)
                     ) {
                         Text("Сопряжение на 2 минуты")
                     }
@@ -841,7 +1040,9 @@ fun BluetoothCard(status: SpeakerStatus, onPair: () -> Unit, onHide: () -> Unit)
                             onClick = {
                                 requestedVisibility = false
                                 onHide()
-                            }
+                            },
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            border = BorderStroke(1.dp, TypeUI.Hairline)
                         ) { Text("Скрыть") }
                     }
                 }
@@ -860,6 +1061,7 @@ fun TimeAndTimezoneCard(
 ) {
     val phoneTz = remember { TimeZone.getDefault().id }
     var customTz by remember(timezone) { mutableStateOf(timezone) }
+    val accent = MaterialTheme.colorScheme.primary
     val presets = listOf(
         phoneTz,
         "Europe/Moscow",
@@ -870,39 +1072,60 @@ fun TimeAndTimezoneCard(
         "UTC"
     ).distinct()
 
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Rounded.Schedule, contentDescription = null)
-                Text("Время (NTP) и часовой пояс", style = MaterialTheme.typography.titleMedium)
+                AtriIconBadge(
+                    icon = Icons.Rounded.Schedule,
+                    tint = accent,
+                    size = 38.dp,
+                    iconSize = 20.dp
+                )
+                Column {
+                    Text(
+                        text = "Время (NTP) и часовой пояс",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Часовой пояс: ${timezone.ifBlank { "UTC" }}",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
             }
             if (localTime.isNotBlank()) {
-                Text("Время на колонке: $localTime", fontWeight = FontWeight.Medium)
+                Text("Время на колонке: $localTime", color = TypeUI.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
-            Text(
-                "Часовой пояс: ${timezone.ifBlank { "UTC" }}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Button(onClick = onSyncNtp) {
-                    Icon(Icons.Rounded.Sync, contentDescription = null)
+                Button(
+                    onClick = onSyncNtp,
+                    shape = RoundedCornerShape(TypeUI.RadiusPill)
+                ) {
+                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Синхронизировать NTP")
                 }
                 if (phoneTz != timezone) {
-                    FilledTonalButton(onClick = { onSetTimezone(phoneTz) }) {
-                        Text("Как на телефоне ($phoneTz)")
-                    }
+                    AtriPillButton(
+                        text = "Как на телефоне ($phoneTz)",
+                        accentColor = accent,
+                        onClick = { onSetTimezone(phoneTz) }
+                    )
                 }
             }
             FlowRow(
@@ -928,9 +1151,12 @@ fun TimeAndTimezoneCard(
                     modifier = Modifier.weight(1f),
                     singleLine = true
                 )
-                Button(onClick = {
-                    if (customTz.isNotBlank()) onSetTimezone(customTz.trim())
-                }) { Text("Задать") }
+                Button(
+                    onClick = {
+                        if (customTz.isNotBlank()) onSetTimezone(customTz.trim())
+                    },
+                    shape = RoundedCornerShape(TypeUI.RadiusPill)
+                ) { Text("Задать") }
             }
         }
     }
@@ -946,19 +1172,47 @@ fun WifiCard(
 ) {
     var ssid by remember(wifiSsid) { mutableStateOf(wifiSsid) }
     var pass by remember { mutableStateOf("") }
+    val accent = MaterialTheme.colorScheme.primary
 
-    ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                if (wifiConnected) "Подключено: $wifiSsid ($wifiIp)" else "Не подключено",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AtriIconBadge(
+                    icon = Icons.Rounded.Wifi,
+                    tint = accent,
+                    size = 38.dp,
+                    iconSize = 20.dp
+                )
+                Column {
+                    Text(
+                        text = "Сеть Wi-Fi",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (wifiConnected) "Подключено: $wifiSsid ($wifiIp)" else "Не подключено",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
             if (!canChangeNetwork) {
-                Text("Подключитесь по Bluetooth для смены сети.", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = "Подключитесь по Bluetooth для смены сети.",
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp
+                )
                 return@Column
             }
             OutlinedTextField(
@@ -979,7 +1233,8 @@ fun WifiCard(
             Button(
                 onClick = { onConnectWifi(ssid.trim(), pass) },
                 enabled = ssid.trim().toByteArray(Charsets.UTF_8).size in 1..32 &&
-                    (pass.isEmpty() || pass.toByteArray(Charsets.UTF_8).size in 8..63)
+                    (pass.isEmpty() || pass.toByteArray(Charsets.UTF_8).size in 8..63),
+                shape = RoundedCornerShape(TypeUI.RadiusPill)
             ) { Text("Подключить Wi-Fi") }
         }
     }

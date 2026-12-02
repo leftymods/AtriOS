@@ -1,7 +1,7 @@
 package com.leftymods.atrios.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -25,9 +25,7 @@ import com.leftymods.atrios.AtriAccountState
 import com.leftymods.atrios.model.SpeakerStatus
 import com.leftymods.atrios.model.YMusicOrb
 import com.leftymods.atrios.ui.theme.AppPalette
-import com.leftymods.atrios.ui.theme.OledBlack
-import com.leftymods.atrios.ui.theme.OledCard
-import com.leftymods.atrios.ui.theme.OledCardHigh
+import com.leftymods.atrios.ui.theme.TypeUI
 import java.util.Locale
 
 private data class WavePreset(val label: String, val mode: String, val query: String?)
@@ -64,7 +62,7 @@ fun AtriHomeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(OledBlack)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .padding(horizontal = 20.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -79,9 +77,10 @@ fun AtriHomeScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = speakerName.ifBlank { "AtriStation" },
-                    color = Color.White,
+                    color = TypeUI.TextPrimary,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -101,7 +100,7 @@ fun AtriHomeScreen(
                             append(" · Подключена")
                             if (accountState.loggedIn) append(" · $accountDisplay")
                         },
-                        color = Color(0xFFA0A0B0),
+                        color = TypeUI.TextSecondary,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -110,15 +109,13 @@ fun AtriHomeScreen(
             }
             if (ym.loggedIn) {
                 Surface(
-                    shape = RoundedCornerShape(99.dp),
-                    color = OledCard,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(99.dp))
-                        .clickable { showWaveSheet = true }
+                    onClick = { showWaveSheet = true },
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    color = palette.cardBg,
+                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.35f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -130,7 +127,7 @@ fun AtriHomeScreen(
                         )
                         Text(
                             "Волна",
-                            color = Color.White,
+                            color = TypeUI.TextPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -203,124 +200,125 @@ fun AtriHomeScreen(
             val shownFrac = (draggingFrac ?: progressFrac).coerceIn(0f, 1f)
             val shownPosMs = if (ym.durationMs > 0L) (shownFrac * ym.durationMs).toLong() else 0L
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(OledCard)
-                    .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            AtriSurfaceCard(
+                shape = RoundedCornerShape(TypeUI.RadiusCard),
+                containerColor = palette.cardBg,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    AsyncCoverArt(
-                        url = ym.coverUrl,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.size(46.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = ym.title,
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = ym.artist.ifBlank { if (ym.loggedIn) "Яндекс Музыка" else "AtriStation" },
-                            color = Color(0xFFA0A0B0),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        IconButton(
-                            onClick = onPrev,
-                            enabled = ym.canPrev,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                        ) {
-                            Icon(
-                                Icons.Rounded.SkipPrevious,
-                                contentDescription = "Назад",
-                                tint = if (ym.canPrev) Color.White else Color.White.copy(alpha = 0.25f)
+                        AsyncCoverArt(
+                            url = ym.coverUrl,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(46.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = ym.title,
+                                color = TypeUI.TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = ym.artist.ifBlank { if (ym.loggedIn) "Яндекс Музыка" else "AtriStation" },
+                                color = TypeUI.TextSecondary,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(
-                            onClick = onPlayPause,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(palette.accent)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "Пуск/Пауза",
-                                tint = palette.onAccent
-                            )
-                        }
-                        IconButton(
-                            onClick = onNext,
-                            enabled = ym.canNext && !isLoading,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                        ) {
-                            Icon(
-                                Icons.Rounded.SkipNext,
-                                contentDescription = "Вперёд",
-                                tint = if (ym.canNext && !isLoading) Color.White else Color.White.copy(alpha = 0.25f)
-                            )
+                            IconButton(
+                                onClick = onPrev,
+                                enabled = ym.canPrev,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SkipPrevious,
+                                    contentDescription = "Назад",
+                                    tint = if (ym.canPrev) TypeUI.TextPrimary else TypeUI.TextPrimary.copy(alpha = 0.25f)
+                                )
+                            }
+                            IconButton(
+                                onClick = onPlayPause,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent)
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = "Пуск/Пауза",
+                                    tint = palette.onAccent
+                                )
+                            }
+                            IconButton(
+                                onClick = onNext,
+                                enabled = ym.canNext && !isLoading,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SkipNext,
+                                    contentDescription = "Вперёд",
+                                    tint = if (ym.canNext && !isLoading) TypeUI.TextPrimary else TypeUI.TextPrimary.copy(alpha = 0.25f)
+                                )
+                            }
                         }
                     }
-                }
 
-                if (ym.durationMs > 0L) {
-                    Slider(
-                        value = shownFrac,
-                        onValueChange = { draggingFrac = it },
-                        onValueChangeFinished = {
-                            val target = draggingFrac
-                            draggingFrac = null
-                            if (target != null && ym.durationMs > 0L) {
-                                onSeek((target.coerceIn(0f, 1f) * ym.durationMs).toLong())
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp),
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.accent,
-                            activeTrackColor = palette.accent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.14f)
+                    if (ym.durationMs > 0L) {
+                        Slider(
+                            value = shownFrac,
+                            onValueChange = { draggingFrac = it },
+                            onValueChangeFinished = {
+                                val target = draggingFrac
+                                draggingFrac = null
+                                if (target != null && ym.durationMs > 0L) {
+                                    onSeek((target.coerceIn(0f, 1f) * ym.durationMs).toLong())
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp),
+                            colors = SliderDefaults.colors(
+                                thumbColor = palette.accent,
+                                activeTrackColor = palette.accent,
+                                inactiveTrackColor = TypeUI.SwitchTrackOff
+                            )
                         )
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = formatDurationMs(shownPosMs),
-                            color = Color(0xFFA0A0B0),
-                            fontSize = 11.sp
-                        )
-                        Text(
-                            text = formatDurationMs(ym.durationMs),
-                            color = Color(0xFFA0A0B0),
-                            fontSize = 11.sp
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = formatDurationMs(shownPosMs),
+                                color = TypeUI.TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                text = formatDurationMs(ym.durationMs),
+                                color = TypeUI.TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
                 }
             }
@@ -336,6 +334,7 @@ fun AtriHomeScreen(
                 title = "Громкость",
                 subtitle = "$volumePct%",
                 accent = palette.accent,
+                containerColor = palette.cardBg,
                 modifier = Modifier.weight(1f),
                 onClick = onOpenVolume
             )
@@ -344,6 +343,7 @@ fun AtriHomeScreen(
                 title = "Эквалайзер",
                 subtitle = "5 полос",
                 accent = palette.accent,
+                containerColor = palette.cardBg,
                 modifier = Modifier.weight(1f),
                 onClick = onOpenEq
             )
@@ -357,6 +357,7 @@ fun AtriHomeScreen(
                 title = "Яндекс Музыка",
                 subtitle = if (ym.loggedIn) "Подключена" else "Настроить",
                 accent = if (ym.loggedIn) Color(0xFF4ADE80) else palette.accent,
+                containerColor = palette.cardBg,
                 modifier = Modifier.weight(1f),
                 onClick = onOpenIntegrations
             )
@@ -365,6 +366,7 @@ fun AtriHomeScreen(
                 title = "Таймеры",
                 subtitle = "Будильники и таймеры",
                 accent = palette.accent,
+                containerColor = palette.cardBg,
                 modifier = Modifier.weight(1f),
                 onClick = onOpenTimers
             )
@@ -401,7 +403,8 @@ fun AtriHomeScreen(
         }
         ModalBottomSheet(
             onDismissRequest = { showWaveSheet = false },
-            containerColor = OledCard
+            containerColor = palette.surfaceBg,
+            shape = RoundedCornerShape(topStart = TypeUI.RadiusSheet, topEnd = TypeUI.RadiusSheet)
         ) {
             Column(
                 modifier = Modifier
@@ -410,73 +413,75 @@ fun AtriHomeScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    "Настройка Моей волны",
-                    color = Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold
+                AtriSectionTitle(
+                    text = "Настройка Моей волны",
+                    subtitle = "Выберите настроение, занятие или персональную сферу"
                 )
-                Text("Основное", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Основное", color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     corePresets.forEach { preset ->
-                        AssistChip(
+                        WavePresetPill(
+                            label = preset.label,
+                            containerColor = palette.cardBg,
                             onClick = {
                                 showWaveSheet = false
                                 onPlayWavePreset(preset.mode, preset.query)
-                            },
-                            label = { Text(preset.label, color = Color.White) }
+                            }
                         )
                     }
                 }
 
-                Text("Под настроение", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Под настроение", color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     moodPresets.forEach { preset ->
-                        AssistChip(
+                        WavePresetPill(
+                            label = preset.label,
+                            containerColor = palette.cardBg,
                             onClick = {
                                 showWaveSheet = false
                                 onPlayWavePreset(preset.mode, preset.query)
-                            },
-                            label = { Text(preset.label, color = Color.White) }
+                            }
                         )
                     }
                 }
 
-                Text("Под занятие", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Под занятие", color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     activityPresets.forEach { preset ->
-                        AssistChip(
+                        WavePresetPill(
+                            label = preset.label,
+                            containerColor = palette.cardBg,
                             onClick = {
                                 showWaveSheet = false
                                 onPlayWavePreset(preset.mode, preset.query)
-                            },
-                            label = { Text(preset.label, color = Color.White) }
+                            }
                         )
                     }
                 }
 
                 if (orbs.isNotEmpty()) {
-                    Text("Персональные сферы", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Персональные сферы", color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         orbs.take(12).forEach { orb ->
-                            AssistChip(
+                            WavePresetPill(
+                                label = orb.title,
+                                containerColor = palette.cardBg,
                                 onClick = {
                                     showWaveSheet = false
                                     onPlayWavePreset(orb.mode, orb.query.ifBlank { null })
-                                },
-                                label = { Text(orb.title, color = Color.White) }
+                                }
                             )
                         }
                     }
@@ -485,6 +490,28 @@ fun AtriHomeScreen(
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun WavePresetPill(
+    label: String,
+    containerColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(TypeUI.RadiusPill),
+        color = containerColor,
+        border = BorderStroke(1.dp, TypeUI.Hairline)
+    ) {
+        Text(
+            text = label,
+            color = TypeUI.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        )
     }
 }
 
@@ -501,28 +528,46 @@ private fun QuickTile(
     title: String,
     subtitle: String,
     accent: Color,
+    containerColor: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(OledCard)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
-            .clickable { onClick() }
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        color = containerColor,
+        border = BorderStroke(1.dp, TypeUI.Hairline)
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(OledCardHigh),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            AtriIconBadge(
+                icon = icon,
+                tint = accent,
+                size = 36.dp,
+                iconSize = 19.dp
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    color = TypeUI.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Text(subtitle, color = Color(0xFFA0A0B0), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

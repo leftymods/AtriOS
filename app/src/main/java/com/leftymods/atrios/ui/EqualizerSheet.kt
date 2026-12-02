@@ -1,8 +1,7 @@
 package com.leftymods.atrios.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -16,14 +15,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.leftymods.atrios.model.EqStatus
 import com.leftymods.atrios.ui.theme.AppPalette
-import com.leftymods.atrios.ui.theme.OledCard
+import com.leftymods.atrios.ui.theme.TypeUI
 
 private data class EqPresetDef(val id: String, val label: String, val bands: List<Float>)
 
@@ -60,31 +57,39 @@ fun EqualizerPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .background(
+                color = palette.surfaceBg,
+                shape = RoundedCornerShape(topStart = TypeUI.RadiusSheet, topEnd = TypeUI.RadiusSheet)
+            )
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 8.dp)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
             .padding(bottom = 26.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Equalizer, contentDescription = null, tint = palette.accent, modifier = Modifier.size(26.dp))
-                Column {
-                    Text("Эквалайзер колонки", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("5-полосный живой DSP (-12 .. +12 дБ)", color = Color(0xFF9A9AA6), fontSize = 12.sp)
-                }
-            }
-            Switch(
+            AtriIconBadge(
+                icon = Icons.Rounded.Equalizer,
+                tint = palette.accent,
+                size = 42.dp,
+                iconSize = 22.dp
+            )
+            AtriSectionTitle(
+                text = "Эквалайзер колонки",
+                subtitle = "5-полосный живой DSP (-12 .. +12 дБ)",
+                modifier = Modifier.weight(1f)
+            )
+            AtriSwitch(
                 checked = enabled,
                 onCheckedChange = {
                     enabled = it
                     onApplyEq(enabled, preset, bands)
                 },
-                colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = palette.accent)
+                accentColor = palette.accent
             )
         }
 
@@ -93,36 +98,35 @@ fun EqualizerPanel(
             items(EQ_PRESETS, key = { it.id }) { p ->
                 val active = preset == p.id && enabled
                 Surface(
-                    shape = RoundedCornerShape(99.dp),
-                    color = if (active) palette.accent else OledCard,
-                    modifier = Modifier
-                        .border(1.dp, if (active) palette.accent else Color(0xFF33333A), RoundedCornerShape(99.dp))
-                        .clickable {
-                            enabled = true
-                            preset = p.id
-                            bands = p.bands
-                            onApplyEq(true, p.id, p.bands)
-                        }
+                    onClick = {
+                        enabled = true
+                        preset = p.id
+                        bands = p.bands
+                        onApplyEq(true, p.id, p.bands)
+                    },
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    color = if (active) palette.accent else palette.cardBg,
+                    border = BorderStroke(1.dp, if (active) palette.accent else TypeUI.Hairline)
                 ) {
                     Text(
-                        p.label,
-                        color = if (active) palette.onAccent else Color.White,
+                        text = p.label,
+                        color = if (active) palette.onAccent else TypeUI.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                     )
                 }
             }
         }
 
         // 5 Full-Control Frequency Band Sliders
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = OledCard,
-            modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF282830), RoundedCornerShape(20.dp))
+        AtriSurfaceCard(
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 BAND_LABELS.forEachIndexed { idx, label ->
@@ -133,11 +137,11 @@ fun EqualizerPanel(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            label,
-                            color = Color(0xFFD0D0DA),
-                            fontSize = 12.sp,
+                            text = label,
+                            color = TypeUI.TextPrimary,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.width(52.dp)
+                            modifier = Modifier.width(54.dp)
                         )
                         Slider(
                             value = db,
@@ -160,17 +164,17 @@ fun EqualizerPanel(
                             valueRange = -12f..12f,
                             modifier = Modifier.weight(1f),
                             colors = SliderDefaults.colors(
-                                thumbColor = if (enabled) palette.accent else Color(0xFF666670),
-                                activeTrackColor = if (enabled) palette.accent else Color(0xFF555560),
-                                inactiveTrackColor = Color(0xFF2A2A32)
+                                thumbColor = if (enabled) palette.accent else TypeUI.TextSecondary,
+                                activeTrackColor = if (enabled) palette.accent else TypeUI.TextSecondary.copy(alpha = 0.6f),
+                                inactiveTrackColor = TypeUI.SwitchTrackOff
                             )
                         )
                         Text(
-                            "%+.1f".format(db),
-                            color = if (enabled && db != 0f) palette.accent else Color(0xFF8A8A96),
-                            fontSize = 12.sp,
+                            text = "%+.1f".format(db),
+                            color = if (enabled && db != 0f) palette.accent else TypeUI.TextSecondary,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.width(40.dp)
+                            modifier = Modifier.width(42.dp)
                         )
                     }
                 }
@@ -178,17 +182,34 @@ fun EqualizerPanel(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(
+            Surface(
                 onClick = {
                     val flat = listOf(0f, 0f, 0f, 0f, 0f)
                     bands = flat
                     preset = "flat"
                     onApplyEq(enabled, "flat", flat)
-                }
+                },
+                shape = RoundedCornerShape(TypeUI.RadiusPill),
+                color = palette.accent.copy(alpha = 0.16f)
             ) {
-                Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Сбросить в 0 дБ")
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Сбросить в 0 дБ",
+                        color = palette.accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }

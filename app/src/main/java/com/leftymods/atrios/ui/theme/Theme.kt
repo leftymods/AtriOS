@@ -1,4 +1,4 @@
-package com.leftymods.atrios.ui.theme
+﻿package com.leftymods.atrios.ui.theme
 
 import android.app.Activity
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,13 +35,26 @@ data class AppPalette(
     val aura1: Color,
     val aura2: Color,
     val aura3: Color,
-    val surfaceBg: Color = Color(0xFF0B0B0D),
-    val cardBg: Color = OledCard,
-    val cardHighBg: Color = OledCardHigh,
-    val borderCol: Color = Color(0xFF222228),
+    val surfaceBg: Color = Color(0xFF1B1D24),
+    val cardBg: Color = Color(0xFF232530),
+    val cardHighBg: Color = Color(0xFF2C2F3D),
+    val borderCol: Color = Color(0xFF2E3140),
     val isYandexOriginal: Boolean = false
 ) {
     companion object {
+        val STATION_SLATE = AppPalette(
+            id = "station_slate",
+            label = "Станция Тёмная",
+            accent = Color(0xFF7A5AF8),
+            onAccent = Color.White,
+            aura1 = Color(0xFF7A5AF8),
+            aura2 = Color(0xFF4F8BFF),
+            aura3 = Color(0xFFB388FF),
+            surfaceBg = Color(0xFF1B1D24),
+            cardBg = Color(0xFF232530),
+            cardHighBg = Color(0xFF2C2F3D),
+            borderCol = Color(0xFF2E3140)
+        )
         val YANDEX_ORIGINAL = AppPalette(
             id = "yandex_original",
             label = "Яндекс Музыка (Оригинал)",
@@ -82,7 +95,15 @@ data class AppPalette(
             Color(0xFFFF2E7A), Color(0xFFFF6D00), Color(0xFFFFD600)
         )
 
-        val entries: List<AppPalette> = listOf(YANDEX_ORIGINAL, YANDEX, CYAN, VIOLET, EMERALD, CRIMSON)
+        val entries: List<AppPalette> = listOf(
+            STATION_SLATE,
+            YANDEX_ORIGINAL,
+            YANDEX,
+            CYAN,
+            VIOLET,
+            EMERALD,
+            CRIMSON
+        )
 
         fun custom(accentArgb: Int, secondaryArgb: Int): AppPalette {
             val acc = Color(accentArgb)
@@ -118,10 +139,11 @@ fun AtriOSTheme(
     palette: AppPalette = AppPalette.YANDEX_ORIGINAL,
     content: @Composable () -> Unit
 ) {
+    val isYm = palette.isYandexOriginal
     val colors = darkColorScheme(
         primary = palette.accent,
         onPrimary = palette.onAccent,
-        primaryContainer = if (palette.isYandexOriginal) Color(0xFF262610) else palette.accent.copy(alpha = 0.18f),
+        primaryContainer = if (isYm) Color(0xFF262610) else palette.accent.copy(alpha = 0.18f),
         onPrimaryContainer = palette.accent,
         secondary = palette.aura3,
         onSecondary = Color.White,
@@ -129,17 +151,17 @@ fun AtriOSTheme(
         onSecondaryContainer = Color.White,
         tertiary = palette.aura2,
         onTertiary = Color.White,
-        background = OledBlack,
-        onBackground = if (palette.isYandexOriginal) Color(0xFFE6E6E6) else Color.White,
+        background = if (isYm) OledBlack else TypeUI.SurfaceBackdrop,
+        onBackground = if (isYm) Color(0xFFE6E6E6) else TypeUI.TextPrimary,
         surface = palette.surfaceBg,
-        onSurface = if (palette.isYandexOriginal) Color(0xFFE6E6E6) else Color.White,
+        onSurface = if (isYm) Color(0xFFE6E6E6) else TypeUI.TextPrimary,
         surfaceVariant = palette.cardBg,
-        onSurfaceVariant = if (palette.isYandexOriginal) Color(0x80FFFFFF) else Color(0xFFA0A0A8),
-        surfaceContainerLowest = OledBlack,
-        surfaceContainerLow = palette.cardBg,
+        onSurfaceVariant = if (isYm) Color(0x80FFFFFF) else TypeUI.TextSecondary,
+        surfaceContainerLowest = if (isYm) OledBlack else TypeUI.SurfaceBackdrop,
+        surfaceContainerLow = if (isYm) Color(0xFF18181C) else palette.cardBg,
         surfaceContainer = palette.surfaceBg,
-        surfaceContainerHigh = palette.cardHighBg,
-        surfaceContainerHighest = Color(0xFF2A2A2E),
+        surfaceContainerHigh = if (isYm) Color(0xFF25252B) else palette.cardHighBg,
+        surfaceContainerHighest = if (isYm) Color(0xFF2E2E35) else Color(0xFF343745),
         outline = palette.borderCol,
         outlineVariant = palette.borderCol
     )

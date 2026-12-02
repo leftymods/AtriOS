@@ -1,5 +1,6 @@
 package com.leftymods.atrios.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -8,14 +9,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.leftymods.atrios.AppReleaseInfo
 import com.leftymods.atrios.model.OtaStatus
 import com.leftymods.atrios.ui.theme.AppPalette
-import com.leftymods.atrios.ui.theme.OledCard
+import com.leftymods.atrios.ui.theme.TypeUI
 import java.util.Locale
 
 @Composable
@@ -87,28 +88,49 @@ fun UnifiedUpdatesCard(
         else -> null
     }
 
-    Surface(shape = RoundedCornerShape(22.dp), color = OledCard) {
+    AtriSurfaceCard(
+        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        containerColor = palette.cardBg,
+        contentPadding = PaddingValues(18.dp)
+    ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // === Section 1: Speaker Firmware (OTA) ===
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Прошивка колонки (OTA)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("v$displayFw", color = palette.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                AtriIconBadge(
+                    icon = Icons.Rounded.SystemUpdate,
+                    tint = palette.accent,
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Прошивка колонки (OTA)",
+                        color = TypeUI.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        text = "Текущая версия v$displayFw",
+                        color = palette.accent,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp
+                    )
+                }
             }
 
             if (otaStatusText != null) {
                 Text(
-                    otaStatusText,
-                    color = if (!ota.error.isNullOrBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp
+                    text = otaStatusText,
+                    color = if (!ota.error.isNullOrBlank()) TypeUI.Destructive else TypeUI.TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
                 )
             }
 
@@ -118,17 +140,18 @@ fun UnifiedUpdatesCard(
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                 ) {
                     Text(
-                        if (showChangelog) "Скрыть список изменений" else "Что нового",
+                        text = if (showChangelog) "Скрыть список изменений" else "Что нового",
                         color = palette.accent,
-                        fontSize = 12.sp
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
                 if (showChangelog) {
                     Text(
-                        ota.changelog.trim(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = ota.changelog.trim(),
+                        color = TypeUI.TextSecondary,
                         fontSize = 12.sp,
-                        lineHeight = 16.sp
+                        lineHeight = 17.sp
                     )
                 }
             }
@@ -137,28 +160,40 @@ fun UnifiedUpdatesCard(
                 ota.isBusy && ota.state != "checking" -> {
                     LinearProgressIndicator(
                         progress = { (ota.progress / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = palette.accent
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(TypeUI.RadiusPill)),
+                        color = palette.accent,
+                        trackColor = TypeUI.SwitchTrackOff
                     )
                 }
                 ota.updateAvailable -> {
                     Button(
                         onClick = { showApplyDialog = true },
-                        shape = RoundedCornerShape(99.dp)
+                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent
+                        )
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null)
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Обновить до v${ota.latestVersion ?: "новой"}", fontWeight = FontWeight.Bold)
+                        Text("Обновить до v${ota.latestVersion ?: "новой"}", fontWeight = FontWeight.SemiBold)
                     }
                 }
                 ota.rebootRequired -> {
                     Button(
                         onClick = onRebootNow,
-                        shape = RoundedCornerShape(99.dp)
+                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent
+                        )
                     ) {
-                        Icon(Icons.Rounded.RestartAlt, contentDescription = null)
+                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Перезагрузить колонку", fontWeight = FontWeight.Bold)
+                        Text("Перезагрузить колонку", fontWeight = FontWeight.SemiBold)
                     }
                 }
                 else -> {
@@ -170,15 +205,23 @@ fun UnifiedUpdatesCard(
                                 onCheckOta()
                             }
                         },
-                        shape = RoundedCornerShape(99.dp)
+                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = palette.accent.copy(alpha = 0.16f),
+                            contentColor = palette.accent
+                        )
                     ) {
                         if (isCheckingOtaNow) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = palette.accent
+                            )
                         } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null)
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text("Проверить обновления колонки")
+                        Text("Проверить обновления колонки", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -186,64 +229,108 @@ fun UnifiedUpdatesCard(
             if (ota.rollbackAvailable && !ota.isBusy) {
                 OutlinedButton(
                     onClick = { showRollbackDialog = true },
-                    shape = RoundedCornerShape(99.dp)
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    border = BorderStroke(1.dp, TypeUI.Hairline)
                 ) {
                     Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Откат на прошлую версию")
+                    Text("Откат на прошлую версию", color = TypeUI.TextPrimary)
                 }
             }
 
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 4.dp),
-                color = Color.White.copy(alpha = 0.08f)
+                color = TypeUI.Hairline
             )
 
             // === Section 2: Android App ===
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Приложение AtriOS Control", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("v$curAppVer", color = palette.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                AtriIconBadge(
+                    icon = Icons.Rounded.InstallMobile,
+                    tint = palette.accent,
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Приложение AtriOS Control",
+                        color = TypeUI.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        text = "Версия v$curAppVer",
+                        color = palette.accent,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp
+                    )
+                }
             }
 
             if (appUpdateStatusMsg != null) {
-                Text(appUpdateStatusMsg, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Text(
+                    text = appUpdateStatusMsg,
+                    color = TypeUI.TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
             }
 
             if (availableAppUpdate != null) {
                 if (appUpdateProgress != null) {
                     LinearProgressIndicator(
                         progress = { appUpdateProgress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = palette.accent
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(TypeUI.RadiusPill)),
+                        color = palette.accent,
+                        trackColor = TypeUI.SwitchTrackOff
                     )
-                    Text("Загрузка APK: ${(appUpdateProgress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = "Загрузка APK: ${(appUpdateProgress * 100).toInt()}%",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 12.sp
+                    )
                 } else {
                     Button(
                         onClick = { onDownloadAndInstallApp(availableAppUpdate) },
-                        shape = RoundedCornerShape(99.dp)
+                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent
+                        )
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null)
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Обновить до v${availableAppUpdate.version}", fontWeight = FontWeight.Bold)
+                        Text("Обновить до v${availableAppUpdate.version}", fontWeight = FontWeight.SemiBold)
                     }
                 }
             } else {
                 FilledTonalButton(
                     enabled = !checkingAppUpdate,
                     onClick = onCheckAppUpdate,
-                    shape = RoundedCornerShape(99.dp)
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = palette.accent.copy(alpha = 0.16f),
+                        contentColor = palette.accent
+                    )
                 ) {
                     if (checkingAppUpdate) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.accent
+                        )
                     } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null)
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.width(6.dp))
-                    Text("Проверить обновления приложения")
+                    Text("Проверить обновления приложения", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -252,23 +339,28 @@ fun UnifiedUpdatesCard(
     if (showApplyDialog) {
         AlertDialog(
             onDismissRequest = { showApplyDialog = false },
-            title = { Text("Установить обновление ${ota.latestVersion ?: ""}?") },
+            containerColor = palette.surfaceBg,
+            title = { Text("Установить обновление ${ota.latestVersion ?: ""}?", color = TypeUI.TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Колонка загрузит образ, проверит контрольную сумму и создаст резервную копию текущей прошивки для автоматического отката при сбое."
+                        "Колонка загрузит образ, проверит контрольную сумму и создаст резервную копию текущей прошивки для автоматического отката при сбое.",
+                        color = TypeUI.TextSecondary
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = autoReboot, onCheckedChange = { autoReboot = it })
-                        Text("Перезагрузить автоматически после установки")
+                        Text("Перезагрузить автоматически после установки", color = TypeUI.TextPrimary)
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    showApplyDialog = false
-                    onApplyOta(autoReboot)
-                }) { Text("Установить") }
+                Button(
+                    onClick = {
+                        showApplyDialog = false
+                        onApplyOta(autoReboot)
+                    },
+                    shape = RoundedCornerShape(TypeUI.RadiusPill)
+                ) { Text("Установить") }
             },
             dismissButton = {
                 TextButton(onClick = { showApplyDialog = false }) { Text("Отмена") }
@@ -279,15 +371,22 @@ fun UnifiedUpdatesCard(
     if (showRollbackDialog) {
         AlertDialog(
             onDismissRequest = { showRollbackDialog = false },
-            title = { Text("Откатить прошивку?") },
+            containerColor = palette.surfaceBg,
+            title = { Text("Откатить прошивку?", color = TypeUI.TextPrimary) },
             text = {
-                Text("Будут восстановлены резервные копии предыдущей версии прошивки. После отката колонка перезагрузится.")
+                Text(
+                    "Будут восстановлены резервные копии предыдущей версии прошивки. После отката колонка перезагрузится.",
+                    color = TypeUI.TextSecondary
+                )
             },
             confirmButton = {
-                Button(onClick = {
-                    showRollbackDialog = false
-                    onRollbackOta(true)
-                }) { Text("Откатить и перезагрузить") }
+                Button(
+                    onClick = {
+                        showRollbackDialog = false
+                        onRollbackOta(true)
+                    },
+                    shape = RoundedCornerShape(TypeUI.RadiusPill)
+                ) { Text("Откатить и перезагрузить") }
             },
             dismissButton = {
                 TextButton(onClick = { showRollbackDialog = false }) { Text("Отмена") }

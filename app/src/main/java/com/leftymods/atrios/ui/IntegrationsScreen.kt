@@ -14,11 +14,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,7 +26,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -42,9 +40,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.leftymods.atrios.AtriAccountState
 import com.leftymods.atrios.model.YMusicStatus
 import com.leftymods.atrios.ui.theme.AppPalette
-import com.leftymods.atrios.ui.theme.OledBlack
-import com.leftymods.atrios.ui.theme.OledCard
-import com.leftymods.atrios.ui.theme.OledCardHigh
+import com.leftymods.atrios.ui.theme.TypeUI
 
 @Composable
 fun IntegrationsScreen(
@@ -85,301 +81,323 @@ fun IntegrationsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(OledBlack)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text(
-            text = "Аккаунт и интеграции",
-            color = Color.White,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
-        )
+        AtriSheetHeader(title = "Аккаунт и интеграции")
 
         // 1. Zero-Knowledge AtriOS Account Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(OledCard)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        AtriSurfaceCard(
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(16.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(palette.accent.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = palette.accent)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    val idLabel = if (accountState.username.contains("@")) accountState.username else "@${accountState.username}"
-                    Text(
-                        text = if (accountState.loggedIn) "AtriOS ID · $idLabel" else "Аккаунт AtriOS",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (accountState.loggedIn) {
-                            "Защищённое облако"
-                        } else {
-                            "Шифрование на устройстве · сервер не видит токены"
-                        },
-                        color = Color(0xFFA0A0B0),
-                        fontSize = 12.sp
-                    )
-                }
-            }
-
-            if (!accountState.loggedIn) {
-                OutlinedButton(
-                    onClick = {
-                        val intent = AccountManager.newChooseAccountIntent(
-                            null,
-                            null,
-                            arrayOf("com.google"),
-                            null,
-                            null,
-                            null,
-                            null
-                        )
-                        googleAccountLauncher.launch(intent)
-                    },
-                    enabled = !accountBusy,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Email, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Войти через Google (выбрать почту)", color = Color.White, fontWeight = FontWeight.Medium)
-                }
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("Почта Google или логин") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Мастер-пароль") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().focusRequester(passwordFocusRequester)
-                )
-                if (!accountError.isNullOrBlank()) {
-                    Text(accountError, color = Color(0xFFFF6B6B), fontSize = 12.sp)
-                }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Button(
-                        onClick = {
-                            if (isRegisterMode) onAccountRegister(username, password)
-                            else onAccountLogin(username, password)
-                        },
-                        enabled = !accountBusy && username.trim().length >= 3 && password.length >= 6,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.Black)
-                    ) {
-                        if (accountBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
-                        } else {
-                            Text(if (isRegisterMode) "Создать" else "Войти", fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { isRegisterMode = !isRegisterMode },
-                        enabled = !accountBusy
-                    ) {
-                        Text(if (isRegisterMode) "Уже есть" else "Регистрация", color = Color.White)
-                    }
-                }
-            } else {
-                // Bound speakers section
-                val isBound = currentDeviceId.isNotBlank() && accountState.devices.any { it.deviceId == currentDeviceId }
-                if (currentDeviceId.isNotBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(OledCardHigh)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(currentSpeakerName.ifBlank { "AtriStation" }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(
-                                if (isBound) "Привязана к аккаунту AtriOS" else "Не привязана к аккаунту",
-                                color = if (isBound) Color(0xFF4ADE80) else Color(0xFFA0A0B0),
-                                fontSize = 12.sp
-                            )
-                        }
-                        TextButton(
-                            onClick = { if (isBound) onUnbindSpeaker(currentDeviceId) else onBindCurrentSpeaker() },
-                            enabled = !accountBusy
-                        ) {
-                            Text(
-                                if (isBound) "Отвязать" else "Привязать",
-                                color = if (isBound) Color(0xFFFF6B6B) else palette.accent
-                            )
-                        }
-                    }
-                }
-                if (!accountError.isNullOrBlank()) {
-                    Text(accountError, color = Color(0xFFFF6B6B), fontSize = 12.sp)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val syncSpin = if (accountBusy) {
-                        val inf = rememberInfiniteTransition(label = "syncSpin")
-                        val rot by inf.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 360f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(900, easing = LinearEasing),
-                                repeatMode = RepeatMode.Restart
-                            ),
-                            label = "syncRot"
-                        )
-                        rot
-                    } else 0f
-                    OutlinedButton(
-                        onClick = onAccountSync,
-                        enabled = !accountBusy,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Sync,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .graphicsLayer { rotationZ = syncSpin }
-                        )
-                        Spacer(Modifier.width(6.dp))
+                    AtriIconBadge(
+                        icon = Icons.Rounded.VerifiedUser,
+                        tint = palette.accent,
+                        size = 40.dp,
+                        iconSize = 20.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        val idLabel = if (accountState.username.contains("@")) accountState.username else "@${accountState.username}"
                         Text(
-                            if (accountBusy) "Синхронизация..." else "Синхронизировать",
-                            color = Color.White,
+                            text = if (accountState.loggedIn) "AtriOS ID · $idLabel" else "Аккаунт AtriOS",
+                            color = TypeUI.TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (accountState.loggedIn) {
+                                "Защищённое облако"
+                            } else {
+                                "Шифрование на устройстве · сервер не видит токены"
+                            },
+                            color = TypeUI.TextSecondary,
                             fontSize = 13.sp
                         )
                     }
+                }
+
+                if (!accountState.loggedIn) {
                     OutlinedButton(
-                        onClick = onAccountLogout,
-                        enabled = !accountBusy
+                        onClick = {
+                            val intent = AccountManager.newChooseAccountIntent(
+                                null,
+                                null,
+                                arrayOf("com.google"),
+                                null,
+                                null,
+                                null,
+                                null
+                            )
+                            googleAccountLauncher.launch(intent)
+                        },
+                        enabled = !accountBusy,
+                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                        border = BorderStroke(1.dp, TypeUI.Hairline),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Выйти", color = Color(0xFFFF6B6B), fontSize = 13.sp)
+                        Icon(Icons.Rounded.Email, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Войти через Google (выбрать почту)", color = TypeUI.TextPrimary, fontWeight = FontWeight.Medium)
+                    }
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("Почта Google или логин") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Мастер-пароль") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().focusRequester(passwordFocusRequester)
+                    )
+                    if (!accountError.isNullOrBlank()) {
+                        Text(accountError, color = TypeUI.Destructive, fontSize = 12.sp)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (isRegisterMode) onAccountRegister(username, password)
+                                else onAccountLogin(username, password)
+                            },
+                            enabled = !accountBusy && username.trim().length >= 3 && password.length >= 6,
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accent,
+                                contentColor = palette.onAccent
+                            )
+                        ) {
+                            if (accountBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.onAccent
+                                )
+                            } else {
+                                Text(if (isRegisterMode) "Создать" else "Войти", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { isRegisterMode = !isRegisterMode },
+                            enabled = !accountBusy,
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            border = BorderStroke(1.dp, TypeUI.Hairline)
+                        ) {
+                            Text(if (isRegisterMode) "Уже есть" else "Регистрация", color = TypeUI.TextPrimary)
+                        }
+                    }
+                } else {
+                    // Bound speakers section
+                    val isBound = currentDeviceId.isNotBlank() && accountState.devices.any { it.deviceId == currentDeviceId }
+                    if (currentDeviceId.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = palette.cardHighBg,
+                            border = BorderStroke(1.dp, TypeUI.Hairline)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = currentSpeakerName.ifBlank { "AtriStation" },
+                                        color = TypeUI.TextPrimary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = if (isBound) "Привязана к аккаунту AtriOS" else "Не привязана к аккаунту",
+                                        color = if (isBound) Color(0xFF4ADE80) else TypeUI.TextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                AtriPillButton(
+                                    text = if (isBound) "Отвязать" else "Привязать",
+                                    accentColor = if (isBound) TypeUI.Destructive else palette.accent,
+                                    onClick = {
+                                        if (!accountBusy) {
+                                            if (isBound) onUnbindSpeaker(currentDeviceId) else onBindCurrentSpeaker()
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (!accountError.isNullOrBlank()) {
+                        Text(accountError, color = TypeUI.Destructive, fontSize = 12.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val syncSpin = if (accountBusy) {
+                            val inf = rememberInfiniteTransition(label = "syncSpin")
+                            val rot by inf.animateFloat(
+                                initialValue = 0f,
+                                targetValue = 360f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(900, easing = LinearEasing),
+                                    repeatMode = RepeatMode.Restart
+                                ),
+                                label = "syncRot"
+                            )
+                            rot
+                        } else 0f
+                        OutlinedButton(
+                            onClick = onAccountSync,
+                            enabled = !accountBusy,
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            border = BorderStroke(1.dp, TypeUI.Hairline),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Sync,
+                                contentDescription = null,
+                                tint = TypeUI.TextPrimary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer { rotationZ = syncSpin }
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (accountBusy) "Синхронизация..." else "Синхронизировать",
+                                color = TypeUI.TextPrimary,
+                                fontSize = 13.sp
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onAccountLogout,
+                            enabled = !accountBusy,
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            border = BorderStroke(1.dp, TypeUI.Destructive.copy(alpha = 0.35f))
+                        ) {
+                            Text("Выйти", color = TypeUI.Destructive, fontSize = 13.sp)
+                        }
                     }
                 }
             }
         }
 
         // 2. Active Music Integration: Yandex Music (Ynison Connect)
-        Text(
-            text = "МУЗЫКА И СЕРВИСЫ",
-            color = Color(0xFF8A8A9A),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 1.sp
+        AtriSectionTitle(
+            text = "Подключённые сервисы",
+            subtitle = "Музыкальные сервисы и синхронизация с колонкой"
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(OledCard)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        AtriSurfaceCard(
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(16.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFFFFCC00).copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color(0xFFFFCC00))
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Яндекс Музыка", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = if (ymStatus.loggedIn) {
-                            "Активна (${ymStatus.displayName.ifBlank { ymStatus.login }}) · AtriStation видна в ЯМ"
-                        } else {
-                            "После входа колонка сама появится в приложении ЯМ"
-                        },
-                        color = if (ymStatus.loggedIn) Color(0xFF4ADE80) else Color(0xFFA0A0B0),
-                        fontSize = 12.sp
-                    )
-                }
-            }
-
-            if (ymStatus.loggedIn) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(OledCardHigh)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    AtriIconBadge(
+                        icon = Icons.Rounded.MusicNote,
+                        tint = Color(0xFFFFCC00),
+                        containerColor = Color(0xFFFFCC00).copy(alpha = 0.16f),
+                        size = 40.dp,
+                        iconSize = 20.dp
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "Управление из приложения Яндекс Музыка",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
+                            text = "Яндекс Музыка",
+                            color = TypeUI.TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            if (ymStatus.ynisonEnabled) "Колонка видна в списке устройств" else "Отключено — колонка скрыта в ЯМ",
-                            color = Color(0xFFA0A0B0),
-                            fontSize = 11.sp
+                            text = if (ymStatus.loggedIn) {
+                                "Активна (${ymStatus.displayName.ifBlank { ymStatus.login }}) · AtriStation видна в ЯМ"
+                            } else {
+                                "После входа колонка появится в приложении ЯМ"
+                            },
+                            color = if (ymStatus.loggedIn) Color(0xFF4ADE80) else TypeUI.TextSecondary,
+                            fontSize = 13.sp
                         )
                     }
-                    Switch(
-                        checked = ymStatus.ynisonEnabled,
-                        onCheckedChange = { onToggleYnison(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = palette.onAccent,
-                            checkedTrackColor = palette.accent
+                    if (!ymStatus.loggedIn) {
+                        AtriPillButton(
+                            text = "Подключить",
+                            accentColor = Color(0xFFFFCC00),
+                            onClick = { showYmWebView = true }
                         )
-                    )
+                    }
                 }
-                OutlinedButton(
-                    onClick = onYandexLogout,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF6B6B))
-                ) {
-                    Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Отключить и убрать AtriStation из Яндекс Музыки")
-                }
-            } else {
-                Button(
-                    onClick = { showYmWebView = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFCC00), contentColor = Color.Black)
-                ) {
-                    Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Подключить Яндекс Музыку", fontWeight = FontWeight.SemiBold)
+
+                if (ymStatus.loggedIn) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = palette.cardHighBg,
+                        border = BorderStroke(1.dp, TypeUI.Hairline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Управление из приложения Яндекс Музыка",
+                                    color = TypeUI.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = if (ymStatus.ynisonEnabled) "Колонка видна в списке устройств" else "Отключено — колонка скрыта в ЯМ",
+                                    color = TypeUI.TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            AtriSwitch(
+                                checked = ymStatus.ynisonEnabled,
+                                onCheckedChange = { onToggleYnison(it) },
+                                accentColor = palette.accent
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onYandexLogout,
+                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                        border = BorderStroke(1.dp, TypeUI.Destructive.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TypeUI.Destructive)
+                    ) {
+                        Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Отключить и убрать AtriStation из Яндекс Музыки")
+                    }
                 }
             }
         }
@@ -411,19 +429,19 @@ private fun YandexOAuthDialog(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(OledBlack)
+                .background(MaterialTheme.colorScheme.background)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(OledCard)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Вход в Яндекс Музыку", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text("Вход в Яндекс Музыку", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color.White)
+                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = TypeUI.TextPrimary)
                 }
             }
             var webViewRef by remember { mutableStateOf<WebView?>(null) }
