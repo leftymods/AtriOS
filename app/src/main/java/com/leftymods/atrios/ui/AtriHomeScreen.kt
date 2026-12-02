@@ -3,12 +3,14 @@ package com.leftymods.atrios.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,7 +53,7 @@ fun AtriHomeScreen(
     onOpenVolume: () -> Unit,
     onOpenEq: () -> Unit,
     onOpenIntegrations: () -> Unit,
-    onOpenTimers: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onOpenTimers: () -> Unit,
     embeddedInSpeakerView: Boolean = false,
     isSpeakerConnected: Boolean = transportLabel.isNotBlank() && !transportLabel.equals("Не в сети", ignoreCase = true)
 ) {
@@ -66,73 +69,39 @@ fun AtriHomeScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .let { if (embeddedInSpeakerView) it else it.statusBarsPadding() }
-            .padding(
-                start = 20.dp,
-                end = 20.dp,
-                top = if (embeddedInSpeakerView) 4.dp else 10.dp,
-                bottom = 10.dp
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (embeddedInSpeakerView) {
-            // Compact music / account strip + Wave button (title & connection state live in parent top bar)
-            val embeddedStatusText = buildString {
-                if (ym.loggedIn) {
-                    append("Яндекс Музыка")
-                    if (isPlaying) append(" · Играет")
-                }
-                if (accountState.loggedIn) {
-                    if (isNotEmpty()) append(" · ")
-                    append(accountDisplay)
-                }
-            }
-            if (embeddedStatusText.isNotBlank() || ym.loggedIn) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+        // Huge Edge-to-Edge Hero GPU Blob — Living Atri Core & Audio Visualizer
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1.4f)
+                .heightIn(min = 250.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { onBlobTap() }
+        ) {
+            SingleLiquidBlobShaderAura(
+                isPlaying = isPlaying || isLoading,
+                palette = palette,
+                coverUrl = ym.coverUrl,
+                audioBass = ym.audioBass,
+                audioMid = ym.audioMid,
+                audioHigh = ym.audioHigh,
+                audioEnergy = ym.audioEnergy,
+                audioBeat = ym.audioBeat,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Standalone speaker title + online dot overlay (top-left)
+            if (!embeddedInSpeakerView) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 6.dp, start = 16.dp, end = 120.dp)
                 ) {
-                    if (embeddedStatusText.isNotBlank()) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (ym.loggedIn) Icons.Rounded.MusicNote else Icons.Rounded.Person,
-                                contentDescription = null,
-                                tint = if (ym.loggedIn) palette.accent else TypeUI.TextSecondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = embeddedStatusText,
-                                color = TypeUI.TextSecondary,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                    if (ym.loggedIn) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        WaveTriggerPill(
-                            palette = palette,
-                            onClick = { showWaveSheet = true }
-                        )
-                    }
-                }
-            }
-        } else {
-            // Standalone top status bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = speakerName.ifBlank { "AtriStation" },
                         color = TypeUI.TextPrimary,
@@ -171,253 +140,281 @@ fun AtriHomeScreen(
                         )
                     }
                 }
-                if (ym.loggedIn) {
-                    Spacer(modifier = Modifier.width(8.dp))
+            }
+
+            // Top-right floating Wave trigger pill
+            if (ym.loggedIn) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 16.dp)
+                ) {
                     WaveTriggerPill(
                         palette = palette,
                         onClick = { showWaveSheet = true }
                     )
                 }
             }
-        }
 
-        // Hero GPU Blob — Living Atri Core & Audio Visualizer
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .heightIn(min = 150.dp)
-                .clip(RoundedCornerShape(30.dp))
-                .clickable { onBlobTap() },
-            contentAlignment = Alignment.Center
-        ) {
-            SingleLiquidBlobShaderAura(
-                isPlaying = isPlaying || isLoading,
-                palette = palette,
-                coverUrl = ym.coverUrl,
-                audioBass = ym.audioBass,
-                audioMid = ym.audioMid,
-                audioHigh = ym.audioHigh,
-                audioEnergy = ym.audioEnergy,
-                audioBeat = ym.audioBeat,
-                modifier = Modifier.fillMaxSize()
-            )
+            // Center hero core indicator + state label + frosted caption pill
             Column(
+                modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
                         color = Color.White,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(34.dp)
+                        strokeWidth = 2.8.dp,
+                        modifier = Modifier.size(38.dp)
                     )
                 } else {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
+                        imageVector = when {
+                            isPlaying -> Icons.Rounded.GraphicEq
+                            ym.loggedIn -> Icons.Rounded.PlayArrow
+                            else -> Icons.Rounded.Mic
+                        },
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(42.dp)
                     )
                 }
+
                 Text(
                     text = when {
-                        isLoading -> "Загрузка..."
+                        isLoading -> "Загрузка…"
                         isPlaying -> "Играет"
-                        ym.loggedIn -> "Нажмите для Моей волны"
+                        ym.loggedIn -> "Моя волна"
                         else -> "Атри готова"
                     },
                     color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = if (isPlaying) "Тап — пауза" else "Управление музыкой на колонке",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 11.sp
-                )
+
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = Color(0x55000000)
+                ) {
+                    Text(
+                        text = if (isPlaying) "Нажмите для паузы" else "Нажмите для запуска",
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
 
-        // Now Playing status card — non-clickable container, bounded buttons + interactive seekable progress bar
-        if (hasTrack) {
-            var draggingFrac by remember(ym.trackId) { mutableStateOf<Float?>(null) }
-            val shownFrac = (draggingFrac ?: progressFrac).coerceIn(0f, 1f)
-            val shownPosMs = if (ym.durationMs > 0L) (shownFrac * ym.durationMs).toLong() else 0L
+        // Bottom Content: Flagship Player Card + 3-Column Quick Action Tiles
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Flagship Player Card
+            if (hasTrack) {
+                var draggingFrac by remember(ym.trackId) { mutableStateOf<Float?>(null) }
+                val shownFrac = (draggingFrac ?: progressFrac).coerceIn(0f, 1f)
+                val shownPosMs = if (ym.durationMs > 0L) (shownFrac * ym.durationMs).toLong() else 0L
 
-            AtriSurfaceCard(
-                shape = RoundedCornerShape(TypeUI.RadiusCard),
-                containerColor = palette.cardBg,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                AtriSurfaceCard(
+                    shape = RoundedCornerShape(24.dp),
+                    containerColor = palette.cardBg,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        AsyncCoverArt(
-                            url = ym.coverUrl,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.size(46.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = ym.title,
-                                color = TypeUI.TextPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = ym.artist.ifBlank { if (ym.loggedIn) "Яндекс Музыка" else "AtriStation" },
-                                color = TypeUI.TextSecondary,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        // Row 1: Track Info
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncCoverArt(
+                                url = ym.coverUrl,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.size(54.dp)
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = ym.title,
+                                    color = TypeUI.TextPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = ym.artist.ifBlank { if (ym.loggedIn) "Яндекс Музыка" else "AtriStation" },
+                                    color = TypeUI.TextSecondary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isPlaying) {
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        // Row 2: Seek Bar + Timestamps
+                        if (ym.durationMs > 0L) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Slider(
+                                    value = shownFrac,
+                                    onValueChange = { draggingFrac = it },
+                                    onValueChangeFinished = {
+                                        val target = draggingFrac
+                                        draggingFrac = null
+                                        if (target != null && ym.durationMs > 0L) {
+                                            onSeek((target.coerceIn(0f, 1f) * ym.durationMs).toLong())
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(22.dp),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = palette.accent,
+                                        activeTrackColor = palette.accent,
+                                        inactiveTrackColor = TypeUI.SwitchTrackOff
+                                    )
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = formatDurationMs(shownPosMs),
+                                        color = TypeUI.TextSecondary,
+                                        fontSize = 11.sp,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                    Text(
+                                        text = formatDurationMs(ym.durationMs),
+                                        color = TypeUI.TextSecondary,
+                                        fontSize = 11.sp,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                }
+                            }
+                        }
+
+                        // Row 3: Centered Transport Controls
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
                                 onClick = onPrev,
                                 enabled = ym.canPrev,
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
                             ) {
                                 Icon(
-                                    Icons.Rounded.SkipPrevious,
+                                    imageVector = Icons.Rounded.SkipPrevious,
                                     contentDescription = "Назад",
-                                    tint = if (ym.canPrev) TypeUI.TextPrimary else TypeUI.TextPrimary.copy(alpha = 0.25f)
+                                    tint = if (ym.canPrev) TypeUI.TextPrimary else TypeUI.TextPrimary.copy(alpha = 0.25f),
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
+
                             IconButton(
                                 onClick = onPlayPause,
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(52.dp)
                                     .clip(CircleShape)
                                     .background(palette.accent)
                             ) {
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = "Пуск/Пауза",
-                                    tint = palette.onAccent
+                                    tint = palette.onAccent,
+                                    modifier = Modifier.size(28.dp)
                                 )
                             }
+
                             IconButton(
                                 onClick = onNext,
                                 enabled = ym.canNext && !isLoading,
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
                             ) {
                                 Icon(
-                                    Icons.Rounded.SkipNext,
+                                    imageVector = Icons.Rounded.SkipNext,
                                     contentDescription = "Вперёд",
-                                    tint = if (ym.canNext && !isLoading) TypeUI.TextPrimary else TypeUI.TextPrimary.copy(alpha = 0.25f)
+                                    tint = if (ym.canNext && !isLoading) TypeUI.TextPrimary else TypeUI.TextPrimary.copy(alpha = 0.25f),
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
                         }
                     }
-
-                    if (ym.durationMs > 0L) {
-                        Slider(
-                            value = shownFrac,
-                            onValueChange = { draggingFrac = it },
-                            onValueChangeFinished = {
-                                val target = draggingFrac
-                                draggingFrac = null
-                                if (target != null && ym.durationMs > 0L) {
-                                    onSeek((target.coerceIn(0f, 1f) * ym.durationMs).toLong())
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(26.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = palette.accent,
-                                activeTrackColor = palette.accent,
-                                inactiveTrackColor = TypeUI.SwitchTrackOff
-                            )
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = formatDurationMs(shownPosMs),
-                                color = TypeUI.TextSecondary,
-                                fontSize = 11.sp
-                            )
-                            Text(
-                                text = formatDurationMs(ym.durationMs),
-                                color = TypeUI.TextSecondary,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
                 }
             }
-        }
 
-        // Quick Action Tiles
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            QuickTile(
-                icon = Icons.Rounded.VolumeUp,
-                title = "Громкость",
-                subtitle = "$volumePct%",
-                accent = palette.accent,
-                containerColor = palette.cardBg,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenVolume
-            )
-            QuickTile(
-                icon = Icons.Rounded.Equalizer,
-                title = "Эквалайзер",
-                subtitle = "5 полос",
-                accent = palette.accent,
-                containerColor = palette.cardBg,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenEq
-            )
+            // Sleek Compact 3-Column Quick Action Tiles
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickTile(
+                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                    title = "Громкость",
+                    subtitle = "$volumePct%",
+                    subtitleColor = palette.accent,
+                    subtitleWeight = FontWeight.Medium,
+                    accent = palette.accent,
+                    containerColor = palette.cardBg,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenVolume
+                )
+                QuickTile(
+                    icon = Icons.Rounded.Equalizer,
+                    title = "Эквалайзер",
+                    subtitle = "5 полос",
+                    subtitleColor = TypeUI.TextSecondary,
+                    accent = palette.accent,
+                    containerColor = palette.cardBg,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenEq
+                )
+                QuickTile(
+                    icon = Icons.Rounded.MusicNote,
+                    title = if (ym.loggedIn) "Волна" else "Музыка",
+                    subtitle = if (ym.loggedIn) "Настроить" else "Войти",
+                    subtitleColor = TypeUI.TextSecondary,
+                    accent = if (ym.loggedIn) Color(0xFF4ADE80) else palette.accent,
+                    containerColor = palette.cardBg,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (ym.loggedIn) showWaveSheet = true else onOpenIntegrations()
+                    }
+                )
+            }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            QuickTile(
-                icon = Icons.Rounded.MusicNote,
-                title = "Яндекс Музыка",
-                subtitle = if (ym.loggedIn) "Подключена" else "Настроить",
-                accent = if (ym.loggedIn) Color(0xFF4ADE80) else palette.accent,
-                containerColor = palette.cardBg,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenIntegrations
-            )
-            QuickTile(
-                icon = Icons.Rounded.Timer,
-                title = "Таймеры",
-                subtitle = "Будильники и таймеры",
-                accent = palette.accent,
-                containerColor = palette.cardBg,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenTimers
-            )
-        }
-
-        Spacer(Modifier.height(4.dp))
     }
 
     if (showWaveSheet) {
@@ -546,8 +543,8 @@ private fun WaveTriggerPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(TypeUI.RadiusPill),
-        color = palette.cardBg,
-        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.35f))
+        color = Color(0xAA1C1F2B),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
@@ -604,6 +601,8 @@ private fun QuickTile(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    subtitleColor: Color,
+    subtitleWeight: FontWeight = FontWeight.Normal,
     accent: Color,
     containerColor: Color,
     modifier: Modifier = Modifier,
@@ -612,35 +611,36 @@ private fun QuickTile(
     Surface(
         onClick = onClick,
         modifier = modifier,
-        shape = RoundedCornerShape(TypeUI.RadiusCard),
+        shape = RoundedCornerShape(20.dp),
         color = containerColor,
         border = BorderStroke(1.dp, TypeUI.Hairline)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             AtriIconBadge(
                 icon = icon,
                 tint = accent,
-                size = 36.dp,
-                iconSize = 19.dp
+                size = 34.dp,
+                iconSize = 18.dp
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,
                     color = TypeUI.TextPrimary,
-                    fontSize = 15.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
-                    color = TypeUI.TextSecondary,
-                    fontSize = 13.sp,
+                    color = subtitleColor,
+                    fontSize = 12.sp,
+                    fontWeight = subtitleWeight,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
