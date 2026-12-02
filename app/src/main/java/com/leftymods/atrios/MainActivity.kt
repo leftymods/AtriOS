@@ -145,6 +145,11 @@ class MainActivity : ComponentActivity() {
 private enum class AppTab(val label: String, val icon: ImageVector) {
     HOME("Мой дом", Icons.Rounded.Home),
     INTEGRATIONS("Сервисы", Icons.Rounded.Extension),
+    SETTINGS("Настройки", Icons.Rounded.Tune)
+}
+
+private enum class SpeakerTab(val label: String, val icon: ImageVector) {
+    CONTROL("Управление", Icons.Rounded.GraphicEq),
     TIMERS("Таймеры", Icons.Rounded.Timer),
     SETTINGS("Настройки", Icons.Rounded.Tune)
 }
@@ -376,7 +381,8 @@ fun AtriOSApp(
 
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
     var openedSpeakerMac by remember { mutableStateOf<String?>(null) }
-    var speakerSettingsPage by remember { mutableStateOf<SpeakerSettingsPage?>(null) }
+    var speakerTab by remember { mutableStateOf(SpeakerTab.CONTROL) }
+    var speakerSettingsPage by remember { mutableStateOf(SpeakerSettingsPage.ROOT) }
     var appSettingsPage by remember { mutableStateOf(AppSettingsPage.ROOT) }
     var showAddSpeakerSheet by remember { mutableStateOf(false) }
     var connectingMac by remember { mutableStateOf<String?>(null) }
@@ -815,7 +821,7 @@ fun AtriOSApp(
     // System Back gesture navigates cleanly inside the app instead of closing it!
     BackHandler(
         enabled = showAddSpeakerSheet || showVolumeSheet || showEqSheet ||
-            (selectedTab == AppTab.HOME && (speakerSettingsPage != null || openedSpeakerMac != null)) ||
+            (selectedTab == AppTab.HOME && openedSpeakerMac != null) ||
             (selectedTab == AppTab.SETTINGS && appSettingsPage != AppSettingsPage.ROOT) ||
             selectedTab != AppTab.HOME
     ) {
@@ -823,11 +829,19 @@ fun AtriOSApp(
             showAddSpeakerSheet -> showAddSpeakerSheet = false
             showEqSheet -> showEqSheet = false
             showVolumeSheet -> showVolumeSheet = false
-            selectedTab == AppTab.HOME -> {
-                val sp = speakerSettingsPage
+            selectedTab == AppTab.HOME && openedSpeakerMac != null -> {
                 when {
-                    sp != null -> speakerSettingsPage = sp.parent
-                    openedSpeakerMac != null -> openedSpeakerMac = null
+                    speakerTab == SpeakerTab.SETTINGS && speakerSettingsPage != SpeakerSettingsPage.ROOT -> {
+                        speakerSettingsPage = speakerSettingsPage.parent ?: SpeakerSettingsPage.ROOT
+                    }
+                    speakerTab != SpeakerTab.CONTROL -> {
+                        speakerTab = SpeakerTab.CONTROL
+                    }
+                    else -> {
+                        openedSpeakerMac = null
+                        speakerTab = SpeakerTab.CONTROL
+                        speakerSettingsPage = SpeakerSettingsPage.ROOT
+                    }
                 }
             }
             selectedTab == AppTab.SETTINGS && appSettingsPage != AppSettingsPage.ROOT -> {
@@ -1067,7 +1081,8 @@ fun AtriOSApp(
                                 onOpenBigPlayer = {
                                     selectedTab = AppTab.HOME
                                     openedSpeakerMac = connectedMac ?: "__active__"
-                                    speakerSettingsPage = null
+                                    speakerTab = SpeakerTab.CONTROL
+                                    speakerSettingsPage = SpeakerSettingsPage.ROOT
                                 },
                                 onLike = { dispatchYMusicControl("like") },
                                 onTogglePlay = {
@@ -1092,6 +1107,7 @@ fun AtriOSApp(
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
                             shadowElevation = 14.dp
                         ) {
+                            val inSpeakerView = selectedTab == AppTab.HOME && openedSpeakerMac != null
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1099,68 +1115,127 @@ fun AtriOSApp(
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                AppTab.entries.forEach { tab ->
-                                    val sel = selectedTab == tab
-                                    val activeBg by animateColorAsState(
-                                        if (sel) palette.accent.copy(alpha = 0.16f) else Color.Transparent,
-                                        tween(TypeUI.MotionFastMs),
-                                        label = "navBg"
-                                    )
-                                    val itemTint by animateColorAsState(
-                                        if (sel) palette.accent else TypeUI.TextSecondary,
-                                        tween(TypeUI.MotionFastMs),
-                                        label = "navTint"
-                                    )
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .padding(vertical = 6.dp)
-                                            .clip(RoundedCornerShape(22.dp))
-                                            .background(activeBg)
-                                            .clickable {
-                                                if (tab == AppTab.HOME && selectedTab == AppTab.HOME) {
-                                                    openedSpeakerMac = null
-                                                    speakerSettingsPage = null
-                                                }
-                                                selectedTab = tab
-                                                if (tab == AppTab.SETTINGS) appSettingsPage = AppSettingsPage.ROOT
-                                                when (tab) {
-                                                    AppTab.HOME -> if (connected) client.ymusicStatus()
-                                                    AppTab.INTEGRATIONS -> {
-                                                        if (connected) client.ymusicStatus()
-                                                        if (accountState.loggedIn) {
-                                                            scope.launch {
-                                                                withContext(Dispatchers.IO) { accountClient.syncVault() }
-                                                                    .onSuccess { accountState = it }
+                                if (inSpeakerView) {
+                                    SpeakerTab.entries.forEach { tab ->
+                                        val sel = speakerTab == tab
+                                        val activeBg by animateColorAsState(
+                                            if (sel) palette.accent.copy(alpha = 0.16f) else Color.Transparent,
+                                            tween(TypeUI.MotionFastMs),
+                                            label = "speakerNavBg"
+                                        )
+                                        val itemTint by animateColorAsState(
+                                            if (sel) palette.accent else TypeUI.TextSecondary,
+                                            tween(TypeUI.MotionFastMs),
+                                            label = "speakerNavTint"
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .padding(vertical = 6.dp)
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .background(activeBg)
+                                                .clickable {
+                                                    when (tab) {
+                                                        SpeakerTab.CONTROL -> {
+                                                            speakerTab = SpeakerTab.CONTROL
+                                                            if (connected) client.ymusicStatus()
+                                                        }
+                                                        SpeakerTab.TIMERS -> {
+                                                            speakerTab = SpeakerTab.TIMERS
+                                                            if (connected) {
+                                                                client.getTimers()
+                                                                client.getAlarms()
                                                             }
                                                         }
+                                                        SpeakerTab.SETTINGS -> {
+                                                            speakerTab = SpeakerTab.SETTINGS
+                                                            speakerSettingsPage = SpeakerSettingsPage.ROOT
+                                                            if (connected) client.otaStatus()
+                                                        }
                                                     }
-                                                    AppTab.TIMERS -> if (connected) {
-                                                        client.getTimers()
-                                                        client.getAlarms()
+                                                },
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = tab.icon,
+                                                contentDescription = tab.label,
+                                                tint = itemTint,
+                                                modifier = Modifier.size(if (sel) 23.dp else 21.dp)
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = tab.label,
+                                                color = itemTint,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    AppTab.entries.forEach { tab ->
+                                        val sel = selectedTab == tab
+                                        val activeBg by animateColorAsState(
+                                            if (sel) palette.accent.copy(alpha = 0.16f) else Color.Transparent,
+                                            tween(TypeUI.MotionFastMs),
+                                            label = "navBg"
+                                        )
+                                        val itemTint by animateColorAsState(
+                                            if (sel) palette.accent else TypeUI.TextSecondary,
+                                            tween(TypeUI.MotionFastMs),
+                                            label = "navTint"
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .padding(vertical = 6.dp)
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .background(activeBg)
+                                                .clickable {
+                                                    if (tab == AppTab.HOME && selectedTab == AppTab.HOME) {
+                                                        openedSpeakerMac = null
+                                                        speakerTab = SpeakerTab.CONTROL
+                                                        speakerSettingsPage = SpeakerSettingsPage.ROOT
                                                     }
-                                                    AppTab.SETTINGS -> Unit
-                                                }
-                                            },
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = tab.icon,
-                                            contentDescription = tab.label,
-                                            tint = itemTint,
-                                            modifier = Modifier.size(if (sel) 23.dp else 21.dp)
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = tab.label,
-                                            color = itemTint,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                                    selectedTab = tab
+                                                    if (tab == AppTab.SETTINGS) appSettingsPage = AppSettingsPage.ROOT
+                                                    when (tab) {
+                                                        AppTab.HOME -> if (connected) client.ymusicStatus()
+                                                        AppTab.INTEGRATIONS -> {
+                                                            if (connected) client.ymusicStatus()
+                                                            if (accountState.loggedIn) {
+                                                                scope.launch {
+                                                                    withContext(Dispatchers.IO) { accountClient.syncVault() }
+                                                                        .onSuccess { accountState = it }
+                                                                }
+                                                            }
+                                                        }
+                                                        AppTab.SETTINGS -> Unit
+                                                    }
+                                                },
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = tab.icon,
+                                                contentDescription = tab.label,
+                                                tint = itemTint,
+                                                modifier = Modifier.size(if (sel) 23.dp else 21.dp)
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = tab.label,
+                                                color = itemTint,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1215,7 +1290,8 @@ fun AtriOSApp(
                                     activeSpeakerTrack = status.ymusic.title,
                                     onOpenSpeaker = { speaker ->
                                         openedSpeakerMac = speaker.mac
-                                        speakerSettingsPage = null
+                                        speakerTab = SpeakerTab.CONTROL
+                                        speakerSettingsPage = SpeakerSettingsPage.ROOT
                                         val isThisConnected = connected && connectedMac.equals(speaker.mac, ignoreCase = true)
                                         if (!isThisConnected) {
                                             val dev = bondedDevices.firstOrNull { it.address.equals(speaker.mac, ignoreCase = true) }
@@ -1263,7 +1339,8 @@ fun AtriOSApp(
                                     },
                                     onOpenActiveSpeaker = {
                                         openedSpeakerMac = connectedMac ?: "__active__"
-                                        speakerSettingsPage = null
+                                        speakerTab = SpeakerTab.CONTROL
+                                        speakerSettingsPage = SpeakerSettingsPage.ROOT
                                     },
                                     onOpenAddSpeaker = {
                                         bondedRefreshSeq++
@@ -1287,228 +1364,282 @@ fun AtriOSApp(
                                     else -> "Яндекс Станция"
                                 }
 
-                                if (speakerSettingsPage == null) {
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .statusBarsPadding()
-                                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Surface(
-                                                onClick = {
-                                                    openedSpeakerMac = null
-                                                    speakerSettingsPage = null
-                                                },
-                                                shape = RoundedCornerShape(TypeUI.RadiusPill),
-                                                color = palette.cardBg,
-                                                border = BorderStroke(1.dp, TypeUI.Hairline)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                        contentDescription = "Мой дом",
-                                                        tint = TypeUI.TextPrimary,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Text(
-                                                        text = "Мой дом",
-                                                        color = TypeUI.TextPrimary,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = FontWeight.Medium
-                                                    )
-                                                }
-                                            }
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                Text(
-                                                    text = openedSpeakerTitle,
-                                                    color = TypeUI.TextPrimary,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    if (isOpenedSpeakerConnecting) {
-                                                        CircularProgressIndicator(
-                                                            modifier = Modifier.size(10.dp),
-                                                            strokeWidth = 1.5.dp,
-                                                            color = palette.accent
-                                                        )
-                                                    } else {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(6.dp)
-                                                                .clip(CircleShape)
-                                                                .background(
-                                                                    if (isOpenedSpeakerConnected) Color(0xFF4ADE80)
-                                                                    else TypeUI.Destructive.copy(alpha = 0.75f)
-                                                                )
-                                                        )
-                                                    }
-                                                    Text(
-                                                        text = when {
-                                                            isOpenedSpeakerConnected -> "В сети"
-                                                            isOpenedSpeakerConnecting -> "Подключение…"
-                                                            else -> "Не в сети"
-                                                        },
-                                                        color = TypeUI.TextSecondary,
-                                                        fontSize = 11.sp,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                            Surface(
-                                                onClick = { speakerSettingsPage = SpeakerSettingsPage.ROOT },
-                                                modifier = Modifier.size(36.dp),
-                                                shape = CircleShape,
-                                                color = palette.cardBg,
-                                                border = BorderStroke(1.dp, TypeUI.Hairline)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Settings,
-                                                        contentDescription = "Управление станцией",
-                                                        tint = TypeUI.TextPrimary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        if (!isOpenedSpeakerConnected && !isOpenedSpeakerConnecting) {
-                                            Box(
+                                when (speakerTab) {
+                                    SpeakerTab.CONTROL -> {
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                                                contentAlignment = Alignment.Center
+                                                    .statusBarsPadding()
+                                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Surface(
                                                     onClick = {
-                                                        val dev = bondedDevices.firstOrNull { it.address.equals(targetMac, ignoreCase = true) }
-                                                        if (dev != null) {
-                                                            connectingMac = dev.address
-                                                            autoConnectState = "trying"
-                                                            client.connect(dev)
-                                                        } else if (relayConfig.gatewayUrl.startsWith("https://") && relayConfig.deviceId.isNotBlank() && relayConfig.token.isNotBlank()) {
-                                                            connectingMac = null
-                                                            autoConnectState = "trying"
-                                                            client.disconnect(silent = true)
-                                                            client.connectRelay(relayConfig.gatewayUrl, relayConfig.deviceId, relayConfig.token)
-                                                        } else {
-                                                            bondedRefreshSeq++
-                                                            showAddSpeakerSheet = true
-                                                        }
+                                                        openedSpeakerMac = null
+                                                        speakerTab = SpeakerTab.CONTROL
+                                                        speakerSettingsPage = SpeakerSettingsPage.ROOT
                                                     },
                                                     shape = RoundedCornerShape(TypeUI.RadiusPill),
                                                     color = palette.cardBg,
-                                                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f))
+                                                    border = BorderStroke(1.dp, TypeUI.Hairline)
                                                 ) {
                                                     Row(
-                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                     ) {
                                                         Icon(
-                                                            imageVector = Icons.Rounded.Refresh,
-                                                            contentDescription = "Подключить",
-                                                            tint = palette.accent,
-                                                            modifier = Modifier.size(15.dp)
+                                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                            contentDescription = "Мой дом",
+                                                            tint = TypeUI.TextPrimary,
+                                                            modifier = Modifier.size(16.dp)
                                                         )
                                                         Text(
-                                                            text = "Подключить",
+                                                            text = "Мой дом",
                                                             color = TypeUI.TextPrimary,
                                                             fontSize = 13.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                            maxLines = 1
+                                                            fontWeight = FontWeight.Medium
                                                         )
                                                     }
                                                 }
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    Text(
+                                                        text = openedSpeakerTitle,
+                                                        color = TypeUI.TextPrimary,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        if (isOpenedSpeakerConnecting) {
+                                                            CircularProgressIndicator(
+                                                                modifier = Modifier.size(10.dp),
+                                                                strokeWidth = 1.5.dp,
+                                                                color = palette.accent
+                                                            )
+                                                        } else {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(6.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(
+                                                                        if (isOpenedSpeakerConnected) Color(0xFF4ADE80)
+                                                                        else TypeUI.Destructive.copy(alpha = 0.75f)
+                                                                    )
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = when {
+                                                                isOpenedSpeakerConnected -> "В сети"
+                                                                isOpenedSpeakerConnecting -> "Подключение…"
+                                                                else -> "Не в сети"
+                                                            },
+                                                            color = TypeUI.TextSecondary,
+                                                            fontSize = 11.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                if (!isOpenedSpeakerConnected && !isConnecting) {
+                                                    Surface(
+                                                        onClick = {
+                                                            val dev = bondedDevices.firstOrNull { it.address.equals(targetMac, ignoreCase = true) }
+                                                            if (dev != null) {
+                                                                connectingMac = dev.address
+                                                                autoConnectState = "trying"
+                                                                client.connect(dev)
+                                                            } else if (relayConfig.gatewayUrl.startsWith("https://") && relayConfig.deviceId.isNotBlank() && relayConfig.token.isNotBlank()) {
+                                                                connectingMac = null
+                                                                autoConnectState = "trying"
+                                                                client.disconnect(silent = true)
+                                                                client.connectRelay(relayConfig.gatewayUrl, relayConfig.deviceId, relayConfig.token)
+                                                            } else {
+                                                                bondedRefreshSeq++
+                                                                showAddSpeakerSheet = true
+                                                            }
+                                                        },
+                                                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                                        color = palette.cardBg,
+                                                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f))
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Refresh,
+                                                                contentDescription = "Подключить",
+                                                                tint = palette.accent,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Подключить",
+                                                                color = TypeUI.TextPrimary,
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        }
 
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .consumeWindowInsets(WindowInsets.statusBars)
-                                        ) {
-                                            Box(
+                                            OfflineGuardBox(
+                                                isOnline = isOpenedSpeakerConnected,
+                                                onOfflineTap = showOfflineSnackbar,
                                                 modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .alpha(if (isOpenedSpeakerConnected) 1f else 0.42f)
+                                                    .weight(1f)
+                                                    .consumeWindowInsets(WindowInsets.statusBars)
                                             ) {
                                                 AtriHomeScreen(
-                                                status = status,
-                                                speakerName = openedSpeakerTitle,
-                                                transportLabel = if (isOpenedSpeakerConnected) transportLabel else "Не в сети",
-                                                embeddedInSpeakerView = true,
-                                                isSpeakerConnected = isOpenedSpeakerConnected,
-                                                accountState = accountState,
-                                                palette = palette,
-                                                volumePct = sliderVol.roundToInt().coerceIn(0, 100),
-                                                progressFrac = homeProgress,
-                                                orbs = ymOrbs,
-                                                onBlobTap = {
-                                                    when {
-                                                        status.ymusic.state == "loading" -> client.ymusicStatus()
-                                                        status.ymusic.state == "playing" -> dispatchYMusicControl("pause")
-                                                        status.ymusic.title.isNotBlank() -> dispatchYMusicControl("play")
-                                                        status.ymusic.loggedIn -> dispatchYMusicPlay("wave", null)
-                                                        else -> selectedTab = AppTab.INTEGRATIONS
+                                                    status = status,
+                                                    speakerName = openedSpeakerTitle,
+                                                    transportLabel = if (isOpenedSpeakerConnected) transportLabel else "Не в сети",
+                                                    embeddedInSpeakerView = true,
+                                                    isSpeakerConnected = isOpenedSpeakerConnected,
+                                                    accountState = accountState,
+                                                    palette = palette,
+                                                    volumePct = sliderVol.roundToInt().coerceIn(0, 100),
+                                                    progressFrac = homeProgress,
+                                                    orbs = ymOrbs,
+                                                    onBlobTap = {
+                                                        when {
+                                                            status.ymusic.state == "loading" -> client.ymusicStatus()
+                                                            status.ymusic.state == "playing" -> dispatchYMusicControl("pause")
+                                                            status.ymusic.title.isNotBlank() -> dispatchYMusicControl("play")
+                                                            status.ymusic.loggedIn -> dispatchYMusicPlay("wave", null)
+                                                            else -> selectedTab = AppTab.INTEGRATIONS
+                                                        }
+                                                    },
+                                                    onPrev = { dispatchYMusicControl("prev") },
+                                                    onPlayPause = {
+                                                        dispatchYMusicControl(if (status.ymusic.state == "playing") "pause" else "play")
+                                                    },
+                                                    onNext = { dispatchYMusicControl("next") },
+                                                    onSeek = { targetMs ->
+                                                        val music = status.ymusic
+                                                        if (music.trackId.isNotBlank() && music.isActive) {
+                                                            val request = PendingMusicSeek(java.util.UUID.randomUUID().toString(), music.trackId, targetMs, music.seq)
+                                                            pendingSeek = request
+                                                            client.ymusicSeek(request.targetMs, request.trackId, request.id)
+                                                        }
+                                                    },
+                                                    onPlayWavePreset = { mode, query -> dispatchYMusicPlay(mode, query) },
+                                                    onOpenVolume = { showVolumeSheet = true },
+                                                    onOpenEq = { showEqSheet = true },
+                                                    onOpenIntegrations = { selectedTab = AppTab.INTEGRATIONS },
+                                                    onOpenTimers = {
+                                                        speakerTab = SpeakerTab.TIMERS
+                                                        if (isOpenedSpeakerConnected) {
+                                                            client.getTimers()
+                                                            client.getAlarms()
+                                                        }
                                                     }
-                                                },
-                                                onPrev = { dispatchYMusicControl("prev") },
-                                                onPlayPause = {
-                                                    dispatchYMusicControl(if (status.ymusic.state == "playing") "pause" else "play")
-                                                },
-                                                onNext = { dispatchYMusicControl("next") },
-                                                onSeek = { targetMs ->
-                                                    val music = status.ymusic
-                                                    if (music.trackId.isNotBlank() && music.isActive) {
-                                                        val request = PendingMusicSeek(java.util.UUID.randomUUID().toString(), music.trackId, targetMs, music.seq)
-                                                        pendingSeek = request
-                                                        client.ymusicSeek(request.targetMs, request.trackId, request.id)
-                                                    }
-                                                },
-                                                onPlayWavePreset = { mode, query -> dispatchYMusicPlay(mode, query) },
-                                                onOpenVolume = { showVolumeSheet = true },
-                                                onOpenEq = { showEqSheet = true },
-                                                onOpenIntegrations = { selectedTab = AppTab.INTEGRATIONS },
-                                                onOpenTimers = { selectedTab = AppTab.TIMERS }
-                                            )
-                                            }
-                                            if (!isOpenedSpeakerConnected) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .matchParentSize()
-                                                        .clickable(
-                                                            interactionSource = remember { MutableInteractionSource() },
-                                                            indication = null,
-                                                            onClick = showOfflineSnackbar
-                                                        )
                                                 )
                                             }
                                         }
                                     }
-                                } else {
-                                    AnimatedContent(
-                                        targetState = speakerSettingsPage!!,
+
+                                    SpeakerTab.TIMERS -> {
+                                        LazyColumn(
+                                            modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                            contentPadding = PaddingValues(top = 12.dp, bottom = 100.dp)
+                                        ) {
+                                            item {
+                                                AtriSheetHeader(
+                                                    title = "Таймеры",
+                                                    onBack = { speakerTab = SpeakerTab.CONTROL },
+                                                    trailing = if (isOpenedSpeakerConnected) {
+                                                        {
+                                                            AtriPillButton(
+                                                                text = "Обновить",
+                                                                accentColor = palette.accent,
+                                                                onClick = { client.getTimers(); client.getAlarms() }
+                                                            )
+                                                        }
+                                                    } else null
+                                                )
+                                            }
+                                            item {
+                                                OfflineGuardBox(
+                                                    isOnline = isOpenedSpeakerConnected,
+                                                    onOfflineTap = showOfflineSnackbar
+                                                ) {
+                                                    AtriSurfaceCard(
+                                                        containerColor = palette.cardBg,
+                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                        ) {
+                                                            AtriIconBadge(
+                                                                icon = Icons.Rounded.Timer,
+                                                                tint = palette.accent,
+                                                                size = 40.dp,
+                                                                iconSize = 20.dp
+                                                            )
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    "Таймеры и будильники",
+                                                                    color = TypeUI.TextPrimary,
+                                                                    fontSize = 15.sp,
+                                                                    fontWeight = FontWeight.SemiBold
+                                                                )
+                                                                Text(
+                                                                    "Активно таймеров: ${timers.size} · Будильников: ${alarms.size}",
+                                                                    color = TypeUI.TextSecondary,
+                                                                    fontSize = 13.sp
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            item {
+                                                OfflineGuardBox(
+                                                    isOnline = isOpenedSpeakerConnected,
+                                                    onOfflineTap = showOfflineSnackbar
+                                                ) {
+                                                    TimersAndAlarmsCard(
+                                                        timers = timers,
+                                                        alarms = alarms,
+                                                        onRefresh = { client.getTimers(); client.getAlarms() },
+                                                        onAddTimer = { secs ->
+                                                            val nowSec = System.currentTimeMillis() / 1000L
+                                                            val nextId = (timers.maxOfOrNull { it.id } ?: 0) + 1
+                                                            timers = timers + TimerItem(id = nextId, fireAt = nowSec + secs, totalSecs = secs, remainingSecs = secs)
+                                                            client.setTimer(secs)
+                                                        },
+                                                        onCancelTimer = { id ->
+                                                            timers = if (id == null) emptyList() else timers.filterNot { it.id == id }
+                                                            client.cancelTimers(id)
+                                                        },
+                                                        onAddAlarm = { h, m -> client.setAlarm(h, m) },
+                                                        onCancelAlarm = { id -> client.cancelAlarms(id) },
+                                                        showHeader = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    SpeakerTab.SETTINGS -> {
+                                        AnimatedContent(
+                                            targetState = speakerSettingsPage,
                                         transitionSpec = {
                                             val forward = targetState != initialState.parent
                                             val dir = if (forward) 1 else -1
@@ -1532,7 +1663,7 @@ fun AtriOSApp(
                                                 item {
                                                     AtriSheetHeader(
                                                         title = "Управление станцией",
-                                                        onBack = { speakerSettingsPage = null }
+                                                        onBack = { speakerTab = SpeakerTab.CONTROL }
                                                     )
                                                 }
                                                 item {
@@ -1693,7 +1824,8 @@ fun AtriOSApp(
                                                                     client.disconnect()
                                                                 }
                                                                 openedSpeakerMac = null
-                                                                speakerSettingsPage = null
+                                                                speakerTab = SpeakerTab.CONTROL
+                                                                speakerSettingsPage = SpeakerSettingsPage.ROOT
                                                             }
                                                         )
                                                     }
@@ -1706,7 +1838,7 @@ fun AtriOSApp(
                                                     ) {
                                                         AtriSheetHeader(
                                                             title = curPage.title,
-                                                            onBack = { speakerSettingsPage = curPage.parent }
+                                                            onBack = { speakerSettingsPage = curPage.parent ?: SpeakerSettingsPage.ROOT }
                                                         )
                                                         if (curPage != SpeakerSettingsPage.ASSISTANT && curPage != SpeakerSettingsPage.SOUND && curPage.subtitle.isNotBlank()) {
                                                             Text(
@@ -2311,6 +2443,7 @@ fun AtriOSApp(
                                                 }
                                             }
                                         }
+                                        }
                                     }
                                 }
                             }
@@ -2442,126 +2575,6 @@ fun AtriOSApp(
                                     client.setYnisonEnabled(enabled)
                                 }
                             )
-                        }
-
-                        AppTab.TIMERS -> {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
-                                contentPadding = PaddingValues(top = 14.dp, bottom = 100.dp)
-                            ) {
-                                item {
-                                    AtriSheetHeader(
-                                        title = "Таймеры",
-                                        trailing = if (connected) {
-                                            {
-                                                AtriPillButton(
-                                                    text = "Обновить",
-                                                    accentColor = palette.accent,
-                                                    onClick = { client.getTimers(); client.getAlarms() }
-                                                )
-                                            }
-                                        } else null
-                                    )
-                                }
-                                if (!connected) {
-                                    item {
-                                        AtriSurfaceCard(
-                                            containerColor = palette.cardBg,
-                                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp)
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                AtriIconBadge(
-                                                    icon = Icons.Rounded.Timer,
-                                                    tint = palette.accent,
-                                                    size = 48.dp,
-                                                    iconSize = 24.dp
-                                                )
-                                                Text(
-                                                    text = "Колонка не подключена",
-                                                    color = TypeUI.TextPrimary,
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                                Text(
-                                                    text = "Выберите или подключите колонку на вкладке «Мой дом», чтобы управлять таймерами и будильниками.",
-                                                    color = TypeUI.TextSecondary,
-                                                    fontSize = 13.sp,
-                                                    lineHeight = 18.sp,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                                Spacer(modifier = Modifier.height(2.dp))
-                                                AtriPillButton(
-                                                    text = "Выбрать колонку",
-                                                    accentColor = palette.accent,
-                                                    onClick = {
-                                                        selectedTab = AppTab.HOME
-                                                        openedSpeakerMac = null
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    item {
-                                        AtriSurfaceCard(
-                                            containerColor = palette.cardBg,
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                            ) {
-                                                AtriIconBadge(
-                                                    icon = Icons.Rounded.Timer,
-                                                    tint = palette.accent,
-                                                    size = 40.dp,
-                                                    iconSize = 20.dp
-                                                )
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        "Таймеры и будильники",
-                                                        color = TypeUI.TextPrimary,
-                                                        fontSize = 15.sp,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                    Text(
-                                                        "Активно таймеров: ${timers.size} · Будильников: ${alarms.size}",
-                                                        color = TypeUI.TextSecondary,
-                                                        fontSize = 13.sp
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    item {
-                                        TimersAndAlarmsCard(
-                                            timers = timers,
-                                            alarms = alarms,
-                                            onRefresh = { client.getTimers(); client.getAlarms() },
-                                            onAddTimer = { secs ->
-                                                val nowSec = System.currentTimeMillis() / 1000L
-                                                val nextId = (timers.maxOfOrNull { it.id } ?: 0) + 1
-                                                timers = timers + TimerItem(id = nextId, fireAt = nowSec + secs, totalSecs = secs, remainingSecs = secs)
-                                                client.setTimer(secs)
-                                            },
-                                            onCancelTimer = { id ->
-                                                timers = if (id == null) emptyList() else timers.filterNot { it.id == id }
-                                                client.cancelTimers(id)
-                                            },
-                                            onAddAlarm = { h, m -> client.setAlarm(h, m) },
-                                            onCancelAlarm = { id -> client.cancelAlarms(id) },
-                                            showHeader = false
-                                        )
-                                    }
-                                }
-                            }
                         }
 
                         AppTab.SETTINGS -> {
@@ -3001,7 +3014,8 @@ fun AtriOSApp(
                 onConnectDevice = { dev ->
                     connectingMac = dev.address
                     autoConnectState = "trying"
-                    speakerSettingsPage = null
+                    speakerTab = SpeakerTab.CONTROL
+                    speakerSettingsPage = SpeakerSettingsPage.ROOT
                     selectedTab = AppTab.HOME
                     client.connect(dev)
                 },
@@ -3009,7 +3023,8 @@ fun AtriOSApp(
                     savedSpeakers = storage.removeSpeaker(mac)
                     if (openedSpeakerMac.equals(mac, ignoreCase = true)) {
                         openedSpeakerMac = null
-                        speakerSettingsPage = null
+                        speakerTab = SpeakerTab.CONTROL
+                        speakerSettingsPage = SpeakerSettingsPage.ROOT
                     }
                 },
                 onConnectRelay = { cfg ->
@@ -3018,7 +3033,8 @@ fun AtriOSApp(
                     connectingMac = null
                     autoConnectState = "trying"
                     openedSpeakerMac = uniqueSavedSpeakers.firstOrNull()?.mac ?: "__active__"
-                    speakerSettingsPage = null
+                    speakerTab = SpeakerTab.CONTROL
+                    speakerSettingsPage = SpeakerSettingsPage.ROOT
                     selectedTab = AppTab.HOME
                     client.connectRelay(cfg.gatewayUrl, cfg.deviceId, cfg.token)
                 },
