@@ -1,4 +1,4 @@
-﻿package com.leftymods.atrios.ui.theme
+package com.leftymods.atrios.ui.theme
 
 import android.app.Activity
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,7 +39,8 @@ data class AppPalette(
     val cardBg: Color = Color(0xFF232530),
     val cardHighBg: Color = Color(0xFF2C2F3D),
     val borderCol: Color = Color(0xFF2E3140),
-    val isYandexOriginal: Boolean = false
+    val isYandexOriginal: Boolean = false,
+    val isOled: Boolean = false
 ) {
     companion object {
         val STATION_SLATE = AppPalette(
@@ -54,6 +55,20 @@ data class AppPalette(
             cardBg = Color(0xFF232530),
             cardHighBg = Color(0xFF2C2F3D),
             borderCol = Color(0xFF2E3140)
+        )
+        val OLED_PURE = AppPalette(
+            id = "oled_pure",
+            label = "OLED Чёрная",
+            accent = Color(0xFF7A5AF8),
+            onAccent = Color.White,
+            aura1 = Color(0xFF00E5FF),
+            aura2 = Color(0xFF7A5AF8),
+            aura3 = Color(0xFFFF2E7A),
+            surfaceBg = Color(0xFF09090C),
+            cardBg = Color(0xFF111116),
+            cardHighBg = Color(0xFF191920),
+            borderCol = Color(0xFF23232C),
+            isOled = true
         )
         val YANDEX_ORIGINAL = AppPalette(
             id = "yandex_original",
@@ -97,6 +112,7 @@ data class AppPalette(
 
         val entries: List<AppPalette> = listOf(
             STATION_SLATE,
+            OLED_PURE,
             YANDEX_ORIGINAL,
             YANDEX,
             CYAN,
@@ -151,13 +167,13 @@ fun AtriOSTheme(
         onSecondaryContainer = Color.White,
         tertiary = palette.aura2,
         onTertiary = Color.White,
-        background = if (isYm) OledBlack else TypeUI.SurfaceBackdrop,
+        background = if (palette.isOled || palette.isYandexOriginal) OledBlack else TypeUI.SurfaceBackdrop,
         onBackground = if (isYm) Color(0xFFE6E6E6) else TypeUI.TextPrimary,
         surface = palette.surfaceBg,
         onSurface = if (isYm) Color(0xFFE6E6E6) else TypeUI.TextPrimary,
         surfaceVariant = palette.cardBg,
         onSurfaceVariant = if (isYm) Color(0x80FFFFFF) else TypeUI.TextSecondary,
-        surfaceContainerLowest = if (isYm) OledBlack else TypeUI.SurfaceBackdrop,
+        surfaceContainerLowest = if (palette.isOled || isYm) OledBlack else Color(0xFF0E0F14),
         surfaceContainerLow = if (isYm) Color(0xFF18181C) else palette.cardBg,
         surfaceContainer = palette.surfaceBg,
         surfaceContainerHigh = if (isYm) Color(0xFF25252B) else palette.cardHighBg,
