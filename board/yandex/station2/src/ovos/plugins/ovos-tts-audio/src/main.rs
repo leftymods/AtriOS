@@ -266,26 +266,34 @@ impl TtsAudioPlugin {
                     }
                     let synth_ms = t0.elapsed().as_millis() as u64;
                     if !cancelled.load(Ordering::SeqCst) {
-                        match Command::new("/usr/bin/aplay")
-                            .args(["-q", "-t", "wav"])
-                            .stdin(Stdio::piped())
-                            .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .spawn()
-                        {
-                            Ok(mut child) => {
-                                let stdin_opt = child.stdin.take();
+                        let wav_path = "/tmp/atrios-tts-out.wav";
+                        let write_ok = std::fs::write(wav_path, &wav).is_ok();
+                        match if write_ok {
+                            Command::new("/usr/bin/aplay")
+                                .args(["-q", "-D", "default", wav_path])
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .spawn()
+                        } else {
+                            Err(std::io::Error::new(std::io::ErrorKind::Other, "failed to write wav"))
+                        } {
+                            Ok(child) => {
                                 {
                                     if let Ok(mut g) = active_child.lock() {
                                         *g = Some(child);
                                     }
                                 }
-                                if let Some(mut stdin) = stdin_opt {
-                                    let _ = stdin.write_all(&wav);
-                                }
-                                // Wait for playback completion unless killed by mycroft.stop
+                                let play_start = Instant::now();
+                                // Wait for playback completion unless killed by mycroft.stop or 25s safety cap
                                 loop {
-                                    if cancelled.load(Ordering::SeqCst) {
+                                    if cancelled.load(Ordering::SeqCst) || play_start.elapsed() > std::time::Duration::from_secs(25) {
+                                        if let Ok(mut g) = active_child.lock() {
+                                            if let Some(mut c) = g.take() {
+                                                let _ = c.kill();
+                                                let _ = c.wait();
+                                            }
+                                        }
                                         break;
                                     }
                                     let done = active_child

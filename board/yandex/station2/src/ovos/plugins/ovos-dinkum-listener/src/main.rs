@@ -794,8 +794,38 @@ fn spawn_audio_loop(
             let mut active_until: Option<Instant> = None;
             let mut recent_station_command: Option<(String, Instant)> = None;
             let mut capture_ready_sent = false;
+            let capture_started_at = Instant::now();
+            let _ = std::fs::remove_file("/var/run/atrios/assistant_button");
 
             loop {
+                if std::path::Path::new("/var/run/atrios/assistant_button").exists() {
+                    let _ = std::fs::remove_file("/var/run/atrios/assistant_button");
+                    let is_busy = tts_speaking.load(Ordering::Relaxed) || active_until.is_some() || speaking;
+                    if is_busy {
+                        info!("ovos-dinkum-listener: hardware button -> emergency stop");
+                        active_until = None;
+                        speaking = false;
+                        speech_hits = 0;
+                        silence_frames = 0;
+                        utt.clear();
+                        let _ = sender.emit(OvosMessage::stop());
+                        trigger_light(&["ring", "off"]);
+                        trigger_light(&["screen", "clock"]);
+                    } else {
+                        info!("ovos-dinkum-listener: hardware button -> summon assistant");
+                        active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
+                        let _ = sender.emit(OvosMessage::new(
+                            MSG_WAKEWORD,
+                            json!({"wake_word": custom_wake, "whisper": false, "source": "button"}),
+                        ));
+                        let _ = sender.emit(OvosMessage::new(
+                            MSG_RECORD_BEGIN,
+                            json!({"mode": "active", "spotter": "hardware_button"}),
+                        ));
+                        trigger_light(&["ring", "green", "6"]);
+                        trigger_light(&["screen", "eyes", "listening"]);
+                    }
+                }
                 if stop_requested.swap(false, Ordering::SeqCst) {
                     active_until = None;
                     speaking = false;
@@ -866,7 +896,12 @@ fn spawn_audio_loop(
                     ));
                     wake_spotter = None;
                 }
+                let in_boot_warmup = capture_started_at.elapsed() < Duration::from_secs(3);
                 for phrase in wake_hits {
+                    if in_boot_warmup {
+                        info!(%phrase, "ignoring wake hit during 3s startup warmup");
+                        continue;
+                    }
                     let phrase = normalize_ru(&phrase);
                     let requested = normalize_ru(&custom_wake);
                     if phrase.is_empty() || phrase != requested {
