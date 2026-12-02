@@ -19,7 +19,7 @@
       "label": "Только диагностика слова активации",
       "description": "Показывать зелёное кольцо при срабатывании OEM spotter, не запуская диалог.",
       "kind": "boolean",
-      "default": true
+      "default": false
     },
     {
       "key": "whisper_enabled",

@@ -686,7 +686,7 @@ fn spawn_audio_loop(
         let startup_diagnostic_only = startup_settings
             .get("wake_diagnostic_only")
             .and_then(|v| v.as_bool())
-            .unwrap_or(true);
+            .unwrap_or(false);
         let mut vosk = if startup_diagnostic_only {
             info!("wake diagnostic mode: Vosk STT is not loaded");
             None
@@ -722,7 +722,7 @@ fn spawn_audio_loop(
             let wake_diagnostic_only = settings
                 .get("wake_diagnostic_only")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(true);
+                .unwrap_or(false);
 
             let wake_model_dir = wake_spotter_model_dir(&custom_wake);
             let mut wake_spotter = match wake_model_dir {
