@@ -1684,33 +1684,49 @@ fun AtriOSApp(
                                             } else {
                                                 Color.White.copy(alpha = 0.14f)
                                             }
+                                            // Touch-absorbing dead zone across the top bar so stray taps around the back button never trigger My Wave
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .statusBarsPadding()
-                                                    .padding(horizontal = 16.dp, vertical = 10.dp)
                                                     .align(Alignment.TopCenter)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = {}
+                                                    )
+                                                    .statusBarsPadding()
+                                                    .padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 22.dp)
                                             ) {
-                                                Surface(
-                                                    onClick = {
-                                                        openedSpeakerMac = null
-                                                        speakerTab = SpeakerTab.CONTROL
-                                                        speakerSettingsPage = SpeakerSettingsPage.ROOT
-                                                    },
+                                                // Generous 54.dp invisible hit area around the 38.dp visual back circle
+                                                Box(
                                                     modifier = Modifier
-                                                        .size(38.dp)
-                                                        .align(Alignment.CenterStart),
-                                                    shape = CircleShape,
-                                                    color = glassBtnBg,
-                                                    border = BorderStroke(1.dp, glassBtnBorder)
+                                                        .size(54.dp)
+                                                        .align(Alignment.CenterStart)
+                                                        .clip(CircleShape)
+                                                        .clickable(
+                                                            interactionSource = remember { MutableInteractionSource() },
+                                                            indication = null
+                                                        ) {
+                                                            openedSpeakerMac = null
+                                                            speakerTab = SpeakerTab.CONTROL
+                                                            speakerSettingsPage = SpeakerSettingsPage.ROOT
+                                                        },
+                                                    contentAlignment = Alignment.Center
                                                 ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                            contentDescription = "Мой дом",
-                                                            tint = TypeUI.TextPrimary,
-                                                            modifier = Modifier.size(19.dp)
-                                                        )
+                                                    Surface(
+                                                        modifier = Modifier.size(38.dp),
+                                                        shape = CircleShape,
+                                                        color = glassBtnBg,
+                                                        border = BorderStroke(1.dp, glassBtnBorder)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                                contentDescription = "Мой дом",
+                                                                tint = TypeUI.TextPrimary,
+                                                                modifier = Modifier.size(19.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
 
