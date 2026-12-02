@@ -1,8 +1,14 @@
 package com.leftymods.atrios.ui
 
-import android.bluetooth.BluetoothDevice
-import androidx.compose.animation.AnimatedVisibility
+import android.bluetooth.BluetoothAdapter
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,7 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -21,39 +26,36 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.BluetoothSearching
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.leftymods.atrios.data.RelayConfig
+import com.leftymods.atrios.AtriBleScanner
+import com.leftymods.atrios.AtriNearbySpeaker
 import com.leftymods.atrios.model.SavedSpeaker
 import com.leftymods.atrios.ui.theme.AppPalette
 import com.leftymods.atrios.ui.theme.TypeUI
@@ -62,285 +64,326 @@ import com.leftymods.atrios.ui.theme.TypeUI
 @Composable
 fun AddSpeakerSheet(
     palette: AppPalette,
+    adapter: BluetoothAdapter?,
     hasBtPermissions: Boolean,
     savedSpeakers: List<SavedSpeaker>,
-    bondedDevices: List<BluetoothDevice>,
-    relayConfig: RelayConfig,
     isConnecting: Boolean,
     connStatusText: String,
     onRequestBtPermissions: () -> Unit,
-    onRefreshBonded: () -> Unit,
-    onConnectDevice: (BluetoothDevice) -> Unit,
+    onConnectDiscovered: (mac: String, modelName: String) -> Unit,
     onForgetSpeaker: (String) -> Unit,
-    onConnectRelay: (RelayConfig) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var relayExpanded by rememberSaveable {
-        mutableStateOf(relayConfig.deviceId.isNotBlank() || relayConfig.token.isNotBlank())
-    }
-    var gatewayUrl by remember(relayConfig.gatewayUrl) { mutableStateOf(relayConfig.gatewayUrl) }
-    var deviceId by remember(relayConfig.deviceId) { mutableStateOf(relayConfig.deviceId) }
-    var token by remember(relayConfig.token) { mutableStateOf(relayConfig.token) }
-    var tokenVisible by remember { mutableStateOf(false) }
+    var nearbySpeakers by remember { mutableStateOf<List<AtriNearbySpeaker>>(emptyList()) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    var scanEpoch by remember { mutableIntStateOf(0) }
 
-    val textFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = palette.accent,
-        unfocusedBorderColor = TypeUI.Hairline,
-        focusedLabelColor = palette.accent,
-        unfocusedLabelColor = TypeUI.TextSecondary,
-        focusedTextColor = TypeUI.TextPrimary,
-        unfocusedTextColor = TypeUI.TextPrimary,
-        cursorColor = palette.accent,
-        focusedContainerColor = palette.cardHighBg,
-        unfocusedContainerColor = palette.cardHighBg
+    DisposableEffect(hasBtPermissions, scanEpoch, adapter) {
+        if (!hasBtPermissions) {
+            nearbySpeakers = emptyList()
+            scanError = null
+            onDispose { }
+        } else {
+            scanError = null
+            val bleScanner = AtriBleScanner(
+                adapter = adapter,
+                onDevicesChanged = { list -> nearbySpeakers = list },
+                onScanError = { err -> scanError = err }
+            )
+            bleScanner.start()
+            onDispose { bleScanner.stop() }
+        }
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "bleRadarPulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.24f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1350, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseScale"
+    )
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.34f,
+        targetValue = 0.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1350, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseAlpha"
     )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = palette.surfaceBg,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        dragHandle = null
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .navigationBarsPadding(),
+                .padding(horizontal = 18.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                AtriSectionTitle(
-                    text = "Добавить колонку",
-                    subtitle = "Выберите устройство по Bluetooth или подключитесь через интернет",
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    onClick = onRefreshBonded,
-                    modifier = Modifier.size(38.dp),
-                    shape = CircleShape,
-                    color = palette.cardBg,
-                    border = BorderStroke(1.dp, TypeUI.Hairline)
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Добавить колонку",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Первичная настройка по скрытому сигналу рядом",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                if (hasBtPermissions) {
+                    IconButton(onClick = { scanEpoch++ }) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Обновить устройства",
-                            tint = TypeUI.TextPrimary,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-            }
-
-            if (isConnecting) {
-                AtriSurfaceCard(
-                    containerColor = palette.cardHighBg,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = palette.accent
-                        )
-                        Text(
-                            text = connStatusText.ifBlank { "Подключение..." },
-                            color = TypeUI.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
+                            contentDescription = "Повторить поиск",
+                            tint = palette.accent
                         )
                     }
                 }
             }
 
             if (!hasBtPermissions) {
-                AtriSurfaceCard(
-                    containerColor = palette.cardBg,
-                    contentPadding = PaddingValues(16.dp)
-                ) {
+                AtriSurfaceCard(containerColor = palette.cardBg) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            AtriIconBadge(
-                                icon = Icons.Rounded.Bluetooth,
-                                tint = palette.accent,
-                                size = 40.dp,
-                                iconSize = 20.dp
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Доступ к Bluetooth",
-                                    color = TypeUI.TextPrimary,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Разрешите доступ к ближайшим устройствам, чтобы находить и подключать сопряжённые колонки.",
-                                    color = TypeUI.TextSecondary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp
-                                )
-                            }
-                        }
+                        Text(
+                            text = "Нужен доступ к поиску устройств рядом",
+                            color = TypeUI.TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = "Приложение использует скрытый BLE-маяк колонки (без отображения в системном списке Bluetooth).",
+                            color = TypeUI.TextSecondary,
+                            fontSize = 13.sp
+                        )
                         AtriPillButton(
-                            text = "Разрешить",
+                            text = "Разрешить поиск",
                             accentColor = palette.accent,
                             onClick = onRequestBtPermissions
                         )
                     }
                 }
             } else {
-                DevicePickerSection(
-                    savedSpeakers = savedSpeakers,
-                    bondedDevices = bondedDevices,
-                    onConnect = { device ->
-                        onConnectDevice(device)
-                        onDismiss()
-                    },
-                    onForgetSaved = onForgetSpeaker
-                )
-            }
-
-            AtriSurfaceCard(
-                containerColor = palette.cardBg,
-                contentPadding = PaddingValues(16.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                // Active radar status card
+                AtriSurfaceCard(containerColor = palette.cardBg) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { relayExpanded = !relayExpanded },
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        AtriIconBadge(
-                            icon = Icons.Rounded.Cloud,
-                            tint = palette.accent,
-                            size = 38.dp,
-                            iconSize = 20.dp
-                        )
+                        Box(
+                            modifier = Modifier.size(46.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .graphicsLayer {
+                                        scaleX = pulseScale
+                                        scaleY = pulseScale
+                                    }
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = pulseAlpha))
+                            )
+                            Surface(
+                                modifier = Modifier.size(34.dp),
+                                shape = CircleShape,
+                                color = palette.accent.copy(alpha = 0.20f)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (isConnecting) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = palette.accent
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Sensors,
+                                            contentDescription = null,
+                                            tint = palette.accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Подключение через интернет (Relay)",
-                                color = TypeUI.TextPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold
+                                text = when {
+                                    isConnecting -> connStatusText.ifBlank { "Подключение к колонке…" }
+                                    scanError != null -> scanError!!
+                                    nearbySpeakers.isNotEmpty() -> "Найдено рядом: ${nearbySpeakers.size}"
+                                    else -> "Ищем AtriStation рядом…"
+                                },
+                                color = if (scanError != null) TypeUI.Destructive else TypeUI.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
                             )
                             Text(
-                                text = "Управление колонкой вне зоны Bluetooth",
+                                text = "Колонка подаёт скрытый сигнал автоматически — поднесите телефон ближе.",
                                 color = TypeUI.TextSecondary,
                                 fontSize = 12.sp
                             )
                         }
-                        Icon(
-                            imageVector = if (relayExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (relayExpanded) "Свернуть" else "Развернуть",
-                            tint = TypeUI.TextSecondary,
-                            modifier = Modifier.size(22.dp)
-                        )
                     }
+                }
 
-                    AnimatedVisibility(visible = relayExpanded) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = gatewayUrl,
-                                onValueChange = { gatewayUrl = it },
-                                label = { Text("URL шлюза") },
-                                placeholder = { Text("https://ai.leftymods.tech") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = textFieldColors,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = deviceId,
-                                onValueChange = { deviceId = it },
-                                label = { Text("Device ID") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = textFieldColors,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = token,
-                                onValueChange = { token = it },
-                                label = { Text("Токен") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = textFieldColors,
-                                visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    IconButton(onClick = { tokenVisible = !tokenVisible }) {
-                                        Icon(
-                                            imageVector = if (tokenVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = if (tokenVisible) "Скрыть токен" else "Показать токен",
-                                            tint = TypeUI.TextSecondary
+                // Discovered AtriOS speakers via stealth BLE beacon
+                if (nearbySpeakers.isNotEmpty()) {
+                    AtriSectionTitle(text = "Обнаружены рядом")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        nearbySpeakers.forEach { spk ->
+                            val signalLabel = when {
+                                spk.rssi >= -62 -> "Отличный сигнал"
+                                spk.rssi >= -76 -> "Хороший сигнал"
+                                else -> "Слабый сигнал"
+                            }
+                            AtriSurfaceCard(
+                                containerColor = palette.cardBg,
+                                contentPadding = PaddingValues(14.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !isConnecting) {
+                                            onConnectDiscovered(spk.mac, spk.modelName)
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    AtriIconBadge(
+                                        icon = Icons.Rounded.Speaker,
+                                        tint = palette.accent,
+                                        size = 42.dp,
+                                        iconSize = 20.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = spk.modelName,
+                                            color = TypeUI.TextPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "$signalLabel (${spk.rssi} дБм) • ${spk.mac.takeLast(8)}",
+                                            color = TypeUI.TextSecondary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            val canConnectRelay = gatewayUrl.trim().isNotEmpty() &&
-                                deviceId.trim().isNotEmpty() &&
-                                token.trim().isNotEmpty()
-                            Button(
-                                onClick = {
-                                    val cfg = RelayConfig(
-                                        gatewayUrl = gatewayUrl.trim(),
-                                        deviceId = deviceId.trim(),
-                                        token = token.trim()
+                                    AtriPillButton(
+                                        text = if (isConnecting) "…" else "Настроить",
+                                        accentColor = palette.accent,
+                                        onClick = {
+                                            if (!isConnecting) onConnectDiscovered(spk.mac, spk.modelName)
+                                        }
                                     )
-                                    onConnectRelay(cfg)
-                                    onDismiss()
-                                },
-                                enabled = canConnectRelay,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(46.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.accent,
-                                    contentColor = palette.onAccent,
-                                    disabledContainerColor = palette.accent.copy(alpha = 0.25f),
-                                    disabledContentColor = TypeUI.TextSecondary
-                                )
+                                }
+                            }
+                        }
+                    }
+                } else if (scanError == null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(TypeUI.RadiusCard),
+                        color = palette.cardBg.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, TypeUI.Hairline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BluetoothSearching,
+                                contentDescription = null,
+                                tint = TypeUI.TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Включите колонку в розетку — она появится здесь автоматически, не отображаясь в обычных настройках Bluetooth.",
+                                color = TypeUI.TextSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (savedSpeakers.isNotEmpty()) {
+                AtriSectionTitle(
+                    text = "Уже в доме",
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    savedSpeakers.forEach { spk ->
+                        AtriSurfaceCard(
+                            containerColor = palette.cardBg,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "Подключиться",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                AtriIconBadge(
+                                    icon = Icons.Rounded.Speaker,
+                                    tint = palette.accent,
+                                    size = 36.dp,
+                                    iconSize = 18.dp
                                 )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = spk.name.ifBlank { spk.model.ifBlank { "AtriStation" } },
+                                        color = TypeUI.TextPrimary,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = spk.mac,
+                                        color = TypeUI.TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                IconButton(onClick = { onForgetSpeaker(spk.mac) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Удалить",
+                                        tint = Color(0xFFEF6565)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(Modifier.height(6.dp))
         }
     }
 }

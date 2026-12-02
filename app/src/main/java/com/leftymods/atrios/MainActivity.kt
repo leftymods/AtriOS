@@ -357,8 +357,13 @@ fun AtriOSApp(
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+                    PackageManager.PERMISSION_GRANTED &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) ==
                     PackageManager.PERMISSION_GRANTED
-            } else true
+            } else {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
         )
     }
     val permLauncher = rememberLauncherForActivityResult(
@@ -1504,7 +1509,7 @@ fun AtriOSApp(
                                         speakerSettingsPage = SpeakerSettingsPage.ROOT
                                         val isThisConnected = connected && connectedMac.equals(speaker.mac, ignoreCase = true)
                                         if (!isThisConnected) {
-                                            val dev = bondedDevices.firstOrNull { it.address.equals(speaker.mac, ignoreCase = true) }
+                                            val dev = if (BluetoothAdapter.checkBluetoothAddress(speaker.mac.uppercase())) runCatching { adapter?.getRemoteDevice(speaker.mac.uppercase()) }.getOrNull() else null
                                             val hasRelayCfg = relayConfig.gatewayUrl.startsWith("https://") && relayConfig.deviceId.isNotBlank() && relayConfig.token.isNotBlank()
                                             if (dev != null) {
                                                 connectingMac = dev.address
@@ -1530,7 +1535,7 @@ fun AtriOSApp(
                                             connectingMac = null
                                             client.disconnect()
                                         } else {
-                                            val dev = bondedDevices.firstOrNull { it.address.equals(speaker.mac, ignoreCase = true) }
+                                            val dev = if (BluetoothAdapter.checkBluetoothAddress(speaker.mac.uppercase())) runCatching { adapter?.getRemoteDevice(speaker.mac.uppercase()) }.getOrNull() else null
                                             val hasRelayCfg = relayConfig.gatewayUrl.startsWith("https://") && relayConfig.deviceId.isNotBlank() && relayConfig.token.isNotBlank()
                                             if (dev != null) {
                                                 connectingMac = dev.address
@@ -1761,7 +1766,7 @@ fun AtriOSApp(
                                                 if (!isOpenedSpeakerConnected && !isConnecting) {
                                                     Surface(
                                                         onClick = {
-                                                            val dev = bondedDevices.firstOrNull { it.address.equals(targetMac, ignoreCase = true) }
+                                                            val dev = if (BluetoothAdapter.checkBluetoothAddress(targetMac.uppercase())) runCatching { adapter?.getRemoteDevice(targetMac.uppercase()) }.getOrNull() else null
                                                             if (dev != null) {
                                                                 connectingMac = dev.address
                                                                 autoConnectState = "trying"
@@ -3171,10 +3176,9 @@ fun AtriOSApp(
         if (showAddSpeakerSheet) {
             AddSpeakerSheet(
                 palette = palette,
+                adapter = adapter,
                 hasBtPermissions = hasPerms,
                 savedSpeakers = uniqueSavedSpeakers,
-                bondedDevices = bondedDevices,
-                relayConfig = relayConfig,
                 isConnecting = isConnecting,
                 connStatusText = connText,
                 onRequestBtPermissions = {
@@ -3185,16 +3189,24 @@ fun AtriOSApp(
                                 Manifest.permission.BLUETOOTH_SCAN
                             )
                         )
+                    } else {
+                        permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
                     }
                 },
-                onRefreshBonded = { bondedRefreshSeq++ },
-                onConnectDevice = { dev ->
-                    connectingMac = dev.address
-                    autoConnectState = "trying"
-                    speakerTab = SpeakerTab.CONTROL
-                    speakerSettingsPage = SpeakerSettingsPage.ROOT
-                    selectedTab = AppTab.HOME
-                    client.connect(dev)
+                onConnectDiscovered = { mac, _ ->
+                    val dev = runCatching { adapter?.getRemoteDevice(mac) }.getOrNull()
+                    if (dev != null) {
+                        connectingMac = dev.address
+                        autoConnectState = "trying"
+                        speakerTab = SpeakerTab.CONTROL
+                        speakerSettingsPage = SpeakerSettingsPage.ROOT
+                        selectedTab = AppTab.HOME
+                        client.connect(dev)
+                    } else {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Не удалось подключиться к $mac по Bluetooth")
+                        }
+                    }
                 },
                 onForgetSpeaker = { mac ->
                     savedSpeakers = storage.removeSpeaker(mac)
@@ -3203,17 +3215,6 @@ fun AtriOSApp(
                         speakerTab = SpeakerTab.CONTROL
                         speakerSettingsPage = SpeakerSettingsPage.ROOT
                     }
-                },
-                onConnectRelay = { cfg ->
-                    relayConfig = cfg
-                    storage.saveRelayConfig(cfg)
-                    connectingMac = null
-                    autoConnectState = "trying"
-                    openedSpeakerMac = uniqueSavedSpeakers.firstOrNull()?.mac ?: "__active__"
-                    speakerTab = SpeakerTab.CONTROL
-                    speakerSettingsPage = SpeakerSettingsPage.ROOT
-                    selectedTab = AppTab.HOME
-                    client.connectRelay(cfg.gatewayUrl, cfg.deviceId, cfg.token)
                 },
                 onDismiss = { showAddSpeakerSheet = false }
             )
