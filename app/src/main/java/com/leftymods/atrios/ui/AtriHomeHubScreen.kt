@@ -1,6 +1,7 @@
 package com.leftymods.atrios.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,8 +81,9 @@ fun AtriHomeHubScreen(
 
     val headerSubtitle = when {
         connectedMac != null -> "Подключена: ${activeSpeakerName.ifBlank { "Яндекс Станция" }}"
-        dedupedSpeakers.isEmpty() -> "Добавьте первую колонку"
-        else -> "${dedupedSpeakers.size} устр."
+        isConnecting -> "Ищем колонку…"
+        dedupedSpeakers.isNotEmpty() -> "Выберите колонку для управления"
+        else -> "Нажмите +, чтобы добавить колонку"
     }
 
     LazyColumn(
@@ -105,14 +109,27 @@ fun AtriHomeHubScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = headerSubtitle,
-                        color = TypeUI.TextSecondary,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (connectedMac != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF4ADE80))
+                            )
+                        }
+                        Text(
+                            text = headerSubtitle,
+                            color = if (connectedMac != null) TypeUI.TextPrimary.copy(alpha = 0.85f) else TypeUI.TextSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 HomeHeaderIconButton(
                     icon = Icons.Rounded.Add,
@@ -197,11 +214,9 @@ fun AtriHomeHubScreen(
 
                                 val statusText = when {
                                     isOnline && activeSpeakerPlaying -> "Играет • $activeSpeakerVolume%"
-                                    isOnline ->
-                                        if (activeSpeakerRoom.isNotBlank()) "$activeSpeakerRoom • В сети"
-                                        else "В сети • $activeSpeakerVolume%"
-                                    isConnectingThis -> "Подключение..."
-                                    else -> "Не в сети"
+                                    isOnline -> "В сети • $activeSpeakerVolume%"
+                                    isConnectingThis -> "Ищем колонку…"
+                                    else -> "Нажмите, чтобы подключить"
                                 }
 
                                 HomeSpeakerCard(
@@ -219,7 +234,6 @@ fun AtriHomeHubScreen(
                             HomeDeviceSlot.ActiveVirtual -> {
                                 val statusText = when {
                                     activeSpeakerPlaying -> "Играет • $activeSpeakerVolume%"
-                                    activeSpeakerRoom.isNotBlank() -> "$activeSpeakerRoom • В сети"
                                     else -> "В сети • $activeSpeakerVolume%"
                                 }
                                 HomeSpeakerCard(
@@ -285,18 +299,18 @@ private fun HomeSpeakerCard(
 ) {
     Surface(
         onClick = onCardClick,
-        modifier = modifier.height(152.dp),
-        shape = RoundedCornerShape(20.dp),
+        modifier = modifier.height(160.dp),
+        shape = RoundedCornerShape(22.dp),
         color = if (isOnline) palette.cardHighBg else palette.cardBg,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isOnline) palette.accent.copy(alpha = 0.45f) else TypeUI.Hairline
+            color = if (isOnline) palette.accent.copy(alpha = 0.5f) else TypeUI.Hairline
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -313,7 +327,7 @@ private fun HomeSpeakerCard(
                 when {
                     isConnectingThis -> {
                         Surface(
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(36.dp),
                             shape = CircleShape,
                             color = palette.accent.copy(alpha = 0.14f)
                         ) {
@@ -333,7 +347,7 @@ private fun HomeSpeakerCard(
                     isOnline -> {
                         Surface(
                             onClick = onActionClick,
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(36.dp),
                             shape = CircleShape,
                             color = palette.accent.copy(alpha = 0.18f)
                         ) {
@@ -354,9 +368,10 @@ private fun HomeSpeakerCard(
                     else -> {
                         Surface(
                             onClick = onActionClick,
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(36.dp),
                             shape = CircleShape,
-                            color = TypeUI.Destructive.copy(alpha = 0.14f)
+                            color = palette.cardHighBg,
+                            border = BorderStroke(1.dp, TypeUI.Hairline)
                         ) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -365,7 +380,7 @@ private fun HomeSpeakerCard(
                                 Icon(
                                     imageVector = Icons.Rounded.BluetoothSearching,
                                     contentDescription = "Подключить колонку",
-                                    tint = TypeUI.Destructive,
+                                    tint = palette.accent,
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
@@ -374,7 +389,7 @@ private fun HomeSpeakerCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
                     text = title,
                     color = TypeUI.TextPrimary,
@@ -384,13 +399,27 @@ private fun HomeSpeakerCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = statusText,
-                    color = if (isOnline) palette.accent else TypeUI.TextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isOnline) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF4ADE80))
+                        )
+                    }
+                    Text(
+                        text = statusText,
+                        color = if (isOnline) TypeUI.TextPrimary.copy(alpha = 0.88f) else TypeUI.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = if (isOnline) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

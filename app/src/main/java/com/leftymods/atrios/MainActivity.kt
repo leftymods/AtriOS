@@ -333,7 +333,7 @@ fun AtriOSApp(
 
     var connected by remember { mutableStateOf(false) }
     var activeDevice by remember { mutableStateOf<BluetoothDevice?>(null) }
-    var connText by remember { mutableStateOf("Подключение к колонке...") }
+    var connText by remember { mutableStateOf("Ищем колонку…") }
     var autoConnectState by remember { mutableStateOf("trying") }
     var autoAttemptSeq by remember { mutableIntStateOf(0) }
     var btUnavailableThisSession by remember { mutableStateOf(false) }
@@ -934,24 +934,53 @@ fun AtriOSApp(
                         state = dismissState,
                         backgroundContent = {},
                         content = {
-                            Snackbar(
-                                containerColor = Color(0xFF2B121A),
-                                contentColor = Color(0xFFFFD6DC),
-                                shape = RoundedCornerShape(14.dp),
-                                dismissAction = {
-                                    IconButton(onClick = { data.dismiss() }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color(0xFFFFD6DC), modifier = Modifier.size(18.dp))
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF281A20),
+                                border = BorderStroke(1.dp, Color(0x44EF6565)),
+                                shadowElevation = 10.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Info,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFFB4BE),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = data.visuals.message,
+                                        color = Color(0xFFFFF2F4),
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { data.dismiss() },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Закрыть",
+                                            tint = Color(0xFFFFB4BE),
+                                            modifier = Modifier.size(17.dp)
+                                        )
                                     }
                                 }
-                            ) {
-                                Text(data.visuals.message, color = Color(0xFFFFD6DC), fontSize = 13.sp)
                             }
                         }
                     )
                 }
             },
             bottomBar = {
-                val navBarBg = if (palette.isYandexOriginal) Color(0xEE121214) else Color(0xF2171820)
                 val showMiniPlayer = connected && status.ymusic.title.isNotBlank() &&
                     (selectedTab != AppTab.HOME || openedSpeakerMac == null)
                 val miniProgress = if (status.ymusic.durationMs > 0L) {
@@ -965,7 +994,7 @@ fun AtriOSApp(
                         enter = slideInVertically { it / 2 } + fadeIn(tween(180)),
                         exit = slideOutVertically { it / 2 } + fadeOut(tween(140))
                     ) {
-                        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                             MiniPlayerCard(
                                 title = status.ymusic.title,
                                 artist = status.ymusic.artist,
@@ -987,24 +1016,33 @@ fun AtriOSApp(
                             )
                         }
                     }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = navBarBg
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            HorizontalDivider(thickness = 1.dp, color = TypeUI.Hairline)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp),
+                            shape = RoundedCornerShape(28.dp),
+                            color = if (palette.isYandexOriginal) Color(0xF517171B) else Color(0xF51D1F28),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+                            shadowElevation = 14.dp
+                        ) {
                             Row(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .navigationBarsPadding()
-                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    .fillMaxSize()
+                                    .padding(horizontal = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 AppTab.entries.forEach { tab ->
                                     val sel = selectedTab == tab
-                                    val pillBg by animateColorAsState(
-                                        if (sel) palette.accent.copy(alpha = 0.14f) else Color.Transparent,
+                                    val activeBg by animateColorAsState(
+                                        if (sel) palette.accent.copy(alpha = 0.16f) else Color.Transparent,
                                         tween(TypeUI.MotionFastMs),
                                         label = "navBg"
                                     )
@@ -1016,7 +1054,10 @@ fun AtriOSApp(
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .fillMaxHeight()
+                                            .padding(vertical = 6.dp)
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(activeBg)
                                             .clickable {
                                                 if (tab == AppTab.HOME && selectedTab == AppTab.HOME) {
                                                     openedSpeakerMac = null
@@ -1041,30 +1082,22 @@ fun AtriOSApp(
                                                     }
                                                     AppTab.SETTINGS -> Unit
                                                 }
-                                            }
-                                            .padding(vertical = 4.dp),
+                                            },
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        verticalArrangement = Arrangement.Center
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(TypeUI.RadiusPill))
-                                                .background(pillBg)
-                                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = tab.icon,
-                                                contentDescription = tab.label,
-                                                tint = itemTint,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = tab.icon,
+                                            contentDescription = tab.label,
+                                            tint = itemTint,
+                                            modifier = Modifier.size(if (sel) 23.dp else 21.dp)
+                                        )
+                                        Spacer(Modifier.height(2.dp))
                                         Text(
                                             text = tab.label,
                                             color = itemTint,
                                             fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
+                                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -1098,7 +1131,7 @@ fun AtriOSApp(
                 ) { currentTab ->
                     val currentDeviceId = relayConfig.deviceId
                     val currentSpeakerName = activeDevice?.name?.takeIf { it.isNotBlank() } ?: "AtriStation"
-                    val transportLabel = if (client.isRelayActive()) "Через интернет" else "Bluetooth"
+                    val transportLabel = if (client.isRelayActive()) "В сети" else "В сети • Bluetooth"
 
                     when (currentTab) {
                         AppTab.HOME -> {
@@ -1250,7 +1283,7 @@ fun AtriOSApp(
                                                     Text(
                                                         text = when {
                                                             isOpenedSpeakerConnected -> transportLabel
-                                                            isOpenedSpeakerConnecting -> "Подключение..."
+                                                            isOpenedSpeakerConnecting -> "Ищем колонку…"
                                                             else -> "Не в сети"
                                                         },
                                                         color = TypeUI.TextSecondary,
@@ -1285,8 +1318,8 @@ fun AtriOSApp(
                                             Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                                                 AtriActionBannerCard(
                                                     icon = if (isOpenedSpeakerConnecting) Icons.Rounded.BluetoothSearching else Icons.Rounded.WifiOff,
-                                                    title = if (isOpenedSpeakerConnecting) "Подключение к колонке..." else "Колонка не в сети",
-                                                    subtitle = if (isOpenedSpeakerConnecting) connText.ifBlank { "Устанавливаем соединение..." } else "Нажмите, чтобы переподключиться",
+                                                    title = if (isOpenedSpeakerConnecting) "Ищем колонку…" else "Колонка не в сети",
+                                                    subtitle = if (isOpenedSpeakerConnecting) connText.ifBlank { "Устанавливаем связь с колонкой…" } else "Нажмите, чтобы переподключиться",
                                                     accentColor = palette.accent,
                                                     trailingIcon = if (isOpenedSpeakerConnecting) null else Icons.Rounded.Refresh,
                                                     onClick = {
