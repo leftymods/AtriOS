@@ -60,6 +60,8 @@ fun IntegrationsScreen(
     onYandexLoginToken: (String) -> Unit,
     onYandexLogout: () -> Unit,
     onToggleYnison: (Boolean) -> Unit = {},
+    hasSavedYandexToken: Boolean = false,
+    onYandexQuickReconnect: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null
 ) {
     var showYmWebView by remember { mutableStateOf(false) }
@@ -349,7 +351,13 @@ fun IntegrationsScreen(
                         AtriPillButton(
                             text = "Подключить",
                             accentColor = Color(0xFFFFCC00),
-                            onClick = { showYmWebView = true }
+                            onClick = {
+                                if (hasSavedYandexToken && onYandexQuickReconnect != null) {
+                                    onYandexQuickReconnect()
+                                } else {
+                                    showYmWebView = true
+                                }
+                            }
                         )
                     }
                 }
@@ -499,12 +507,16 @@ private fun YandexOAuthDialog(
                 factory = { ctx ->
                     WebView(ctx).apply {
                         webViewRef = this
+                        setBackgroundColor(android.graphics.Color.parseColor("#13141A"))
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         webViewClient = object : WebViewClient() {
+                            private var handled = false
                             private fun checkUrl(u: String?): Boolean {
-                                val tok = u?.let { YMusicStatus.extractAccessToken(it) }
-                                if (!tok.isNullOrBlank()) {
+                                if (handled || u.isNullOrBlank() || !u.contains("access_token=")) return false
+                                val tok = YMusicStatus.extractAccessToken(u)
+                                if (tok.isNotBlank() && !tok.startsWith("http")) {
+                                    handled = true
                                     onToken(tok)
                                     return true
                                 }

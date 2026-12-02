@@ -12,8 +12,8 @@ android {
         applicationId = "com.leftymods.atrios"
         minSdk = 26
         targetSdk = 34
-        versionCode = 72
-        versionName = "2.8.0-beta.13"
+        versionCode = 73
+        versionName = "2.8.0-beta.14"
     }
 
     signingConfigs {

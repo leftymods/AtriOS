@@ -411,6 +411,7 @@ fun AtriOSApp(
     val pendingPlayStateRef = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val pendingPlayStateUntilRef = remember { java.util.concurrent.atomic.AtomicLong(0L) }
     val lastYmSeqRef = remember { java.util.concurrent.atomic.AtomicLong(0L) }
+    val ymExplicitLogoutRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val pendingVolRef = remember { java.util.concurrent.atomic.AtomicInteger(-1) }
     val pendingVolUntilRef = remember { java.util.concurrent.atomic.AtomicLong(0L) }
     val latestSliderPctRef = remember { java.util.concurrent.atomic.AtomicInteger(60) }
@@ -497,7 +498,9 @@ fun AtriOSApp(
                         s.ymusic.title != status.ymusic.title ||
                         s.ymusic.state != status.ymusic.state
                     )
-                val nextYm = if (staleSeq || (!externalYnisonUpdate && (rejectedOld || (lockedYm && !incomingTrackReady)))) {
+                val emptyYmSnapshot = !s.ymusic.loggedIn && s.ymusic.seq == 0L && s.ymusic.login.isBlank() && s.ymusic.title.isBlank()
+                val preserveLoggedIn = emptyYmSnapshot && status.ymusic.loggedIn && !ymExplicitLogoutRef.get()
+                val nextYm = if (preserveLoggedIn || staleSeq || (!externalYnisonUpdate && (rejectedOld || (lockedYm && !incomingTrackReady)))) {
                     status.ymusic
                 } else {
                     if (s.ymusic.seq > lastYmSeqRef.get()) lastYmSeqRef.set(s.ymusic.seq)
@@ -664,7 +667,7 @@ fun AtriOSApp(
             }
         ).also { c ->
             c.setSavedRelayConfig(relayConfig.gatewayUrl, relayConfig.deviceId, relayConfig.token)
-            val savedYmTok = storage.loadYMusicToken()
+            val savedYmTok = storage.loadYMusicToken().takeIf { it.isNotBlank() && !it.startsWith("http") }.orEmpty()
             if (savedYmTok.isNotBlank()) c.setDirectYMusicAuth(savedYmTok)
         }
     }
@@ -684,6 +687,18 @@ fun AtriOSApp(
             lastVolumeSentRef.set(nowMs)
             lastVolumeSentPctRef.set(pct)
             client.setVolume(pct)
+        }
+    }
+
+    LaunchedEffect(connected, status.ymusic.loggedIn) {
+        if (!connected || status.ymusic.loggedIn || ymExplicitLogoutRef.get()) return@LaunchedEffect
+        val savedTok = storage.loadYMusicToken().takeIf { it.isNotBlank() && !it.startsWith("http") }
+            ?: accountState.vault.yandexMusicToken.takeIf { it.isNotBlank() && !it.startsWith("http") }
+            ?: return@LaunchedEffect
+        delay(1200)
+        if (connected && !status.ymusic.loggedIn && !ymExplicitLogoutRef.get()) {
+            client.setDirectYMusicAuth(savedTok)
+            client.ymusicLogin(savedTok)
         }
     }
 
@@ -1394,7 +1409,9 @@ fun AtriOSApp(
                                     }
                                 },
                                 onYandexLoginToken = { tok ->
+                                    ymExplicitLogoutRef.set(false)
                                     storage.saveYMusicToken(tok)
+                                    status = status.copy(ymusic = status.ymusic.copy(loggedIn = true))
                                     client.setDirectYMusicAuth(tok)
                                     client.ymusicLogin(tok)
                                     if (accountState.loggedIn) {
@@ -1406,7 +1423,9 @@ fun AtriOSApp(
                                     }
                                 },
                                 onYandexLogout = {
+                                    ymExplicitLogoutRef.set(true)
                                     storage.saveYMusicToken("")
+                                    status = status.copy(ymusic = status.ymusic.copy(loggedIn = false, login = "", displayName = ""))
                                     client.ymusicLogout()
                                     if (accountState.loggedIn) {
                                         scope.launch {
@@ -1419,6 +1438,21 @@ fun AtriOSApp(
                                 onToggleYnison = { enabled ->
                                     status = status.copy(ymusic = status.ymusic.copy(ynisonEnabled = enabled))
                                     client.setYnisonEnabled(enabled)
+                                },
+                                hasSavedYandexToken = !ymExplicitLogoutRef.get() && (
+                                    storage.loadYMusicToken().let { it.isNotBlank() && !it.startsWith("http") } ||
+                                        accountState.vault.yandexMusicToken.let { it.isNotBlank() && !it.startsWith("http") }
+                                    ),
+                                onYandexQuickReconnect = {
+                                    val savedTok = storage.loadYMusicToken().takeIf { it.isNotBlank() && !it.startsWith("http") }
+                                        ?: accountState.vault.yandexMusicToken.takeIf { it.isNotBlank() && !it.startsWith("http") }
+                                    if (savedTok != null) {
+                                        ymExplicitLogoutRef.set(false)
+                                        status = status.copy(ymusic = status.ymusic.copy(loggedIn = true))
+                                        client.setDirectYMusicAuth(savedTok)
+                                        client.ymusicLogin(savedTok)
+                                        client.ymusicStatus()
+                                    }
                                 },
                                 onBack = onBack
                             )
