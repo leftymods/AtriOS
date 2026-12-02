@@ -3,13 +3,10 @@ am-type nnet
 cmn-latency 50
 cmn-window 600
 commands 1
-dither 0.01
-feat-frontend log-mel-fbank
-feat-pipeline 
+dither 0.1
+feat-pipeline cmn:lda
 frame-shift 10
 frame-size 25
-hit-at-peak subhit
-mel-num-bins 40
 metric geometric
 need-priors false
 new-unhandled-nbytes true
@@ -18,10 +15,11 @@ sample-rate 16000
 skip-rate 1
 spotter-type chen14
 string-representations атри
-subthresholds 0.42
-thresholds 0.58
+thresholds 0.75
+subthresholds 0.55
 use-vad false
-version ru-RU-atrios-atri-v3-whisper
+hit-at-peak subhit
+version ru-RU-atrios-oem-finetuned-atri-v5
 w-max 60
-w-smooth 10
+w-smooth 8
 zeroing-confidence-buffer-after-hit false
