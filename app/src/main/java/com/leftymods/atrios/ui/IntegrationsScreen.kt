@@ -59,7 +59,8 @@ fun IntegrationsScreen(
     onUnbindSpeaker: (String) -> Unit,
     onYandexLoginToken: (String) -> Unit,
     onYandexLogout: () -> Unit,
-    onToggleYnison: (Boolean) -> Unit = {}
+    onToggleYnison: (Boolean) -> Unit = {},
+    onBack: (() -> Unit)? = null
 ) {
     var showYmWebView by remember { mutableStateOf(false) }
     var isRegisterMode by remember { mutableStateOf(false) }
@@ -87,7 +88,7 @@ fun IntegrationsScreen(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        AtriSheetHeader(title = "Аккаунт и интеграции")
+        AtriSheetHeader(title = "Аккаунт и интеграции", onBack = onBack)
 
         // 1. Zero-Knowledge AtriOS Account Card
         AtriSurfaceCard(

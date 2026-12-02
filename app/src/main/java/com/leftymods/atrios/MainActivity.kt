@@ -157,25 +157,22 @@ private enum class SpeakerTab(val label: String, val icon: ImageVector) {
 
 private enum class SpeakerSettingsPage(val title: String, val subtitle: String, val icon: ImageVector) {
     ROOT("Управление станцией", "", Icons.Rounded.Tune),
-    LIGHTING("Экран и кольцо", "Индикация на колонке", Icons.Rounded.LightMode),
-    ROOM("Комната и имя", "Расположение колонки в доме", Icons.Rounded.Home),
+    NETWORK("Сеть и Bluetooth", "Wi-Fi, видимость и сопряжение", Icons.Rounded.Wifi),
+    INTEGRATIONS("Интеграции и сервисы", "Яндекс Музыка, Spotify, AtriOS ID", Icons.Rounded.Extension),
     SOUND("Звук и эквалайзер", "Громкость, эквалайзер, качество", Icons.Rounded.GraphicEq),
     QUALITY("Качество музыки", "Поток Яндекс Музыки для следующих треков", Icons.Rounded.MusicNote),
-    ASSISTANT("Ассистент и плагины", "Активация, плагины, погода", Icons.Rounded.AutoAwesome),
-    PLUGINS("Модули и плагины", "Слово активации, настройки служб", Icons.Rounded.Extension),
-    WEATHER("Погода", "Город для голосового ответа", Icons.Rounded.WbSunny),
-    WIFI("Wi-Fi и сеть", "Текущая сеть и подключение", Icons.Rounded.Wifi),
-    BLUETOOTH("Bluetooth", "Видимость и сопряжение", Icons.Rounded.Bluetooth),
-    TIME("Время и регион", "NTP и часовой пояс", Icons.Rounded.Schedule),
+    LIGHTING("Экран и кольцо", "Индикация на колонке", Icons.Rounded.LightMode),
+    PLUGINS("Ассистент и плагины", "Слово активации и настройки служб", Icons.Rounded.AutoAwesome),
+    ROOM("Комната и имя", "Расположение колонки в доме", Icons.Rounded.Home),
+    TIME("Регион, время и погода", "Часовой пояс, NTP и город погоды", Icons.Rounded.Schedule),
     FIRMWARE_OTA("Обновление прошивки (OTA)", "Прошивка колонки", Icons.Rounded.SystemUpdate),
     ABOUT("Об устройстве", "Модель, ревизия, серийный номер", Icons.Rounded.Info),
-    DEBUG("Диагностика", "Логи, VQE, терминал, тест звука", Icons.Rounded.BugReport);
+    DEBUG("Диагностика", "Логи, VQE, Relay, терминал, тест звука", Icons.Rounded.BugReport);
 
     val parent: SpeakerSettingsPage?
         get() = when (this) {
             ROOT -> null
             QUALITY -> SOUND
-            PLUGINS, WEATHER -> ASSISTANT
             DEBUG -> ABOUT
             else -> ROOT
         }
@@ -1296,6 +1293,137 @@ fun AtriOSApp(
                     val currentSpeakerName = activeDevice?.name?.takeIf { it.isNotBlank() } ?: "AtriStation"
                     val transportLabel = if (client.isRelayActive()) "В сети" else "В сети • Bluetooth"
 
+                    @Composable
+                    fun RenderIntegrations(onBack: (() -> Unit)? = null) {
+                            IntegrationsScreen(
+                                accountState = accountState,
+                                accountBusy = accountBusy,
+                                accountError = accountError,
+                                currentDeviceId = currentDeviceId,
+                                currentSpeakerName = currentSpeakerName,
+                                ymStatus = status.ymusic,
+                                palette = palette,
+                                onAccountRegister = { u, p ->
+                                    accountBusy = true; accountError = null
+                                    scope.launch {
+                                        val initVault = AtriVaultData(
+                                            yandexMusicToken = storage.loadYMusicToken(),
+                                            yandexMusicLogin = status.ymusic.login,
+                                            boundDeviceIds = if (currentDeviceId.isNotBlank()) listOf(currentDeviceId) else emptyList(),
+                                            relayDeviceId = relayConfig.deviceId,
+                                            relayToken = relayConfig.token,
+                                            relayUrl = relayConfig.gatewayUrl,
+                                            speakerName = currentSpeakerName
+                                        )
+                                        val res = withContext(Dispatchers.IO) { accountClient.register(u, p, initVault) }
+                                        res.onSuccess { st ->
+                                            accountState = st
+                                            if (currentDeviceId.isNotBlank()) {
+                                                withContext(Dispatchers.IO) { accountClient.bindDevice(currentDeviceId, currentSpeakerName) }
+                                                    .onSuccess { devs -> accountState = accountState.copy(devices = devs) }
+                                            }
+                                        }.onFailure { accountError = it.message }
+                                        accountBusy = false
+                                    }
+                                },
+                                onAccountLogin = { u, p ->
+                                    accountBusy = true; accountError = null
+                                    val prevUser = accountState.username
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) { accountClient.login(u, p) }
+                                        res.onSuccess { st ->
+                                            if (prevUser.isNotBlank() && !prevUser.equals(st.username, ignoreCase = true)) {
+                                                storage.clearSensitiveTokens()
+                                                client.setDirectYMusicAuth("")
+                                                relayConfig = storage.loadRelayConfig()
+                                            }
+                                            accountState = st
+                                            val tok = st.vault.yandexMusicToken
+                                            if (tok.isNotBlank() && !status.ymusic.loggedIn) {
+                                                storage.saveYMusicToken(tok)
+                                                client.setDirectYMusicAuth(tok)
+                                                client.ymusicLogin(tok)
+                                            }
+                                        }.onFailure { accountError = it.message }
+                                        accountBusy = false
+                                    }
+                                },
+                                onAccountSync = {
+                                    accountBusy = true; accountError = null
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) { accountClient.syncVault() }
+                                        res.onSuccess { st ->
+                                            accountState = st
+                                            val tok = st.vault.yandexMusicToken
+                                            if (tok.isNotBlank() && !status.ymusic.loggedIn) {
+                                                storage.saveYMusicToken(tok)
+                                                client.setDirectYMusicAuth(tok)
+                                                client.ymusicLogin(tok)
+                                            }
+                                        }.onFailure { accountError = it.message }
+                                        accountBusy = false
+                                    }
+                                },
+                                onAccountLogout = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { accountClient.logout() }
+                                        storage.clearSensitiveTokens()
+                                        client.setDirectYMusicAuth("")
+                                        relayConfig = storage.loadRelayConfig()
+                                        accountState = AtriAccountState()
+                                    }
+                                },
+                                onBindCurrentSpeaker = {
+                                    if (currentDeviceId.isNotBlank()) {
+                                        accountBusy = true
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { accountClient.bindDevice(currentDeviceId, currentSpeakerName) }
+                                                .onSuccess { devs -> accountState = accountState.copy(devices = devs) }
+                                                .onFailure { accountError = it.message }
+                                            accountBusy = false
+                                        }
+                                    }
+                                },
+                                onUnbindSpeaker = { did ->
+                                    accountBusy = true
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { accountClient.unbindDevice(did) }
+                                            .onSuccess { devs -> accountState = accountState.copy(devices = devs) }
+                                            .onFailure { accountError = it.message }
+                                        accountBusy = false
+                                    }
+                                },
+                                onYandexLoginToken = { tok ->
+                                    storage.saveYMusicToken(tok)
+                                    client.setDirectYMusicAuth(tok)
+                                    client.ymusicLogin(tok)
+                                    if (accountState.loggedIn) {
+                                        scope.launch {
+                                            val updated = accountState.vault.copy(yandexMusicToken = tok)
+                                            withContext(Dispatchers.IO) { accountClient.saveVault(updated) }
+                                                .onSuccess { accountState = it }
+                                        }
+                                    }
+                                },
+                                onYandexLogout = {
+                                    storage.saveYMusicToken("")
+                                    client.ymusicLogout()
+                                    if (accountState.loggedIn) {
+                                        scope.launch {
+                                            val updated = accountState.vault.copy(yandexMusicToken = "", yandexMusicLogin = "")
+                                            withContext(Dispatchers.IO) { accountClient.saveVault(updated) }
+                                                .onSuccess { accountState = it }
+                                        }
+                                    }
+                                },
+                                onToggleYnison = { enabled ->
+                                    status = status.copy(ymusic = status.ymusic.copy(ynisonEnabled = enabled))
+                                    client.setYnisonEnabled(enabled)
+                                },
+                                onBack = onBack
+                            )
+                    }
+
                     when (currentTab) {
                         AppTab.HOME -> {
                             val homeProgress = if (status.ymusic.durationMs > 0L) {
@@ -1747,6 +1875,9 @@ fun AtriOSApp(
                                         },
                                         label = "speakerSettingsTransition"
                                     ) { curPage ->
+                                        if (curPage == SpeakerSettingsPage.INTEGRATIONS) {
+                                            RenderIntegrations(onBack = { speakerSettingsPage = SpeakerSettingsPage.ROOT })
+                                        } else {
                                         LazyColumn(
                                             modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp),
                                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1775,6 +1906,54 @@ fun AtriOSApp(
                                                 }
                                                 item {
                                                     AtriSectionTitle(
+                                                        text = "Подключения и сервисы",
+                                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                                    )
+                                                }
+                                                item {
+                                                    AtriSurfaceCard(
+                                                        containerColor = palette.cardBg,
+                                                        contentPadding = PaddingValues(vertical = 4.dp)
+                                                    ) {
+                                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                                            OfflineGuardBox(
+                                                                isOnline = isOpenedSpeakerConnected,
+                                                                onOfflineTap = showOfflineSnackbar
+                                                            ) {
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.Wifi,
+                                                                    title = "Сеть и Bluetooth",
+                                                                    subtitle = if (status.wifiConnected) "${status.wifiSsid.ifBlank { "Wi-Fi OK" }} (${status.wifiIp})" else "Wi-Fi, видимость и сопряжение",
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { speakerSettingsPage = SpeakerSettingsPage.NETWORK }
+                                                                )
+                                                            }
+                                                            HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                            AtriSettingsRow(
+                                                                icon = Icons.Rounded.Extension,
+                                                                title = "Интеграции и сервисы",
+                                                                subtitle = when {
+                                                                    status.ymusic.loggedIn -> "Яндекс Музыка подключена • Spotify (скоро)"
+                                                                    accountState.loggedIn -> "AtriOS ID подключён • Музыка"
+                                                                    else -> "Яндекс Музыка, Spotify, AtriOS ID"
+                                                                },
+                                                                accentColor = palette.accent,
+                                                                onClick = {
+                                                                    speakerSettingsPage = SpeakerSettingsPage.INTEGRATIONS
+                                                                    if (connected) client.ymusicStatus()
+                                                                    if (accountState.loggedIn) {
+                                                                        scope.launch {
+                                                                            withContext(Dispatchers.IO) { accountClient.syncVault() }
+                                                                                .onSuccess { accountState = it }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                item {
+                                                    AtriSectionTitle(
                                                         text = "Станция",
                                                         modifier = Modifier
                                                             .padding(top = 8.dp, bottom = 2.dp)
@@ -1786,44 +1965,52 @@ fun AtriOSApp(
                                                         isOnline = isOpenedSpeakerConnected,
                                                         onOfflineTap = showOfflineSnackbar
                                                     ) {
-                                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.LightMode,
-                                                            title = "Экран и кольцо",
-                                                            subtitle = "Индикация на колонке",
-                                                            accentColor = palette.accent,
-                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.LIGHTING }
-                                                        )
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.Home,
-                                                            title = "Комната и имя",
-                                                            subtitle = status.room.orEmpty().ifBlank { "Не указана" },
-                                                            accentColor = palette.accent,
-                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.ROOM }
-                                                        )
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.GraphicEq,
-                                                            title = "Звук и эквалайзер",
-                                                            subtitle = "Громкость, эквалайзер, качество",
-                                                            accentColor = palette.accent,
-                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.SOUND }
-                                                        )
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.AutoAwesome,
-                                                            title = "Ассистент и плагины",
-                                                            subtitle = if (ovosPluginSupport) "Активация, ${ovosPlugins.size} модулей, погода" else "Активация, плагины, погода",
-                                                            accentColor = palette.accent,
-                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.ASSISTANT }
-                                                        )
-                                                    }
+                                                        AtriSurfaceCard(
+                                                            containerColor = palette.cardBg,
+                                                            contentPadding = PaddingValues(vertical = 4.dp)
+                                                        ) {
+                                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.GraphicEq,
+                                                                    title = "Звук и эквалайзер",
+                                                                    subtitle = "Громкость, эквалайзер, качество",
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { speakerSettingsPage = SpeakerSettingsPage.SOUND }
+                                                                )
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.LightMode,
+                                                                    title = "Экран и кольцо",
+                                                                    subtitle = "Индикация на колонке",
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { speakerSettingsPage = SpeakerSettingsPage.LIGHTING }
+                                                                )
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.AutoAwesome,
+                                                                    title = "Ассистент и плагины",
+                                                                    subtitle = if (ovosPluginSupport) "Активация и ${ovosPlugins.size} модулей" else "Слово активации и службы",
+                                                                    accentColor = palette.accent,
+                                                                    onClick = {
+                                                                        speakerSettingsPage = SpeakerSettingsPage.PLUGINS
+                                                                        client.requestOvosPlugins()
+                                                                    }
+                                                                )
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.Home,
+                                                                    title = "Комната и имя",
+                                                                    subtitle = status.room.orEmpty().ifBlank { "Не указана" },
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { speakerSettingsPage = SpeakerSettingsPage.ROOM }
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                                 item {
                                                     AtriSectionTitle(
-                                                        text = "Подключения и система",
+                                                        text = "Система",
                                                         modifier = Modifier
                                                             .padding(top = 8.dp, bottom = 2.dp)
                                                             .alpha(if (isOpenedSpeakerConnected) 1f else 0.42f)
@@ -1834,50 +2021,42 @@ fun AtriOSApp(
                                                         isOnline = isOpenedSpeakerConnected,
                                                         onOfflineTap = showOfflineSnackbar
                                                     ) {
-                                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.Wifi,
-                                                            title = "Wi-Fi и сеть",
-                                                            subtitle = if (status.wifiConnected) "${status.wifiSsid.ifBlank { "Wi-Fi OK" }} (${status.wifiIp})" else "Текущая сеть и подключение",
-                                                            accentColor = palette.accent,
-                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.WIFI }
-                                                        )
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.Bluetooth,
-                                                            title = "Bluetooth",
-                                                            subtitle = status.bluetoothVisibility.ifBlank { "Видимость и сопряжение" },
-                                                            accentColor = palette.accent,
-                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.BLUETOOTH }
-                                                        )
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.Schedule,
-                                                            title = "Время и регион",
-                                                            subtitle = status.timezone.ifBlank { "NTP и часовой пояс" },
-                                                            accentColor = palette.accent,
-                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.TIME }
-                                                        )
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.SystemUpdate,
-                                                            title = "Обновление прошивки (OTA)",
-                                                            subtitle = if (status.fwVersion.isNotBlank()) "Прошивка v${status.fwVersion}" else "Прошивка колонки",
-                                                            accentColor = palette.accent,
-                                                            onClick = {
-                                                                speakerSettingsPage = SpeakerSettingsPage.FIRMWARE_OTA
-                                                                client.otaStatus()
+                                                        AtriSurfaceCard(
+                                                            containerColor = palette.cardBg,
+                                                            contentPadding = PaddingValues(vertical = 4.dp)
+                                                        ) {
+                                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.Schedule,
+                                                                    title = "Регион, время и погода",
+                                                                    subtitle = listOfNotNull(
+                                                                        status.weather?.city?.takeIf { it.isNotBlank() },
+                                                                        status.timezone.takeIf { it.isNotBlank() }
+                                                                    ).joinToString(" • ").ifBlank { "Часовой пояс, NTP и город погоды" },
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { speakerSettingsPage = SpeakerSettingsPage.TIME }
+                                                                )
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.SystemUpdate,
+                                                                    title = "Обновление прошивки (OTA)",
+                                                                    subtitle = if (status.fwVersion.isNotBlank()) "Прошивка v${status.fwVersion}" else "Прошивка колонки",
+                                                                    accentColor = palette.accent,
+                                                                    onClick = {
+                                                                        speakerSettingsPage = SpeakerSettingsPage.FIRMWARE_OTA
+                                                                        client.otaStatus()
+                                                                    }
+                                                                )
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.Info,
+                                                                    title = "Об устройстве",
+                                                                    subtitle = status.model.ifBlank { "Модель, ревизия, диагностика" },
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { speakerSettingsPage = SpeakerSettingsPage.ABOUT }
+                                                                )
                                                             }
-                                                        )
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                        AtriSettingsRow(
-                                                            icon = Icons.Rounded.Info,
-                                                            title = "Об устройстве",
-                                                            subtitle = status.model.ifBlank { "Модель, ревизия, серийный номер" },
-                                                            accentColor = palette.accent,
-                                                            onClick = { speakerSettingsPage = SpeakerSettingsPage.ABOUT }
-                                                        )
-                                                    }
+                                                        }
                                                     }
                                                 }
                                                 item {
@@ -1933,7 +2112,7 @@ fun AtriOSApp(
                                                             title = curPage.title,
                                                             onBack = { speakerSettingsPage = curPage.parent ?: SpeakerSettingsPage.ROOT }
                                                         )
-                                                        if (curPage != SpeakerSettingsPage.ASSISTANT && curPage != SpeakerSettingsPage.SOUND && curPage.subtitle.isNotBlank()) {
+                                                        if (curPage != SpeakerSettingsPage.SOUND && curPage.subtitle.isNotBlank()) {
                                                             Text(
                                                                 text = curPage.subtitle,
                                                                 color = TypeUI.TextSecondary,
@@ -1956,7 +2135,7 @@ fun AtriOSApp(
                                                     }
                                                 }
                                                 when (curPage) {
-                                                    SpeakerSettingsPage.WIFI -> {
+                                                    SpeakerSettingsPage.NETWORK -> {
                                                         guardedItem {
                                                             WifiCard(
                                                                 wifiConnected = status.wifiConnected,
@@ -1966,8 +2145,6 @@ fun AtriOSApp(
                                                                 onConnectWifi = { ssid, psk -> client.wifiConnect(ssid, psk) }
                                                             )
                                                         }
-                                                    }
-                                                    SpeakerSettingsPage.BLUETOOTH -> {
                                                         guardedItem {
                                                             BluetoothCard(
                                                                 status = status,
@@ -1979,30 +2156,6 @@ fun AtriOSApp(
                                                     SpeakerSettingsPage.ROOM -> {
                                                         guardedItem {
                                                             RoomCard(status.room.orEmpty(), client::setRoom)
-                                                        }
-                                                    }
-                                                    SpeakerSettingsPage.ASSISTANT -> {
-                                                        guardedItem {
-                                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                                AtriSettingsRow(
-                                                                    icon = SpeakerSettingsPage.PLUGINS.icon,
-                                                                    title = SpeakerSettingsPage.PLUGINS.title,
-                                                                    subtitle = SpeakerSettingsPage.PLUGINS.subtitle,
-                                                                    accentColor = palette.accent,
-                                                                    onClick = {
-                                                                        speakerSettingsPage = SpeakerSettingsPage.PLUGINS
-                                                                        client.requestOvosPlugins()
-                                                                    }
-                                                                )
-                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
-                                                                AtriSettingsRow(
-                                                                    icon = SpeakerSettingsPage.WEATHER.icon,
-                                                                    title = SpeakerSettingsPage.WEATHER.title,
-                                                                    subtitle = status.weather?.city.orEmpty().ifBlank { SpeakerSettingsPage.WEATHER.subtitle },
-                                                                    accentColor = palette.accent,
-                                                                    onClick = { speakerSettingsPage = SpeakerSettingsPage.WEATHER }
-                                                                )
-                                                            }
                                                         }
                                                     }
                                                     SpeakerSettingsPage.PLUGINS -> {
@@ -2183,16 +2336,6 @@ fun AtriOSApp(
                                                             )
                                                         }
                                                     }
-                                                    SpeakerSettingsPage.WEATHER -> {
-                                                        guardedItem {
-                                                            WeatherCard(
-                                                                settings = status.weather,
-                                                                forecast = weatherForecast,
-                                                                onSave = { weatherForecast = ""; client.setWeather(it) },
-                                                                onForecast = { weatherForecast = ""; client.getWeather() }
-                                                            )
-                                                        }
-                                                    }
                                                     SpeakerSettingsPage.TIME -> {
                                                         guardedItem {
                                                             TimeAndTimezoneCard(
@@ -2200,6 +2343,14 @@ fun AtriOSApp(
                                                                 timezone = status.timezone,
                                                                 onSyncNtp = { client.ntpSync() },
                                                                 onSetTimezone = { tz -> client.setTimezone(tz) }
+                                                            )
+                                                        }
+                                                        guardedItem {
+                                                            WeatherCard(
+                                                                settings = status.weather,
+                                                                forecast = weatherForecast,
+                                                                onSave = { weatherForecast = ""; client.setWeather(it) },
+                                                                onForecast = { weatherForecast = ""; client.getWeather() }
                                                             )
                                                         }
                                                     }
@@ -2590,9 +2741,11 @@ fun AtriOSApp(
                                                             }
                                                         }
                                                     }
+                                                    SpeakerSettingsPage.INTEGRATIONS,
                                                     SpeakerSettingsPage.ROOT -> Unit
                                                 }
                                             }
+                                        }
                                         }
                                         }
                                     }
@@ -2602,132 +2755,7 @@ fun AtriOSApp(
                             }
                         }
                         AppTab.INTEGRATIONS -> {
-                            IntegrationsScreen(
-                                accountState = accountState,
-                                accountBusy = accountBusy,
-                                accountError = accountError,
-                                currentDeviceId = currentDeviceId,
-                                currentSpeakerName = currentSpeakerName,
-                                ymStatus = status.ymusic,
-                                palette = palette,
-                                onAccountRegister = { u, p ->
-                                    accountBusy = true; accountError = null
-                                    scope.launch {
-                                        val initVault = AtriVaultData(
-                                            yandexMusicToken = storage.loadYMusicToken(),
-                                            yandexMusicLogin = status.ymusic.login,
-                                            boundDeviceIds = if (currentDeviceId.isNotBlank()) listOf(currentDeviceId) else emptyList(),
-                                            relayDeviceId = relayConfig.deviceId,
-                                            relayToken = relayConfig.token,
-                                            relayUrl = relayConfig.gatewayUrl,
-                                            speakerName = currentSpeakerName
-                                        )
-                                        val res = withContext(Dispatchers.IO) { accountClient.register(u, p, initVault) }
-                                        res.onSuccess { st ->
-                                            accountState = st
-                                            if (currentDeviceId.isNotBlank()) {
-                                                withContext(Dispatchers.IO) { accountClient.bindDevice(currentDeviceId, currentSpeakerName) }
-                                                    .onSuccess { devs -> accountState = accountState.copy(devices = devs) }
-                                            }
-                                        }.onFailure { accountError = it.message }
-                                        accountBusy = false
-                                    }
-                                },
-                                onAccountLogin = { u, p ->
-                                    accountBusy = true; accountError = null
-                                    val prevUser = accountState.username
-                                    scope.launch {
-                                        val res = withContext(Dispatchers.IO) { accountClient.login(u, p) }
-                                        res.onSuccess { st ->
-                                            if (prevUser.isNotBlank() && !prevUser.equals(st.username, ignoreCase = true)) {
-                                                storage.clearSensitiveTokens()
-                                                client.setDirectYMusicAuth("")
-                                                relayConfig = storage.loadRelayConfig()
-                                            }
-                                            accountState = st
-                                            val tok = st.vault.yandexMusicToken
-                                            if (tok.isNotBlank() && !status.ymusic.loggedIn) {
-                                                storage.saveYMusicToken(tok)
-                                                client.setDirectYMusicAuth(tok)
-                                                client.ymusicLogin(tok)
-                                            }
-                                        }.onFailure { accountError = it.message }
-                                        accountBusy = false
-                                    }
-                                },
-                                onAccountSync = {
-                                    accountBusy = true; accountError = null
-                                    scope.launch {
-                                        val res = withContext(Dispatchers.IO) { accountClient.syncVault() }
-                                        res.onSuccess { st ->
-                                            accountState = st
-                                            val tok = st.vault.yandexMusicToken
-                                            if (tok.isNotBlank() && !status.ymusic.loggedIn) {
-                                                storage.saveYMusicToken(tok)
-                                                client.setDirectYMusicAuth(tok)
-                                                client.ymusicLogin(tok)
-                                            }
-                                        }.onFailure { accountError = it.message }
-                                        accountBusy = false
-                                    }
-                                },
-                                onAccountLogout = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) { accountClient.logout() }
-                                        storage.clearSensitiveTokens()
-                                        client.setDirectYMusicAuth("")
-                                        relayConfig = storage.loadRelayConfig()
-                                        accountState = AtriAccountState()
-                                    }
-                                },
-                                onBindCurrentSpeaker = {
-                                    if (currentDeviceId.isNotBlank()) {
-                                        accountBusy = true
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) { accountClient.bindDevice(currentDeviceId, currentSpeakerName) }
-                                                .onSuccess { devs -> accountState = accountState.copy(devices = devs) }
-                                                .onFailure { accountError = it.message }
-                                            accountBusy = false
-                                        }
-                                    }
-                                },
-                                onUnbindSpeaker = { did ->
-                                    accountBusy = true
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) { accountClient.unbindDevice(did) }
-                                            .onSuccess { devs -> accountState = accountState.copy(devices = devs) }
-                                            .onFailure { accountError = it.message }
-                                        accountBusy = false
-                                    }
-                                },
-                                onYandexLoginToken = { tok ->
-                                    storage.saveYMusicToken(tok)
-                                    client.setDirectYMusicAuth(tok)
-                                    client.ymusicLogin(tok)
-                                    if (accountState.loggedIn) {
-                                        scope.launch {
-                                            val updated = accountState.vault.copy(yandexMusicToken = tok)
-                                            withContext(Dispatchers.IO) { accountClient.saveVault(updated) }
-                                                .onSuccess { accountState = it }
-                                        }
-                                    }
-                                },
-                                onYandexLogout = {
-                                    storage.saveYMusicToken("")
-                                    client.ymusicLogout()
-                                    if (accountState.loggedIn) {
-                                        scope.launch {
-                                            val updated = accountState.vault.copy(yandexMusicToken = "", yandexMusicLogin = "")
-                                            withContext(Dispatchers.IO) { accountClient.saveVault(updated) }
-                                                .onSuccess { accountState = it }
-                                        }
-                                    }
-                                },
-                                onToggleYnison = { enabled ->
-                                    status = status.copy(ymusic = status.ymusic.copy(ynisonEnabled = enabled))
-                                    client.setYnisonEnabled(enabled)
-                                }
-                            )
+                            RenderIntegrations(onBack = null)
                         }
 
                         AppTab.SETTINGS -> {
