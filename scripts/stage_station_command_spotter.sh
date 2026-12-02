@@ -4,10 +4,12 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE_DIR=""
 HOST_BINARY=""
+VQE_HOST_BINARY=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --stage-dir) STAGE_DIR="$2"; shift 2 ;;
     --host-binary) HOST_BINARY="$2"; shift 2 ;;
+    --vqe-host-binary) VQE_HOST_BINARY="$2"; shift 2 ;;
     -h|--help)
       echo "Usage: $0 --stage-dir <dir> [--host-binary <built-binary>]"
       exit 0
@@ -33,7 +35,7 @@ DEST_RUNTIME="$STAGE_DIR/usr/lib/atrios/android-runtime"
 DEST_MODEL="$STAGE_DIR/usr/share/atrios/models/spotter/command"
 DEST_WAKE_MODELS="$STAGE_DIR/usr/share/atrios/models/spotter/activation"
 install -d "$DEST_RUNTIME" "$DEST_MODEL"
-for file in linker64 libc.so libm.so libdl.so liblog.so libc++.so ld-android.so libyandex_spotter.so; do
+for file in linker64 libc.so libm.so libdl.so liblog.so libc++.so ld-android.so libyandex_spotter.so libyandex_vqe.so; do
   [ -s "$SOURCE_RUNTIME/$file" ] || { echo "Error: missing station runtime asset: $SOURCE_RUNTIME/$file" >&2; exit 1; }
   install -m 755 "$SOURCE_RUNTIME/$file" "$DEST_RUNTIME/$file"
 done
@@ -47,4 +49,14 @@ for model in alisa; do
   cp -a "$SOURCE_WAKE_MODELS/$model/." "$DEST_WAKE_MODELS/$model/"
 done
 install -m 755 "$HOST_BINARY" "$STAGE_DIR/usr/lib/atrios/atri-spotter-host"
+if [ -z "$VQE_HOST_BINARY" ]; then
+  TMP_VQE_BINARY="$(mktemp)"
+  VQE_HOST_BINARY="$TMP_VQE_BINARY"
+  bash "$PROJECT_ROOT/scripts/build_station_vqe.sh" --output "$VQE_HOST_BINARY"
+  install -m 755 "$VQE_HOST_BINARY" "$STAGE_DIR/usr/lib/atrios/atri-vqe-host"
+  rm -f -- "$TMP_VQE_BINARY"
+else
+  [ -s "$VQE_HOST_BINARY" ] || { echo "Error: station VQE host binary missing: $VQE_HOST_BINARY" >&2; exit 1; }
+  install -m 755 "$VQE_HOST_BINARY" "$STAGE_DIR/usr/lib/atrios/atri-vqe-host"
+fi
 echo "[station-spotter] staged OEM command and supported activation models, isolated Bionic runtime and Rust host"

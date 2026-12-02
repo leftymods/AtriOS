@@ -505,6 +505,8 @@ static void estimate_delay(void) {
     }
 }
 
+static int g_vqe_active = 0;
+
 static void write_stat(double ratio_db, int active) {
     long lag_ms = g_delay * 1000 / SR;
     gtcrn_metrics_t gm;
@@ -537,7 +539,7 @@ static void write_stat(double ratio_db, int active) {
                 ratio_db, g_snr_speech_db, lag_ms, g_best_mic,
                 g_barge_active ? "true" : "false",
                 active ? "true" : "false",
-                ATRIOS_CAP_DEV, CAP_CH, VQE_MICS, ATRIOS_AEC_NAME, ATRIOS_NS_NAME,
+                ATRIOS_CAP_DEV, CAP_CH, VQE_MICS, g_vqe_active ? "yandex_vqe" : ATRIOS_AEC_NAME, g_vqe_active ? "stereo_kalman" : ATRIOS_NS_NAME,
                 ATRIOS_ENABLE_STFT_KALMAN ? "true" : "false",
                 gm.enabled ? "true" : "false",
                 gm.active ? "true" : "false",
@@ -562,6 +564,93 @@ static void write_stat(double ratio_db, int active) {
         fclose(jf);
         rename(VQE_JSON ".tmp", VQE_JSON);
     }
+}
+
+
+#define OEM_VQE_HOST_BIN "/usr/lib/atrios/atri-vqe-host"
+#define OEM_VQE_LIB_PATH "/usr/lib/atrios/android-runtime/libyandex_vqe.so"
+#define OEM_VQE_MICS     7
+#define OEM_VQE_FRAME    1024
+
+static pid_t g_vqe_child = -1;
+static int g_vqe_in_fd = -1;
+static int g_vqe_out_fd = -1;
+
+static int vqe_write_all(int fd, const void *buf, size_t len) {
+    const uint8_t *p = (const uint8_t *)buf;
+    while (len > 0) {
+        ssize_t n = write(fd, p, len);
+        if (n <= 0) return -1;
+        p += (size_t)n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static int vqe_read_exact(int fd, void *buf, size_t len) {
+    uint8_t *p = (uint8_t *)buf;
+    while (len > 0) {
+        ssize_t n = read(fd, p, len);
+        if (n <= 0) return -1;
+        p += (size_t)n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static void stop_vqe_host(void) {
+    if (g_vqe_in_fd >= 0) { close(g_vqe_in_fd); g_vqe_in_fd = -1; }
+    if (g_vqe_out_fd >= 0) { close(g_vqe_out_fd); g_vqe_out_fd = -1; }
+    if (g_vqe_child > 0) {
+        kill(g_vqe_child, SIGTERM);
+        waitpid(g_vqe_child, NULL, 0);
+        g_vqe_child = -1;
+    }
+    g_vqe_active = 0;
+}
+
+static int spawn_vqe_host(void) {
+    if (VQE_MICS < OEM_VQE_MICS) return -1;
+    if (access(OEM_VQE_HOST_BIN, X_OK) != 0 || access(OEM_VQE_LIB_PATH, R_OK) != 0) {
+        return -1;
+    }
+    int to_child[2], from_child[2];
+    if (pipe(to_child) < 0) return -1;
+    if (pipe(from_child) < 0) {
+        close(to_child[0]); close(to_child[1]);
+        return -1;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(to_child[0]); close(to_child[1]);
+        close(from_child[0]); close(from_child[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        dup2(to_child[0], 0);
+        dup2(from_child[1], 1);
+        close(to_child[0]); close(to_child[1]);
+        close(from_child[0]); close(from_child[1]);
+        setenv("LD_LIBRARY_PATH", "/usr/lib/atrios/android-runtime", 1);
+        execl(OEM_VQE_HOST_BIN, "atri-vqe-host", (char *)NULL);
+        _exit(127);
+    }
+    close(to_child[0]);
+    close(from_child[1]);
+    char ready[6];
+    if (vqe_read_exact(from_child[0], ready, 6) != 0 || memcmp(ready, "READY\n", 6) != 0) {
+        close(to_child[1]);
+        close(from_child[0]);
+        kill(pid, SIGTERM);
+        waitpid(pid, NULL, 0);
+        return -1;
+    }
+    g_vqe_child = pid;
+    g_vqe_in_fd = to_child[1];
+    g_vqe_out_fd = from_child[0];
+    g_vqe_active = 1;
+    fprintf(stderr, "atri-aec: OEM Yandex VQE active (yandexstation_2_rev1, 7ch CIRC_6_PLUS_1_R425)\n");
+    return 0;
 }
 
 static int spawn_arecord(void) {
@@ -648,12 +737,18 @@ int main(int argc, char **argv) {
 
     int afd = use_stdin ? 0 : spawn_arecord();
     if (afd < 0) return 1;
+    if (!use_stdin && !lt_clean) { spawn_vqe_host(); }
 
     g_wp = now_pos();
     long mp = now_pos();
     static uint8_t inbuf[IN_BYTES];
     static int16_t outbuf[OUT_BLK];
     static int16_t outbuf_dual[OUT_BLK * 2];
+    static float vqe_mics_buf[OEM_VQE_FRAME * OEM_VQE_MICS];
+    static float vqe_ref_buf[OEM_VQE_FRAME];
+    static int16_t vqe_dual_out[OEM_VQE_FRAME * 2];
+    static int16_t vqe_mono_out[OEM_VQE_FRAME];
+    int vqe_pos = 0;
     int outn = 0;
     double pw_in = 0, pw_out = 0;
     int stat_cnt = 0, ref_active_cnt = 0;
@@ -673,6 +768,73 @@ int main(int argc, char **argv) {
         if (rs >= 0) ref_drain(rs);
 
         long np = now_pos();
+        if (g_vqe_active) {
+            const int32_t *in32 = (const int32_t *)inbuf;
+            if (mp < np - SR / 2 || mp > np + SR / 2) mp = np;
+            for (int i = 0; i < BLK; i++) {
+                const int32_t *fr = in32 + i * DECIM * CAP_CH;
+                for (int m = 0; m < OEM_VQE_MICS; m++) {
+                    float d_acc = 0.0f;
+                    for (int d = 0; d < DECIM; d++) {
+                        /* Match OEM mixer_paths.xml PDM HCIC shift gain = 2 (+12 dB = 4x) */
+                        float raw_s = (float)fr[d * CAP_CH + m] * (40.0f / (16384.0f * 32768.0f));
+                        g_lp48[m] += 0.55f * (raw_s - g_lp48[m]);
+                        d_acc += g_lp48[m];
+                    }
+                    float x = d_acc / (float)DECIM;
+                    if (x > 1.0f) x = 1.0f;
+                    if (x < -1.0f) x = -1.0f;
+                    vqe_mics_buf[vqe_pos * OEM_VQE_MICS + m] = x;
+                }
+                float r = 0.0f;
+                if (mp >= 0 && mp < g_wp && mp > g_wp - RING) {
+                    r = (float)g_ring[mp & RMASK] * (1.0f / 32768.0f);
+                }
+                if (fabsf(r) > 0.001f) ref_active_cnt++;
+                vqe_ref_buf[vqe_pos] = r;
+                mp++;
+                vqe_pos++;
+                if (vqe_pos == OEM_VQE_FRAME) {
+                    if (vqe_write_all(g_vqe_in_fd, vqe_mics_buf, sizeof(vqe_mics_buf)) != 0 ||
+                        vqe_write_all(g_vqe_in_fd, vqe_ref_buf, sizeof(vqe_ref_buf)) != 0 ||
+                        vqe_read_exact(g_vqe_out_fd, vqe_dual_out, sizeof(vqe_dual_out)) != 0) {
+                        fprintf(stderr, "atri-aec: OEM Yandex VQE host exited, falling back to local PBFDAF\n");
+                        stop_vqe_host();
+                        vqe_pos = 0;
+                        break;
+                    }
+                    if (dual_vqe) {
+                        fwrite(vqe_dual_out, 2, OEM_VQE_FRAME * 2, stdout);
+                    } else {
+                        for (int k = 0; k < OEM_VQE_FRAME; k++) {
+                            vqe_mono_out[k] = vqe_dual_out[k * 2];
+                        }
+                        fwrite(vqe_mono_out, 2, OEM_VQE_FRAME, stdout);
+                    }
+                    fflush(stdout);
+                    for (int k = 0; k < OEM_VQE_FRAME; k++) {
+                        float iv = vqe_mics_buf[k * OEM_VQE_MICS] * 32768.0f;
+                        float ov = (float)vqe_dual_out[k * 2];
+                        pw_in += (double)iv * iv;
+                        pw_out += (double)ov * ov;
+                    }
+                    vqe_pos = 0;
+                }
+            }
+            if (g_vqe_active) {
+                stat_cnt += BLK;
+                if (!use_stdin && stat_cnt >= SR / 2) {
+                    double db = 0.0;
+                    if (pw_out > 1.0 && pw_in > 1.0) db = 10.0 * log10(pw_in / pw_out);
+                    write_stat(db, ref_active_cnt > (SR / 8));
+                    pw_in = pw_out = 0.0;
+                    stat_cnt = 0;
+                    ref_active_cnt = 0;
+                }
+                continue;
+            }
+        }
+
         if (labs(mp - np) > 3200) mp = np;
 
         const int32_t *in = (const int32_t *)inbuf;
@@ -1016,6 +1178,7 @@ int main(int argc, char **argv) {
     if (lt_raw) fclose(lt_raw);
     if (lt_clean) fclose(lt_clean);
     if (lt_ref) fclose(lt_ref);
+    stop_vqe_host();
     if (g_child > 0) {
         kill(g_child, SIGTERM);
         waitpid(g_child, NULL, 0);

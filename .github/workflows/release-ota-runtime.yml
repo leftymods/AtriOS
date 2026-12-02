@@ -44,6 +44,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           AUDIO_NS_ENGINE=bnr bash scripts/build_audio_dsp.sh --board yndxsttion53 --output "$RUNNER_TEMP/atri-aec" --stage-dir "$RUNNER_TEMP/stage"
           bash scripts/build_station_command_spotter.sh --output "$RUNNER_TEMP/atri-spotter-host"
+          bash scripts/build_station_vqe.sh --output "$RUNNER_TEMP/atri-vqe-host"
       - name: Stage OVOS Rust services and plugin metadata
         run: |
           set -euo pipefail
@@ -66,7 +67,7 @@ jobs:
           install -m 644 board/yandex/station2/src/ovos/README.md "$STAGE/usr/share/doc/atrios/ovos/README.md"
           install -m 644 board/yandex/station2/src/ovos/PLUGIN_MANIFEST.md "$STAGE/usr/share/doc/atrios/ovos/PLUGIN_MANIFEST.md"
           install -m 644 board/yandex/station2/src/ovos/messagebus/UPSTREAM.md "$STAGE/usr/share/doc/atrios/ovos/UPSTREAM.md"
-          bash scripts/stage_station_command_spotter.sh --stage-dir "$STAGE" --host-binary "$RUNNER_TEMP/atri-spotter-host"
+          bash scripts/stage_station_command_spotter.sh --stage-dir "$STAGE" --host-binary "$RUNNER_TEMP/atri-spotter-host" --vqe-host-binary "$RUNNER_TEMP/atri-vqe-host"
 
       - name: Stage pinned offline Russian Vosk runtime and model
         run: |
