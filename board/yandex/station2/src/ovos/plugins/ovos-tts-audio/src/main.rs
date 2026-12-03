@@ -9,6 +9,7 @@ use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::net::UdpSocket;
 use std::time::Instant;
 use tracing::{error, info};
 
@@ -68,6 +69,65 @@ fn detect_mp3_sample_rate(data: &[u8]) -> Option<u32> {
         i += 1;
     }
     None
+}
+
+/// Precompute a 40ms-per-bucket normalized [0.0..1.0] speech amplitude envelope from a 16-bit WAV
+/// so the LED mouth strip moves in exact real-time lip-sync with the spoken TTS audio.
+fn compute_wav_envelope_40ms(wav: &[u8]) -> Vec<f32> {
+    if wav.len() <= 44 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return Vec::new();
+    }
+    let channels = u16::from_le_bytes([wav[22], wav[23]]).max(1) as usize;
+    let sample_rate = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]).max(8000) as usize;
+    // Find actual "data" chunk offset
+    let mut off = 12usize;
+    while off + 8 <= wav.len() {
+        let id = &wav[off..off + 4];
+        let sz = u32::from_le_bytes([wav[off + 4], wav[off + 5], wav[off + 6], wav[off + 7]]) as usize;
+        if id == b"data" {
+            off += 8;
+            break;
+        }
+        off = off.saturating_add(8 + sz);
+    }
+    if off >= wav.len() {
+        off = 44;
+    }
+    let pcm = &wav[off..];
+    let bytes_per_frame = channels * 2;
+    let bucket_frames = (sample_rate * 40) / 1000; // 40ms per bucket (25 Hz)
+    let bucket_bytes = (bucket_frames * bytes_per_frame).max(bytes_per_frame);
+    let mut raw_rms = Vec::with_capacity(pcm.len() / bucket_bytes + 1);
+    let mut peak = 1.0f32;
+    for chunk in pcm.chunks(bucket_bytes) {
+        let mut sum = 0.0f64;
+        let mut n = 0usize;
+        for s in chunk.chunks_exact(2) {
+            let v = i16::from_le_bytes([s[0], s[1]]) as f64;
+            sum += v * v;
+            n += 1;
+        }
+        let rms = if n > 0 { (sum / n as f64).sqrt() as f32 } else { 0.0 };
+        if rms > peak {
+            peak = rms;
+        }
+        raw_rms.push(rms);
+    }
+    let norm = (peak * 0.85).max(1200.0);
+    raw_rms
+        .into_iter()
+        .map(|r| {
+            let v = (r / norm).clamp(0.0, 1.0);
+            if v < 0.08 { 0.0 } else { v.powf(0.75) }
+        })
+        .collect()
+}
+
+fn send_voice_level(sock: Option<&UdpSocket>, level: f32) {
+    if let Some(s) = sock {
+        let msg = format!("level:{:.3}\n", level.clamp(0.0, 1.0));
+        let _ = s.send_to(msg.as_bytes(), "127.0.0.1:5055");
+    }
 }
 
 fn set_visual_state(ring_args: &[&str], screen_args: &[&str], mode: &str) {
@@ -263,7 +323,8 @@ impl TtsAudioPlugin {
                 "angry" => "speaking:angry",
                 _ => "speaking:default",
             };
-            set_visual_state(&["fill", "122", "90", "248"], &["eyes", eye_variant], "ai");
+            // Keep `eyes thinking` + `ring violet_thinking` running until TTS synthesis
+            // finishes and audio playback actually starts!
 
             let voice = if whisper { "ru+whisper" } else { "ru" };
             let wav_result: Result<Vec<u8>, String> = if let Some(vp) = try_voice_pack_wav(&utterance) {
@@ -344,17 +405,26 @@ impl TtsAudioPlugin {
                                 Err(std::io::Error::new(std::io::ErrorKind::Other, "failed to write mp3"))
                             }
                         };
+                        let envelope = if is_wav {
+                            compute_wav_envelope_40ms(&wav)
+                        } else {
+                            Vec::new()
+                        };
                         match spawn_res {
                             Ok(child) => {
+                                // Start speaking eyes & violet ring at the exact moment audio begins!
+                                set_visual_state(&["fill", "122", "90", "248"], &["eyes", eye_variant], "ai");
+                                let udp_sock = UdpSocket::bind("127.0.0.1:0").ok();
                                 {
                                     if let Ok(mut g) = active_child.lock() {
                                         *g = Some(child);
                                     }
                                 }
                                 let play_start = Instant::now();
-                                // Wait for playback completion unless killed by mycroft.stop or 25s safety cap
+                                // Wait for playback completion while streaming exact lip-sync mouth level
                                 loop {
-                                    if cancelled.load(Ordering::SeqCst) || play_start.elapsed() > std::time::Duration::from_secs(25) {
+                                    let elapsed = play_start.elapsed();
+                                    if cancelled.load(Ordering::SeqCst) || elapsed > std::time::Duration::from_secs(25) {
                                         if let Ok(mut g) = active_child.lock() {
                                             if let Some(mut c) = g.take() {
                                                 let _ = c.kill();
@@ -362,6 +432,11 @@ impl TtsAudioPlugin {
                                             }
                                         }
                                         break;
+                                    }
+                                    if !envelope.is_empty() {
+                                        let idx = (elapsed.as_millis() as usize) / 40;
+                                        let lvl = envelope.get(idx).copied().unwrap_or(0.0);
+                                        send_voice_level(udp_sock.as_ref(), lvl);
                                     }
                                     let done = active_child
                                         .lock()
@@ -387,8 +462,9 @@ impl TtsAudioPlugin {
                                     if done {
                                         break;
                                     }
-                                    std::thread::sleep(std::time::Duration::from_millis(15));
+                                    std::thread::sleep(std::time::Duration::from_millis(35));
                                 }
+                                send_voice_level(udp_sock.as_ref(), 0.0);
                                 info!(
                                     synth_ms,
                                     total_ms = t0.elapsed().as_millis() as u64,
