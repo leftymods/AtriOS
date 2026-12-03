@@ -2280,7 +2280,7 @@ fun AtriOSApp(
                                                                                     AtriSwitch(
                                                                                         checked = plugin.enabled,
                                                                                         onCheckedChange = { client.setOvosPlugin(plugin.id, it) },
-                                                                                        enabled = !client.isRelayActive(),
+                                                                                        enabled = true,
                                                                                         accentColor = palette.accent
                                                                                     )
                                                                                 }
@@ -2329,7 +2329,7 @@ fun AtriOSApp(
                                                                                     AtriPluginSetting(
                                                                                         plugin = plugin,
                                                                                         setting = setting,
-                                                                                        enabled = !client.isRelayActive() && plugin.enabled,
+                                                                                        enabled = plugin.enabled,
                                                                                         onChange = { value -> client.setOvosPluginSetting(plugin.id, setting.key, value) }
                                                                                     )
                                                                                 }
