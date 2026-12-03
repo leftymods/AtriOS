@@ -1165,10 +1165,12 @@ fn spawn_audio_loop(
                 } else {
                     (noise_rms * 2.3).max(200.0)
                 };
+                // keep_thr MUST stay above noise_rms, otherwise ambient room noise keeps
+                // `speaking = true` until the 10s hard utterance cap!
                 let keep_thr = if is_active {
-                    (start_thr * 0.50).max(50.0)
+                    (noise_rms * 1.22).max(start_thr * 0.78).max(65.0)
                 } else {
-                    (start_thr * 0.55).max(75.0)
+                    (noise_rms * 1.35).max(start_thr * 0.65).max(75.0)
                 };
                 let needed_hits: u32 = if is_active { 1 } else { 2 };
 
@@ -1241,13 +1243,18 @@ fn spawn_audio_loop(
                         }
                     }
                 }
-                if rms < keep_thr {
+                let dyn_keep_thr = if is_active {
+                    keep_thr.max((peak_rms * 0.18).min(noise_rms * 1.85))
+                } else {
+                    keep_thr
+                };
+                if rms < dyn_keep_thr {
                     silence_frames += 1;
                 } else {
                     silence_frames = 0;
                 }
 
-                let end_frames = if is_active { 20 } else { 11 };
+                let end_frames = if is_active { 16 } else { 11 };
                 if !hit_max && silence_frames < end_frames {
                     continue;
                 }
