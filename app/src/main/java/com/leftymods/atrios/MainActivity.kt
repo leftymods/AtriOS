@@ -375,6 +375,19 @@ fun AtriOSApp(
     var weatherForecast by remember { mutableStateOf("") }
     var timers by remember { mutableStateOf<List<TimerItem>>(emptyList()) }
     var alarms by remember { mutableStateOf<List<AlarmItem>>(emptyList()) }
+    var alarmSound by remember { mutableStateOf("sunrise_chimes") }
+    var timerSound by remember { mutableStateOf("crystal_pulse") }
+    var alertSounds by remember {
+        mutableStateOf(
+            listOf(
+                "sunrise_chimes" to "Sunrise Chimes",
+                "atri_aurora" to "Atri Aurora",
+                "gentle_marimba" to "Gentle Marimba",
+                "crystal_pulse" to "Crystal Pulse",
+                "morning_bells" to "Morning Bells",
+            )
+        )
+    }
     var ymSearchResults by remember { mutableStateOf<List<YMusicTrack>>(emptyList()) }
     var ymAlbumResults by remember { mutableStateOf<List<YMusicAlbum>>(emptyList()) }
     var ymOrbs by remember { mutableStateOf<List<YMusicOrb>>(emptyList()) }
@@ -598,6 +611,11 @@ fun AtriOSApp(
             onWeatherForecast = { weatherForecast = it },
             onTimersUpdate = { list -> timers = list },
             onAlarmsUpdate = { list -> alarms = list },
+            onAlertSoundsUpdate = { a, t, list ->
+                alarmSound = a
+                timerSound = t
+                if (list.isNotEmpty()) alertSounds = list
+            },
             onOvosPluginsUpdate = { available, plugins ->
                 ovosPluginSupport = available
                 ovosPlugins = plugins
@@ -1175,7 +1193,7 @@ fun AtriOSApp(
                                                             speakerTab = SpeakerTab.TIMERS
                                                             if (connected) {
                                                                 client.getTimers()
-                                                                client.getAlarms()
+                                                                client.getAlarms(); client.getAlertSounds()
                                                             }
                                                         }
                                                         SpeakerTab.SETTINGS -> {
@@ -1667,7 +1685,7 @@ fun AtriOSApp(
                                                         speakerTab = SpeakerTab.TIMERS
                                                         if (isOpenedSpeakerConnected) {
                                                             client.getTimers()
-                                                            client.getAlarms()
+                                                            client.getAlarms(); client.getAlertSounds()
                                                         }
                                                     }
                                                 )
@@ -1842,7 +1860,7 @@ fun AtriOSApp(
                                                             AtriPillButton(
                                                                 text = "Обновить",
                                                                 accentColor = palette.accent,
-                                                                onClick = { client.getTimers(); client.getAlarms() }
+                                                                onClick = { client.getTimers(); client.getAlarms(); client.getAlertSounds() }
                                                             )
                                                         }
                                                     } else null
@@ -1893,7 +1911,7 @@ fun AtriOSApp(
                                                     TimersAndAlarmsCard(
                                                         timers = timers,
                                                         alarms = alarms,
-                                                        onRefresh = { client.getTimers(); client.getAlarms() },
+                                                        onRefresh = { client.getTimers(); client.getAlarms(); client.getAlertSounds() },
                                                         onAddTimer = { secs ->
                                                             val nowSec = System.currentTimeMillis() / 1000L
                                                             val nextId = (timers.maxOfOrNull { it.id } ?: 0) + 1
@@ -1904,8 +1922,21 @@ fun AtriOSApp(
                                                             timers = if (id == null) emptyList() else timers.filterNot { it.id == id }
                                                             client.cancelTimers(id)
                                                         },
-                                                        onAddAlarm = { h, m -> client.setAlarm(h, m) },
+                                                        onAddAlarm = { h, m -> client.setAlarm(h, m, true) },
+                                                        onToggleAlarm = { h, m, enabled -> client.setAlarm(h, m, enabled) },
                                                         onCancelAlarm = { id -> client.cancelAlarms(id) },
+                                                        alarmSound = alarmSound,
+                                                        timerSound = timerSound,
+                                                        alertSounds = alertSounds,
+                                                        onSelectAlarmSound = { id ->
+                                                            alarmSound = id
+                                                            client.setAlertSound("alarm", id)
+                                                        },
+                                                        onSelectTimerSound = { id ->
+                                                            timerSound = id
+                                                            client.setAlertSound("timer", id)
+                                                        },
+                                                        onPreviewSound = { id -> client.previewAlertSound(id) },
                                                         showHeader = false
                                                     )
                                                 }

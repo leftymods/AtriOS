@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -356,12 +357,27 @@ fun TimersAndAlarmsCard(
     onAddTimer: (Int) -> Unit,
     onCancelTimer: (Int?) -> Unit,
     onAddAlarm: (Int, Int) -> Unit,
+    onToggleAlarm: (Int, Int, Boolean) -> Unit = { _, _, _ -> },
     onCancelAlarm: (Int?) -> Unit,
+    alarmSound: String = "sunrise_chimes",
+    timerSound: String = "crystal_pulse",
+    alertSounds: List<Pair<String, String>> = listOf(
+        "sunrise_chimes" to "Sunrise Chimes",
+        "atri_aurora" to "Atri Aurora",
+        "gentle_marimba" to "Gentle Marimba",
+        "crystal_pulse" to "Crystal Pulse",
+        "morning_bells" to "Morning Bells",
+    ),
+    onSelectAlarmSound: (String) -> Unit = {},
+    onSelectTimerSound: (String) -> Unit = {},
+    onPreviewSound: (String) -> Unit = {},
     showHeader: Boolean = true
 ) {
+    var selectedSection by remember { mutableIntStateOf(0) } // 0 = Будильники, 1 = Таймеры
+    var showAddAlarm by remember { mutableStateOf(false) }
+    var pickHour by remember { mutableIntStateOf(7) }
+    var pickMinute by remember { mutableIntStateOf(30) }
     var customMinutes by remember { mutableStateOf("5") }
-    var alarmHour by remember { mutableStateOf("07") }
-    var alarmMinute by remember { mutableStateOf("30") }
     var tickElapsed by remember(timers) { mutableIntStateOf(0) }
     LaunchedEffect(timers) {
         if (timers.isNotEmpty()) {
@@ -373,6 +389,350 @@ fun TimersAndAlarmsCard(
     }
 
     val accent = MaterialTheme.colorScheme.primary
+    val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Segmented switcher: Alarms | Timers
+        Surface(
+            shape = RoundedCornerShape(TypeUI.RadiusPill),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, TypeUI.Hairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    0 to ("Будильники" + if (alarms.isNotEmpty()) " · ${alarms.size}" else ""),
+                    1 to ("Таймеры" + if (timers.isNotEmpty()) " · ${timers.size}" else "")
+                ).forEach { (idx, label) ->
+                    val active = selectedSection == idx
+                    Surface(
+                        onClick = { selectedSection = idx },
+                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                        color = if (active) accent else Color.Transparent,
+                        modifier = Modifier.weight(1f).height(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = label,
+                                color = if (active) Color.White else TypeUI.TextSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selectedSection == 0) {
+            // ===== ALARMS VIEW =====
+            AtriSurfaceCard(
+                shape = RoundedCornerShape(TypeUI.RadiusCard),
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentPadding = PaddingValues(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Будильники",
+                            color = TypeUI.TextPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onRefresh) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Обновить", tint = TypeUI.TextSecondary)
+                            }
+                            Button(
+                                onClick = { showAddAlarm = !showAddAlarm },
+                                shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (showAddAlarm) "Скрыть" else "Добавить", fontSize = 13.sp)
+                            }
+                        }
+                    }
+
+                    if (showAddAlarm) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = surfaceHigh,
+                            border = BorderStroke(1.dp, TypeUI.Hairline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    // Hour stepper
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconButton(onClick = { pickHour = (pickHour + 1) % 24 }) {
+                                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "+1 час", tint = accent)
+                                        }
+                                        Text(
+                                            text = "%02d".format(pickHour),
+                                            color = TypeUI.TextPrimary,
+                                            fontSize = 36.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        IconButton(onClick = { pickHour = (pickHour + 23) % 24 }) {
+                                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "-1 час", tint = accent)
+                                        }
+                                    }
+                                    Text(":", color = TypeUI.TextSecondary, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                                    // Minute stepper (step 5 min for fast picking)
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconButton(onClick = { pickMinute = (pickMinute + 5) % 60 }) {
+                                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "+5 мин", tint = accent)
+                                        }
+                                        Text(
+                                            text = "%02d".format(pickMinute),
+                                            color = TypeUI.TextPrimary,
+                                            fontSize = 36.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        IconButton(onClick = { pickMinute = (pickMinute + 55) % 60 }) {
+                                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "-5 мин", tint = accent)
+                                        }
+                                    }
+                                }
+                                // Quick morning presets
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(7 to 0, 7 to 30, 8 to 0, 9 to 0).forEach { (h, m) ->
+                                        AssistChip(
+                                            onClick = { pickHour = h; pickMinute = m },
+                                            label = { Text("%02d:%02d".format(h, m)) }
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        onAddAlarm(pickHour, pickMinute)
+                                        showAddAlarm = false
+                                    },
+                                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Сохранить будильник на %02d:%02d".format(pickHour, pickMinute))
+                                }
+                            }
+                        }
+                    }
+
+                    if (alarms.isEmpty()) {
+                        Text(
+                            text = "Будильников пока нет — нажми «Добавить» или скажи Атри: «Поставь будильник на 7:30».",
+                            color = TypeUI.TextSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp
+                        )
+                    } else {
+                        val currentMelodyName = alertSounds.firstOrNull { it.first == alarmSound }?.second ?: alarmSound
+                        alarms.forEach { a ->
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = surfaceHigh,
+                                border = BorderStroke(1.dp, if (a.enabled) accent.copy(alpha = 0.35f) else TypeUI.Hairline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = a.formattedTime,
+                                            color = if (a.enabled) TypeUI.TextPrimary else TypeUI.TextSecondary,
+                                            fontSize = 32.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (a.enabled) "Мелодия: $currentMelodyName" else "Выключен",
+                                            color = TypeUI.TextSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        AtriSwitch(
+                                            checked = a.enabled,
+                                            onCheckedChange = { enabled -> onToggleAlarm(a.hour, a.minute, enabled) },
+                                            accentColor = accent
+                                        )
+                                        IconButton(onClick = { onCancelAlarm(a.id) }) {
+                                            Icon(
+                                                Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Удалить",
+                                                tint = TypeUI.Destructive
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (alarms.size > 1) {
+                            TextButton(onClick = { onCancelAlarm(null) }) {
+                                Text("Удалить все будильники", color = TypeUI.Destructive)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Alarm melody picker card
+            AlertMelodyPickerCard(
+                title = "Мелодия будильника",
+                selectedId = alarmSound,
+                sounds = alertSounds,
+                accent = accent,
+                onSelect = onSelectAlarmSound,
+                onPreview = onPreviewSound
+            )
+        } else {
+            // ===== TIMERS VIEW =====
+            AtriSurfaceCard(
+                shape = RoundedCornerShape(TypeUI.RadiusCard),
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentPadding = PaddingValues(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Таймеры", color = TypeUI.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        IconButton(onClick = onRefresh) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Обновить", tint = TypeUI.TextSecondary)
+                        }
+                    }
+
+                    if (timers.isEmpty()) {
+                        Text("Нет активных таймеров", color = TypeUI.TextSecondary, fontSize = 13.sp)
+                    } else {
+                        timers.forEach { t ->
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = surfaceHigh,
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        val liveRem = (t.remainingSecs - tickElapsed).coerceAtLeast(0)
+                                        Text(
+                                            text = formatDuration(liveRem),
+                                            color = TypeUI.TextPrimary,
+                                            fontSize = 28.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Таймер #${t.id} · из ${formatDuration(t.totalSecs)}",
+                                            color = TypeUI.TextSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    TextButton(onClick = { onCancelTimer(t.id) }) {
+                                        Text("Отменить", color = TypeUI.Destructive)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(60 to "1 мин", 300 to "5 мин", 600 to "10 мин", 900 to "15 мин", 1800 to "30 мин")
+                            .forEach { (secs, label) ->
+                                AssistChip(onClick = { onAddTimer(secs) }, label = { Text(label) })
+                            }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = customMinutes,
+                            onValueChange = { customMinutes = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Минуты") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        Button(
+                            onClick = {
+                                val mins = customMinutes.toIntOrNull() ?: 0
+                                if (mins in 1..1440) onAddTimer(mins * 60)
+                            },
+                            shape = RoundedCornerShape(TypeUI.RadiusPill)
+                        ) { Text("Запустить") }
+                        if (timers.isNotEmpty()) {
+                            TextButton(onClick = { onCancelTimer(null) }) {
+                                Text("Сброс", color = TypeUI.Destructive)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Timer melody picker card
+            AlertMelodyPickerCard(
+                title = "Мелодия таймера",
+                selectedId = timerSound,
+                sounds = alertSounds,
+                accent = accent,
+                onSelect = onSelectTimerSound,
+                onPreview = onPreviewSound
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlertMelodyPickerCard(
+    title: String,
+    selectedId: String,
+    sounds: List<Pair<String, String>>,
+    accent: Color,
+    onSelect: (String) -> Unit,
+    onPreview: (String) -> Unit
+) {
     AtriSurfaceCard(
         shape = RoundedCornerShape(TypeUI.RadiusCard),
         containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -380,191 +740,57 @@ fun TimersAndAlarmsCard(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (showHeader) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Text(
+                text = title,
+                color = TypeUI.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            sounds.forEach { (id, name) ->
+                val selected = id == selectedId
+                Surface(
+                    onClick = { onSelect(id) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (selected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, if (selected) accent else TypeUI.Hairline),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        AtriIconBadge(
-                            icon = Icons.Rounded.Timer,
-                            tint = accent,
-                            size = 38.dp,
-                            iconSize = 20.dp
-                        )
-                        Text(
-                            text = "Таймеры и будильники",
-                            color = TypeUI.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = "Обновить",
-                            tint = TypeUI.TextSecondary
-                        )
-                    }
-                }
-            }
-
-            // Timers section
-            Text("Таймеры", color = TypeUI.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            if (timers.isEmpty()) {
-                Text(
-                    "Нет активных таймеров",
-                    color = TypeUI.TextSecondary,
-                    fontSize = 13.sp
-                )
-            } else {
-                timers.forEach { t ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, TypeUI.Hairline)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Column {
-                                Text("Таймер #${t.id}", color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                val liveRem = (t.remainingSecs - tickElapsed).coerceAtLeast(0)
-                                Text(
-                                    "Осталось: ${formatDuration(liveRem)} из ${formatDuration(t.totalSecs)}",
-                                    color = TypeUI.TextSecondary,
-                                    fontSize = 13.sp
-                                )
-                            }
-                            TextButton(onClick = { onCancelTimer(t.id) }) {
-                                Text("Отменить", color = TypeUI.Destructive)
-                            }
+                            Icon(
+                                imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = if (selected) accent else TypeUI.TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = name,
+                                color = TypeUI.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                        IconButton(
+                            onClick = { onPreview(id) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Прослушать",
+                                tint = accent
+                            )
                         }
                     }
-                }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf(60 to "1 мин", 300 to "5 мин", 600 to "10 мин", 900 to "15 мин", 1800 to "30 мин")
-                    .forEach { (secs, label) ->
-                        AssistChip(onClick = { onAddTimer(secs) }, label = { Text("+$label") })
-                    }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = customMinutes,
-                    onValueChange = { customMinutes = it.filter(Char::isDigit).take(4) },
-                    label = { Text("Минуты") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                    singleLine = true
-                )
-                Button(
-                    onClick = {
-                        val mins = customMinutes.toIntOrNull() ?: 0
-                        if (mins in 1..1440) onAddTimer(mins * 60)
-                    },
-                    shape = RoundedCornerShape(TypeUI.RadiusPill)
-                ) { Text("Запустить") }
-                if (timers.isNotEmpty()) {
-                    TextButton(onClick = { onCancelTimer(null) }) { Text("Сброс всех", color = TypeUI.Destructive) }
-                }
-            }
-
-            HorizontalDivider(color = TypeUI.Hairline)
-
-            // Alarms section
-            Text("Будильники", color = TypeUI.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            if (alarms.isEmpty()) {
-                Text(
-                    "Нет установленных будильников",
-                    color = TypeUI.TextSecondary,
-                    fontSize = 13.sp
-                )
-            } else {
-                alarms.forEach { a ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, TypeUI.Hairline)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                AtriIconBadge(
-                                    icon = Icons.Rounded.Alarm,
-                                    tint = accent,
-                                    size = 34.dp,
-                                    iconSize = 18.dp
-                                )
-                                Text(a.formattedTime, color = TypeUI.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    if (a.enabled) "Вкл" else "Выкл",
-                                    color = TypeUI.TextSecondary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                            TextButton(onClick = { onCancelAlarm(a.id) }) {
-                                Text("Удалить", color = TypeUI.Destructive)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = alarmHour,
-                    onValueChange = { alarmHour = it.filter(Char::isDigit).take(2) },
-                    label = { Text("Час") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = alarmMinute,
-                    onValueChange = { alarmMinute = it.filter(Char::isDigit).take(2) },
-                    label = { Text("Мин") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                    singleLine = true
-                )
-                Button(
-                    onClick = {
-                        val h = (alarmHour.toIntOrNull() ?: 7).coerceIn(0, 23)
-                        val m = (alarmMinute.toIntOrNull() ?: 0).coerceIn(0, 59)
-                        onAddAlarm(h, m)
-                    },
-                    shape = RoundedCornerShape(TypeUI.RadiusPill)
-                ) { Text("Добавить") }
-            }
-            if (alarms.isNotEmpty()) {
-                TextButton(onClick = { onCancelAlarm(null) }) {
-                    Text("Удалить все будильники", color = TypeUI.Destructive)
                 }
             }
         }

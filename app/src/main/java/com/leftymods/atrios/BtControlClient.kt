@@ -128,6 +128,7 @@ class BtControlClient(
     private val onWeatherForecast: (String) -> Unit = {},
     private val onTimersUpdate: (List<TimerItem>) -> Unit = {},
     private val onAlarmsUpdate: (List<AlarmItem>) -> Unit = {},
+    private val onAlertSoundsUpdate: (String, String, List<Pair<String, String>>) -> Unit = { _, _, _ -> },
     private val onOvosPluginsUpdate: (Boolean, List<OvosPluginInfo>) -> Unit = { _, _ -> },
     private val onBtSpeakerPush: (Boolean) -> Unit = {},
     private val onRelayInfo: (String, String, String) -> Unit = { _, _, _ -> },
@@ -1042,6 +1043,16 @@ class BtControlClient(
     // Alarms (#10 contract)
     fun getAlarms() = sendCommand(JSONObject().put("cmd", "get_alarms"))
 
+    fun getAlertSounds() = sendCommand(JSONObject().put("cmd", "get_alert_sounds"))
+
+    fun setAlertSound(target: String, sound: String) = sendCommand(
+        JSONObject().put("cmd", "set_alert_sound").put("target", target).put("sound", sound)
+    )
+
+    fun previewAlertSound(sound: String) = sendCommand(
+        JSONObject().put("cmd", "preview_alert_sound").put("sound", sound)
+    )
+
     fun setAlarm(hour: Int, minute: Int, enabled: Boolean = true) = sendCommand(
         JSONObject()
             .put("cmd", "set_alarm")
@@ -1331,6 +1342,24 @@ class BtControlClient(
                 withContext(Dispatchers.Main) {
                     onAlarmsUpdate(alarms)
                     if (msg.isNotBlank()) onMessage(msg, !ok)
+                }
+            }
+            "alert_sounds" -> {
+                val alarmSound = json.optString("alarm_sound", "sunrise_chimes")
+                val timerSound = json.optString("timer_sound", "crystal_pulse")
+                val arr = json.optJSONArray("sounds")
+                val list = buildList {
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val id = item.optString("id")
+                            val name = item.optString("name", id)
+                            if (id.isNotBlank()) add(id to name)
+                        }
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    onAlertSoundsUpdate(alarmSound, timerSound, list)
                 }
             }
             "weather_forecast" -> {
