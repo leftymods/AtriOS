@@ -21,7 +21,7 @@ const MONO_FRAME_BYTES: usize = FRAME_SAMPLES * 2; // 1024 B
 const DUAL_FRAME_BYTES: usize = MONO_FRAME_BYTES * 2; // 2048 B interleaved (vqe_0, vqe_bnr_0)
 const PRE_ROLL_FRAMES: usize = 12; // 384 ms bounded pre-roll
 const MAX_UTTERANCE_BYTES: usize = SR * 2 * 10; // 10 s hard upper bound (320 KiB)
-const ACTIVE_WINDOW_SECS: u64 = 8;
+const ACTIVE_WINDOW_SECS: u64 = 4;
 
 const VOSK_LIB_PATHS: &[&str] = &[
     "/usr/lib/atrios/libvosk.so",
@@ -1227,7 +1227,7 @@ fn spawn_audio_loop(
                     silence_frames = 0;
                 }
 
-                let end_frames = if is_active { 25 } else { 11 };
+                let end_frames = if is_active { 20 } else { 11 };
                 if !hit_max && silence_frames < end_frames {
                     continue;
                 }

@@ -1,17 +1,78 @@
 {
   "schema": 1,
   "id": "ovos-tts-audio",
-  "name": "Atri TTS & Audio",
-  "version": "0.1.0",
+  "name": "Atri TTS & Audio (Эмоциональный русский)",
+  "version": "0.2.0",
   "api_version": 1,
   "binary": "ovos-tts-audio",
-  "capabilities": ["tts", "audio.playback"],
+  "capabilities": [
+    "tts",
+    "audio.playback"
+  ],
   "default_enabled": true,
   "settings": [
     {
+      "key": "tts_provider",
+      "label": "Источник голоса (TTS)",
+      "description": "OpenRouter TTS использует ключ из плагина Atri Persona.",
+      "kind": "choice",
+      "default": "openrouter",
+      "choices": [
+        {
+          "value": "openrouter",
+          "label": "OpenRouter TTS (эмоции, русский)"
+        },
+        {
+          "value": "atri",
+          "label": "Atri AI TTS"
+        },
+        {
+          "value": "local",
+          "label": "Локальный голос (espeak-ng)"
+        }
+      ]
+    },
+    {
+      "key": "tts_model",
+      "label": "Модель голоса OpenRouter",
+      "description": "ElevenLabs v4 Turbo и Fish Audio S3 Pro поддерживают живой русский с эмоциями.",
+      "kind": "choice",
+      "default": "elevenlabs/eleven-v4-turbo",
+      "choices": [
+        {
+          "value": "elevenlabs/eleven-v4-turbo",
+          "label": "ElevenLabs v4 Turbo (топ эмоции, быстрый)"
+        },
+        {
+          "value": "fish-audio/s3-pro:free",
+          "label": "Fish Audio S3 Pro Free (бесплатный, эмоции)"
+        },
+        {
+          "value": "openai/gpt-4o-mini-tts",
+          "label": "OpenAI GPT-4o Mini TTS (инструкции эмоций)"
+        },
+        {
+          "value": "elevenlabs/eleven-multilingual-v2",
+          "label": "ElevenLabs Multilingual v2 (выразительный)"
+        },
+        {
+          "value": "mistralai/voxtral-mini-tts-3-0",
+          "label": "Mistral Voxtral TTS 3 (эмоции)"
+        }
+      ]
+    },
+    {
+      "key": "tts_voice",
+      "label": "Голос (voice)",
+      "description": "Например: alloy, coral, nova, shimmer (или имя/ID голоса выбранной модели).",
+      "kind": "text",
+      "default": "alloy",
+      "max_length": 128
+    },
+    {
       "key": "speed",
-      "label": "Скорость синтеза речи",
-      "description": "Скорость локального резервного голоса.",
+      "label": "Скорость локального голоса",
+      "description": "Скорость резервного голоса espeak-ng.",
       "kind": "integer",
       "default": 155,
       "min": 100,

@@ -1,29 +1,61 @@
 {
   "schema": 1,
   "id": "ovos-persona",
-  "name": "Atri Persona (HTTPS AI)",
-  "version": "0.1.0",
+  "name": "Atri Persona (OpenRouter / HTTPS AI)",
+  "version": "0.2.0",
   "api_version": 1,
   "binary": "ovos-persona",
-  "capabilities": ["persona", "transformer"],
+  "capabilities": [
+    "persona",
+    "transformer"
+  ],
   "default_enabled": true,
   "settings": [
     {
-      "key": "endpoint",
-      "label": "HTTPS API",
-      "description": "Публичный HTTPS адрес сервера Atri AI. Пустое поле использует сервер по умолчанию.",
+      "key": "provider",
+      "label": "Провайдер ИИ",
+      "description": "OpenRouter позволяет выбрать любую модель и озвучку по одному ключу.",
+      "kind": "choice",
+      "default": "openrouter",
+      "choices": [
+        {
+          "value": "openrouter",
+          "label": "OpenRouter (LLM + TTS)"
+        },
+        {
+          "value": "atri",
+          "label": "Atri AI (по умолчанию)"
+        },
+        {
+          "value": "openai_compat",
+          "label": "Свой OpenAI-совместимый API"
+        }
+      ]
+    },
+    {
+      "key": "model",
+      "label": "Модель OpenRouter",
+      "description": "Например: google/gemini-2.5-flash, openai/gpt-4o-mini, deepseek/deepseek-chat, qwen/qwen-2.5-72b-instruct.",
       "kind": "text",
-      "default": "",
-      "max_length": 256
+      "default": "google/gemini-2.5-flash",
+      "max_length": 128
     },
     {
       "key": "api_token",
-      "label": "Токен API",
-      "description": "Хранится на колонке и скрыт в ответах менеджера.",
+      "label": "API-ключ (OpenRouter / Atri)",
+      "description": "Ключ sk-or-v1-... для OpenRouter или токен Atri AI. Хранится на колонке и скрыт.",
       "kind": "text",
       "default": "",
       "secret": true,
       "max_length": 4096
+    },
+    {
+      "key": "endpoint",
+      "label": "HTTPS API (опционально)",
+      "description": "Для OpenRouter оставь пустым (подставится openrouter.ai/api/v1).",
+      "kind": "text",
+      "default": "",
+      "max_length": 256
     }
   ]
 }

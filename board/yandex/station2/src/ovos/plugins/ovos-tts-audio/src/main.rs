@@ -41,6 +41,35 @@ pub fn scale_wav_pcm(wav: &mut [u8], gain: f32) {
     }
 }
 
+fn detect_mp3_sample_rate(data: &[u8]) -> Option<u32> {
+    let mut i = 0usize;
+    if data.len() > 10 && &data[..3] == b"ID3" {
+        let size = ((data[6] as usize & 0x7f) << 21)
+            | ((data[7] as usize & 0x7f) << 14)
+            | ((data[8] as usize & 0x7f) << 7)
+            | (data[9] as usize & 0x7f);
+        i = (10 + size).min(data.len());
+    }
+    let limit = (i + 4096).min(data.len().saturating_sub(4));
+    while i < limit {
+        if data[i] == 0xFF && (data[i + 1] & 0xE0) == 0xE0 {
+            let ver = (data[i + 1] >> 3) & 0x03;
+            let sr_idx = ((data[i + 2] >> 2) & 0x03) as usize;
+            if sr_idx < 3 {
+                let sr = match ver {
+                    3 => [44100, 48000, 32000][sr_idx], // MPEG1
+                    2 => [22050, 24000, 16000][sr_idx], // MPEG2
+                    0 => [11025, 12000, 8000][sr_idx],  // MPEG2.5
+                    _ => continue,
+                };
+                return Some(sr);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn set_visual_state(ring_args: &[&str], screen_args: &[&str], mode: &str) {
     let _ = std::fs::create_dir_all("/var/run/atrios");
     let _ = std::fs::write("/var/run/atrios/screen_mode", format!("{mode}\n"));
@@ -228,7 +257,13 @@ impl TtsAudioPlugin {
                 MSG_AUDIO_OUTPUT_START,
                 json!({"whisper": whisper}),
             ));
-            set_visual_state(&["fill", "122", "90", "248"], &["eyes", "speaking:default"], "ai");
+            let eye_variant = match emotion.as_str() {
+                "happy" | "excited" => "speaking:happy",
+                "sad" => "speaking:sad",
+                "angry" => "speaking:angry",
+                _ => "speaking:default",
+            };
+            set_visual_state(&["fill", "122", "90", "248"], &["eyes", eye_variant], "ai");
 
             let voice = if whisper { "ru+whisper" } else { "ru" };
             let wav_result: Result<Vec<u8>, String> = if let Some(vp) = try_voice_pack_wav(&utterance) {
@@ -273,23 +308,43 @@ impl TtsAudioPlugin {
 
             match wav_result {
                 Ok(mut wav) => {
-                    if whisper {
+                    let is_wav = wav.len() > 44 && &wav[..4] == b"RIFF" && &wav[8..12] == b"WAVE";
+                    if whisper && is_wav {
                         scale_wav_pcm(&mut wav, 0.35);
                     }
                     let synth_ms = t0.elapsed().as_millis() as u64;
                     if !cancelled.load(Ordering::SeqCst) {
-                        let wav_path = "/tmp/atrios-tts-out.wav";
-                        let write_ok = std::fs::write(wav_path, &wav).is_ok();
-                        match if write_ok {
-                            Command::new("/usr/bin/aplay")
-                                .args(["-q", "-D", "default", wav_path])
-                                .stdin(Stdio::null())
-                                .stdout(Stdio::null())
-                                .stderr(Stdio::null())
-                                .spawn()
+                        let spawn_res = if is_wav {
+                            let wav_path = "/tmp/atrios-tts-out.wav";
+                            if std::fs::write(wav_path, &wav).is_ok() {
+                                Command::new("/usr/bin/aplay")
+                                    .args(["-q", "-D", "default", wav_path])
+                                    .stdin(Stdio::null())
+                                    .stdout(Stdio::null())
+                                    .stderr(Stdio::null())
+                                    .spawn()
+                            } else {
+                                Err(std::io::Error::new(std::io::ErrorKind::Other, "failed to write wav"))
+                            }
                         } else {
-                            Err(std::io::Error::new(std::io::ErrorKind::Other, "failed to write wav"))
-                        } {
+                            // MP3 stream from OpenRouter TTS (ElevenLabs / Fish Audio / OpenAI)
+                            let mp3_path = "/tmp/atrios-tts-out.mp3";
+                            let sr = detect_mp3_sample_rate(&wav).unwrap_or(24000);
+                            if std::fs::write(mp3_path, &wav).is_ok() {
+                                let cmd = format!(
+                                    "/usr/bin/atri-mp3dec < {mp3_path} | /usr/bin/aplay -q -D default -t raw -f S16_LE -r {sr} -c 2"
+                                );
+                                Command::new("/bin/sh")
+                                    .args(["-c", &cmd])
+                                    .stdin(Stdio::null())
+                                    .stdout(Stdio::null())
+                                    .stderr(Stdio::null())
+                                    .spawn()
+                            } else {
+                                Err(std::io::Error::new(std::io::ErrorKind::Other, "failed to write mp3"))
+                            }
+                        };
+                        match spawn_res {
                             Ok(child) => {
                                 {
                                     if let Ok(mut g) = active_child.lock() {
