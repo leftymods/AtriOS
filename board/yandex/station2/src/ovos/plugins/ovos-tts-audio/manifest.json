@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "id": "ovos-tts-audio",
-  "name": "Atri TTS & Audio (Piper Irina / Qwen3-TTS / CosyVoice)",
-  "version": "0.3.0",
+  "name": "Atri TTS & Audio (Qwen3-TTS Бесплатно / CosyVoice / Fish)",
+  "version": "0.4.0",
   "api_version": 1,
   "binary": "ovos-tts-audio",
   "capabilities": [
@@ -14,10 +14,14 @@
     {
       "key": "tts_provider",
       "label": "Провайдер озвучки (TTS)",
-      "description": "По умолчанию работает локальный нейросетевой русский голос Piper (Ирина) без ключей. Можно переключить на Qwen3-TTS, CosyVoice2 или Fish Audio.",
+      "description": "Qwen3-TTS Бесплатно работает без ключа прямо из РФ с живым русским и эмоциями. Для мгновенного ответа (<1 с) можно выбрать SiliconFlow или DashScope.",
       "kind": "choice",
-      "default": "local",
+      "default": "qwen3_free",
       "choices": [
+        {
+          "value": "qwen3_free",
+          "label": "Qwen3-TTS Бесплатно (HF Space — эмоции, русский, без ключа)"
+        },
         {
           "value": "dashscope_qwen3",
           "label": "Qwen3-TTS (Alibaba DashScope — эмоции, русский)"
@@ -72,9 +76,9 @@
     {
       "key": "tts_voice",
       "label": "Голос (voice / reference_id)",
-      "description": "Для Qwen3-TTS: Cherry, Serena, Ethan; для CosyVoice2: FunAudioLLM/CosyVoice2-0.5B:anna; для Fish Audio: ID голоса.",
+      "description": "Для Qwen3-TTS: Serena (жен.), Vivian (жен.), Ryan (муж.), Aiden (муж.); для CosyVoice2: FunAudioLLM/CosyVoice2-0.5B:anna.",
       "kind": "text",
-      "default": "Cherry",
+      "default": "Serena",
       "max_length": 128
     },
     {

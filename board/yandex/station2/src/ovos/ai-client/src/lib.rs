@@ -145,7 +145,7 @@ impl AiClient {
             .get_str("tts_provider")
             .map(str::trim)
             .filter(|v| !v.is_empty())
-            .unwrap_or("dashscope_qwen3")
+            .unwrap_or("qwen3_free")
             .to_string();
 
         let tts_model = tts
@@ -331,6 +331,7 @@ impl AiClient {
         }
         match self.tts_provider.as_str() {
             "local" => Err("local TTS selected".into()),
+            "qwen3_free" => self.synthesize_qwen3_hf_space(text, emotion, cancel),
             "dashscope_qwen3" => self.synthesize_dashscope_qwen3(text, emotion, cancel),
             "siliconflow" => self.synthesize_siliconflow(text, emotion, cancel),
             "fish_audio" => self.synthesize_fish_audio(text, emotion, cancel),
@@ -338,6 +339,87 @@ impl AiClient {
             "atri" => self.synthesize_atri_legacy(text, emotion, cancel),
             _ => Err("no remote TTS configured".into()),
         }
+    }
+
+    fn synthesize_qwen3_hf_space(
+        &self,
+        text: &str,
+        emotion: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        let base = "https://qwen-qwen3-tts.hf.space";
+        let speaker = match self.tts_voice.as_str() {
+            "Serena" | "Vivian" | "Ono_anna" | "Sohee" | "Ryan" | "Aiden" | "Dylan" | "Eric" | "Uncle_fu" => {
+                self.tts_voice.as_str()
+            }
+            _ => "Serena",
+        };
+        let instruct = match emotion {
+            "happy" | "excited" => "Speak warmly, cheerfully and expressively in Russian.",
+            "sad" => "Speak softly, gently and slightly sadly in Russian.",
+            "angry" => "Speak firmly and energetically in Russian.",
+            "whisper" => "Speak in a very soft, quiet whisper in Russian.",
+            _ => "Speak naturally, warmly and clearly in Russian.",
+        };
+        let payload = obj(vec![(
+            "data",
+            Json::Arr(vec![
+                Json::Str(text.to_string()),
+                Json::Str("Russian".into()),
+                Json::Str(speaker.into()),
+                Json::Str(instruct.into()),
+                Json::Str("0.6B".into()),
+            ]),
+        )]);
+        let headers = [("User-Agent", "AtriOS/1.0")];
+        let call_resp = https::request_json(
+            &format!("{base}/gradio_api/call/generate_custom_voice"),
+            Some(&payload),
+            &headers,
+            self.ca_file.as_deref(),
+            15,
+            64 * 1024,
+            Some(cancel),
+        )?;
+        let event_id = call_resp
+            .get_str("event_id")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Qwen3-TTS Space did not return event_id".to_string())?;
+
+        let sse_bytes = https::request_bytes(
+            &format!("{base}/gradio_api/call/generate_custom_voice/{event_id}"),
+            None,
+            &headers,
+            self.ca_file.as_deref(),
+            35,
+            256 * 1024,
+            Some(cancel),
+        )?;
+        let sse = String::from_utf8_lossy(&sse_bytes);
+        let url_key = "\"url\": \"";
+        let url_key_compact = "\"url\":\"";
+        let audio_url = sse
+            .find(url_key)
+            .map(|i| &sse[i + url_key.len()..])
+            .or_else(|| sse.find(url_key_compact).map(|i| &sse[i + url_key_compact.len()..]))
+            .and_then(|rest| rest.find('"').map(|end| &rest[..end]))
+            .filter(|u| u.starts_with("https://"))
+            .ok_or_else(|| "Qwen3-TTS Space did not return audio URL".to_string())?;
+
+        let wav = https::request_bytes(
+            audio_url,
+            None,
+            &headers,
+            self.ca_file.as_deref(),
+            20,
+            MAX_AUDIO_BYTES,
+            Some(cancel),
+        )?;
+        if wav.len() <= 44 {
+            return Err("Qwen3-TTS Space returned empty audio".into());
+        }
+        Ok(wav)
     }
 
     fn synthesize_dashscope_qwen3(
