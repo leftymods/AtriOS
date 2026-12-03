@@ -57,7 +57,7 @@ fn set_visual_state(ring_args: &[&str], screen_args: &[&str], mode: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    if ring_args.first() == Some(&"off") {
+    if matches!(ring_args.first(), Some(&"off") | Some(&"fill")) {
         let _ = Command::new("/usr/lib/atrios/light")
             .arg("ring")
             .args(ring_args)
@@ -74,13 +74,25 @@ fn set_visual_state(ring_args: &[&str], screen_args: &[&str], mode: &str) {
             .stderr(Stdio::null())
             .spawn();
     }
-    let _ = Command::new("/usr/lib/atrios/light")
-        .arg("screen")
-        .args(screen_args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    // `light screen eyes ...` runs an infinite animation loop and MUST be spawned,
+    // never waited on with `.status()`, otherwise TTS playback never starts!
+    if screen_args.first() == Some(&"eyes") {
+        let _ = Command::new("/usr/lib/atrios/light")
+            .arg("screen")
+            .args(screen_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    } else {
+        let _ = Command::new("/usr/lib/atrios/light")
+            .arg("screen")
+            .args(screen_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 fn try_voice_pack_wav(utterance: &str) -> Option<Vec<u8>> {

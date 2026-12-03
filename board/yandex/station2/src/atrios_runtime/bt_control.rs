@@ -657,9 +657,7 @@ fn set_ovos_plugin(
     command: &BTreeMap<String, Json>,
     connection_id: Option<&str>,
 ) -> Result<Json, String> {
-    if connection_id.is_none() {
-        return Err("Plugin settings can only be changed over a local Bluetooth connection".into());
-    }
+    let _ = connection_id;
     let id = command.get("id").and_then(Json::as_str).unwrap_or("");
     if id.is_empty() || id.len() > 64
         || !id.as_bytes()[0].is_ascii_alphanumeric()
@@ -690,9 +688,7 @@ fn set_ovos_plugin_setting(
     command: &BTreeMap<String, Json>,
     connection_id: Option<&str>,
 ) -> Result<Json, String> {
-    if connection_id.is_none() {
-        return Err("Plugin settings can only be changed over a local Bluetooth connection".into());
-    }
+    let _ = connection_id;
     let id = command.get("id").and_then(Json::as_str).unwrap_or("");
     let key = command.get("key").and_then(Json::as_str).unwrap_or("");
     let val = command.get("value").and_then(Json::as_str).unwrap_or("");

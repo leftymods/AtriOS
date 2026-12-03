@@ -932,7 +932,7 @@ fn spawn_audio_loop(
                             MSG_RECORD_BEGIN,
                             json!({"mode": "active", "spotter": "hardware_button"}),
                         ));
-                        trigger_light(&["ring", "green", "8"]);
+                        trigger_light(&["ring", "fill", "0", "210", "130"]);
                         trigger_light(&["screen", "eyes", "listening"]);
                     }
                 }
@@ -1057,7 +1057,7 @@ fn spawn_audio_loop(
                             MSG_RECORD_BEGIN,
                             json!({"mode": "active", "spotter": "station_oem"}),
                         ));
-                        trigger_light(&["ring", "green", "8"]);
+                        trigger_light(&["ring", "fill", "0", "210", "130"]);
                         trigger_light(&["screen", "eyes", "listening"]);
                     }
                 }
