@@ -28,7 +28,40 @@ const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 const FISH_AUDIO_TTS_URL: &str = "https://api.fish.audio/v1/tts";
 const ATRI_BASE_URL: &str = "https://ai.leftymods.tech";
 
-const SYSTEM_PROMPT_RU: &str = "Ты — Атри, умная голосовая колонка и дружелюбный ИИ-ассистент на русском языке. Если спрашивают «кто ты» или «как тебя зовут», представляйся: «Я Атри, твоя умная голосовая колонка и помощник». Отвечай всегда по существу, кратко (1-2 предложения), живым разговорным русским, без markdown и списков. В самом начале ответа ставь тег эмоции: [emotion:neutral], [emotion:happy], [emotion:sad], [emotion:angry] или [emotion:whisper].";
+fn build_system_prompt_ru() -> String {
+    let time_str = std::process::Command::new("/bin/date")
+        .arg("+%H:%M")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "неизвестно".into());
+    let vol_str = fs::read_to_string("/var/lib/atrios/volume")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "50".into());
+    format!(
+        "Ты — Атри, умная голосовая колонка и дружелюбный ИИ-ассистент на русском языке. \
+         Текущее время: {time_str}. Текущая громкость: {vol_str}%. \
+         Если спрашивают «кто ты» или «как тебя зовут», представляйся: «Я Атри, твоя умная голосовая колонка и помощник». \
+         Отвечай всегда по существу, кратко (1-2 предложения), живым разговорным русским, без markdown и списков. \
+         В начале ответа ставь тег эмоции: [emotion:neutral], [emotion:happy], [emotion:sad], [emotion:angry] или [emotion:whisper]. \
+         У тебя есть MCP-инструменты управления колонкой — если пользователь просит выполнить действие, добавляй в ответ нужный тег инструмента:\n\
+         - [tool:set_volume(число 5..100)] — поставить точную громкость\n\
+         - [tool:adjust_volume(дельта -50..50)] — сделать громче (+15) или тише (-15)\n\
+         - [tool:ymusic_wave()] — включить Мою волну в Яндекс Музыке\n\
+         - [tool:ymusic_likes()] — включить треки Мне нравится\n\
+         - [tool:ymusic_search(название или исполнитель)] — найти и включить песню\n\
+         - [tool:ymusic_control(play|pause|next|prev|like|dislike|stop)] — управление плеером\n\
+         - [tool:set_alarm(час,минута)] — поставить будильник (например [tool:set_alarm(7,30)])\n\
+         - [tool:cancel_alarms()] — выключить все будильники\n\
+         - [tool:set_timer(секунды)] — поставить таймер (например 5 минут = [tool:set_timer(300)])\n\
+         - [tool:set_bluetooth(on|off)] — включить или выключить Bluetooth-колонку\n\
+         Пример: [emotion:happy] [tool:set_volume(60)] [tool:ymusic_wave()] Ставлю громкость 60 и включаю Мою волну!"
+    )
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AiProvider {
@@ -231,7 +264,7 @@ impl AiClient {
         let messages = Json::Arr(vec![
             obj(vec![
                 ("role", Json::Str("system".into())),
-                ("content", Json::Str(SYSTEM_PROMPT_RU.into())),
+                ("content", Json::Str(build_system_prompt_ru())),
             ]),
             obj(vec![
                 ("role", Json::Str("user".into())),
@@ -701,6 +734,44 @@ pub fn extract_emotion_tag(raw: &str) -> (String, String) {
         }
     }
     (text.trim().to_string(), detected)
+}
+
+/// Extract and strip inline MCP tool calls `[tool:name(args)]` from an LLM response.
+pub fn extract_mcp_tools(raw: &str) -> (String, Vec<(String, String)>) {
+    let mut text = raw.to_string();
+    let mut tools = Vec::new();
+    while let Some(start) = text.find("[tool:") {
+        let after = &text[start + 6..];
+        if let Some(rel_end) = after.find(']') {
+            let body = after[..rel_end].trim();
+            if let Some(lp) = body.find('(') {
+                let name = body[..lp].trim().to_ascii_lowercase();
+                let args = body[lp + 1..]
+                    .trim_end_matches(')')
+                    .trim()
+                    .trim_matches('"')
+                    .trim_matches('\'')
+                    .to_string();
+                if !name.is_empty() {
+                    tools.push((name, args));
+                }
+            } else if !body.is_empty() {
+                tools.push((body.to_ascii_lowercase(), String::new()));
+            }
+            let end = start + 6 + rel_end + 1;
+            let mut next = String::with_capacity(text.len());
+            next.push_str(text[..start].trim_end());
+            let tail = text[end..].trim_start();
+            if !next.is_empty() && !tail.is_empty() {
+                next.push(' ');
+            }
+            next.push_str(tail);
+            text = next;
+        } else {
+            break;
+        }
+    }
+    (text.trim().to_string(), tools)
 }
 
 fn read_private_json(path: &str) -> Result<Option<Json>, String> {
