@@ -20,7 +20,7 @@ const FRAME_SAMPLES: usize = 512; // 32 ms @ 16 kHz
 const MONO_FRAME_BYTES: usize = FRAME_SAMPLES * 2; // 1024 B
 const DUAL_FRAME_BYTES: usize = MONO_FRAME_BYTES * 2; // 2048 B interleaved (vqe_0, vqe_bnr_0)
 const PRE_ROLL_FRAMES: usize = 12; // 384 ms bounded pre-roll
-const MAX_UTTERANCE_BYTES: usize = SR * 2 * 10; // 10 s hard upper bound (320 KiB)
+const MAX_UTTERANCE_BYTES: usize = SR * 2 * 6; // 6 s hard upper bound (192 KiB)
 const ACTIVE_WINDOW_SECS: u64 = 4;
 
 const VOSK_LIB_PATHS: &[&str] = &[
@@ -423,17 +423,18 @@ impl VoskEngine {
         self.full_stream_incomplete = false;
     }
 
-    fn feed_full_stream(&mut self, pcm: &[u8]) {
+    fn feed_full_stream(&mut self, pcm: &[u8]) -> (bool, String) {
         if pcm.is_empty() || self.full_stream_incomplete {
-            return;
+            return (false, self.full_stream_text.clone());
         }
         let accepted = unsafe {
             (self.accept)(self.rec_full, pcm.as_ptr() as *const c_char, pcm.len() as c_int)
         };
         if accepted < 0 {
             self.full_stream_incomplete = true;
-            return;
+            return (false, self.full_stream_text.clone());
         }
+        let mut endpointed = false;
         if accepted > 0 {
             if let Some(result) = self.result_res {
                 let (text, confidence) = unsafe {
@@ -444,10 +445,21 @@ impl VoskEngine {
                     self.full_stream_confidence_sum += score;
                     self.full_stream_confidence_count += 1;
                 }
+                if !self.full_stream_text.trim().is_empty() {
+                    endpointed = true;
+                }
             } else {
                 self.full_stream_incomplete = true;
             }
         }
+        let mut live = self.full_stream_text.clone();
+        if !endpointed {
+            if let Some(partial) = self.partial_res {
+                let (partial_text, _) = unsafe { parse_vosk_output(partial(self.rec_full), "partial") };
+                append_stream_segment(&mut live, &partial_text);
+            }
+        }
+        (endpointed, live)
     }
 
     fn finish_full_stream(&mut self) -> Option<(String, Option<f32>)> {
@@ -873,6 +885,8 @@ fn spawn_audio_loop(
             let mut thinking_until: Option<Instant> = None;
             let mut prev_tts_speaking = false;
             let mut active_stt_gain: f32 = 1.0;
+            let mut last_live_text = String::new();
+            let mut stable_text_frames: u32 = 0;
             let mut recent_station_command: Option<(String, Instant)> = None;
             let mut capture_ready_sent = false;
             let capture_started_at = Instant::now();
@@ -1193,13 +1207,16 @@ fn spawn_audio_loop(
                             if !wake_diagnostic_only {
                                 if let Some(vosk_engine) = vosk.as_mut() {
                                     if is_active {
+                                        last_live_text.clear();
+                                        stable_text_frames = 0;
                                         vosk_engine.reset_full_stream();
                                         for pr in &pre_roll {
                                             let scaled = scale_pcm_gain(pr, active_stt_gain);
-                                            vosk_engine.feed_full_stream(&scaled);
+                                            let _ = vosk_engine.feed_full_stream(&scaled);
                                         }
                                         let scaled = scale_pcm_gain(&mono, active_stt_gain);
-                                        vosk_engine.feed_full_stream(&scaled);
+                                        let (_, live) = vosk_engine.feed_full_stream(&scaled);
+                                        last_live_text = live;
                                     } else if command_spotter.is_none() {
                                         vosk_engine.reset_fast_stream();
                                         for pr in &pre_roll {
@@ -1233,11 +1250,29 @@ fn spawn_audio_loop(
                     };
                 }
                 let hit_max = push_bounded_utterance(&mut utt, &mono);
+                let mut vosk_done = false;
                 if !wake_diagnostic_only {
                     if let Some(vosk_engine) = vosk.as_mut() {
                         if is_active {
                             let scaled = scale_pcm_gain(&mono, active_stt_gain);
-                            vosk_engine.feed_full_stream(&scaled);
+                            let (endpointed, live) = vosk_engine.feed_full_stream(&scaled);
+                            let live_trimmed = live.trim();
+                            if endpointed {
+                                vosk_done = true;
+                            } else if !live_trimmed.is_empty() {
+                                if live_trimmed == last_live_text.as_str() {
+                                    stable_text_frames += 1;
+                                    // 18 frames (~576 ms) with no new words -> user finished speaking!
+                                    if stable_text_frames >= 18 {
+                                        vosk_done = true;
+                                    }
+                                } else {
+                                    last_live_text = live_trimmed.to_string();
+                                    stable_text_frames = 0;
+                                }
+                            } else {
+                                stable_text_frames = 0;
+                            }
                         } else if command_spotter.is_none() {
                             let _ = vosk_engine.feed_fast_stream(&mono);
                         }
@@ -1255,7 +1290,7 @@ fn spawn_audio_loop(
                 }
 
                 let end_frames = if is_active { 16 } else { 11 };
-                if !hit_max && silence_frames < end_frames {
+                if !hit_max && !vosk_done && silence_frames < end_frames {
                     continue;
                 }
 
