@@ -351,6 +351,20 @@ impl OvosPlugin for IntentRouterPlugin {
                         std::thread::sleep(Duration::from_secs(1));
                     }
                     if !cancel.load(Ordering::Relaxed) {
+                        let sound_id = std::fs::read_to_string("/var/lib/atrios/alert_sounds.json")
+                            .ok()
+                            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                            .and_then(|v| v.get("timer").and_then(serde_json::Value::as_str).map(str::to_string))
+                            .unwrap_or_else(|| "crystal_pulse".into());
+                        let wav = format!("/usr/share/atrios/sounds/{sound_id}.wav");
+                        if std::path::Path::new(&wav).is_file() {
+                            let _ = Command::new("/usr/bin/aplay")
+                                .args(["-q", "-D", "default", &wav])
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .status();
+                        }
                         let _ = tx.emit(OvosMessage::speak("Таймер завершён!", "ru-ru", false));
                     }
                 });

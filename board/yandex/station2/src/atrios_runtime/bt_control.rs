@@ -2149,7 +2149,107 @@ fn spawn_stealth_ble_beacon() {
     });
 }
 
+fn spawn_alarm_watcher() {
+    thread::spawn(|| {
+        let mut last_fired_key = String::new();
+        loop {
+            thread::sleep(Duration::from_secs(2));
+            let now_hm = Command::new("/bin/date")
+                .arg("+%Y-%m-%d %H:%M")
+                .output()
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            let parts: Vec<&str> = now_hm.split_whitespace().collect();
+            if parts.len() != 2 {
+                continue;
+            }
+            let hm: Vec<&str> = parts[1].split(':').collect();
+            if hm.len() != 2 {
+                continue;
+            }
+            let (Ok(cur_h), Ok(cur_m)) = (hm[0].parse::<i64>(), hm[1].parse::<i64>()) else {
+                continue;
+            };
+            if last_fired_key == now_hm {
+                continue;
+            }
+            let alarms = alarms_json_at(Path::new(ALARMS_FILE));
+            let matched = alarms.iter().any(|a| {
+                a.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false)
+                    && a.get("hour").and_then(|v| v.as_i64()) == Some(cur_h)
+                    && a.get("minute").and_then(|v| v.as_i64()) == Some(cur_m)
+            });
+            if !matched {
+                continue;
+            }
+            last_fired_key = now_hm.clone();
+            let (alarm_sound, _) = read_alert_sounds();
+            let wav = format!("{SOUNDS_DIR}/{alarm_sound}.wav");
+            if !Path::new(&wav).is_file() {
+                continue;
+            }
+            eprintln!("[bt-control] Alarm ringing at {now_hm} with melody {alarm_sound}");
+            let _ = Command::new("/usr/lib/atrios/light")
+                .args(["ring", "violet_thinking", "60"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(60) {
+                if Path::new("/var/run/atrios/assistant_button").exists() {
+                    let _ = fs::remove_file("/var/run/atrios/assistant_button");
+                    break;
+                }
+                let mut child = match Command::new("/usr/bin/aplay")
+                    .args(["-q", "-D", "default", &wav])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                {
+                    Ok(c) => c,
+                    Err(_) => break,
+                };
+                let mut stopped = false;
+                loop {
+                    if Path::new("/var/run/atrios/assistant_button").exists() {
+                        let _ = fs::remove_file("/var/run/atrios/assistant_button");
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        stopped = true;
+                        break;
+                    }
+                    match child.try_wait() {
+                        Ok(Some(_)) | Err(_) => break,
+                        Ok(None) => thread::sleep(Duration::from_millis(120)),
+                    }
+                }
+                if stopped {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(400));
+            }
+            let _ = Command::new("/usr/bin/pkill")
+                .args(["-f", "light ring"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let _ = Command::new("/usr/lib/atrios/light")
+                .args(["ring", "off"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
+    });
+}
+
 pub fn run(_args: &[String]) -> i32 {
+    spawn_alarm_watcher();
     crate::ymusic::ensure_daemon_if_logged_in();
     spawn_wifi_relay_worker();
     spawn_stealth_ble_beacon();
