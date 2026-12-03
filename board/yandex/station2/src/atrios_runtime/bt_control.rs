@@ -32,6 +32,15 @@ const BT_PAIR_UNTIL_FILE: &str = "/var/run/atrios-bt-pair-until";
 const BUTTONS_STATE_FILE: &str = "/var/run/atrios/buttons.json";
 const TIMERS_FILE: &str = "/var/run/atrios/timers.json";
 const ALARMS_FILE: &str = "/var/lib/atrios/alarms.json";
+const ALERT_SOUNDS_FILE: &str = "/var/lib/atrios/alert_sounds.json";
+const SOUNDS_DIR: &str = "/usr/share/atrios/sounds";
+const ALERT_SOUND_CATALOG: &[(&str, &str)] = &[
+    ("sunrise_chimes", "Sunrise Chimes"),
+    ("atri_aurora", "Atri Aurora"),
+    ("gentle_marimba", "Gentle Marimba"),
+    ("crystal_pulse", "Crystal Pulse"),
+    ("morning_bells", "Morning Bells"),
+];
 const BT_ACTIVE_FILE: &str = "/var/run/atrios/bt_active";
 const DEVICE_FILE: &str = "/etc/atrios-device";
 const ROOM_FILE: &str = "/var/lib/atrios/room";
@@ -629,6 +638,98 @@ fn ovos_plugin_manager_ready() -> bool {
         && metadata.mode() & 0o111 != 0
 }
 
+fn read_alert_sounds() -> (String, String) {
+    let parsed = fs::read_to_string(ALERT_SOUNDS_FILE)
+        .ok()
+        .and_then(|s| Json::parse(&s).ok());
+    let alarm = parsed
+        .as_ref()
+        .and_then(|j| j.get_str("alarm"))
+        .filter(|id| ALERT_SOUND_CATALOG.iter().any(|(k, _)| k == id))
+        .unwrap_or("sunrise_chimes")
+        .to_string();
+    let timer = parsed
+        .as_ref()
+        .and_then(|j| j.get_str("timer"))
+        .filter(|id| ALERT_SOUND_CATALOG.iter().any(|(k, _)| k == id))
+        .unwrap_or("crystal_pulse")
+        .to_string();
+    (alarm, timer)
+}
+
+fn alert_sounds_payload() -> Json {
+    let (alarm, timer) = read_alert_sounds();
+    let list: Vec<Json> = ALERT_SOUND_CATALOG
+        .iter()
+        .map(|(id, name)| {
+            obj(vec![
+                ("id", Json::Str((*id).into())),
+                ("name", Json::Str((*name).into())),
+            ])
+        })
+        .collect();
+    obj(vec![
+        ("type", Json::Str("alert_sounds".into())),
+        ("success", Json::Bool(true)),
+        ("alarm_sound", Json::Str(alarm)),
+        ("timer_sound", Json::Str(timer)),
+        ("sounds", Json::Arr(list)),
+    ])
+}
+
+fn set_alert_sound_cmd(map: &BTreeMap<String, Json>) -> Result<Json, String> {
+    let target = map.get("target").and_then(Json::as_str).unwrap_or("");
+    let sound = map.get("sound").and_then(Json::as_str).unwrap_or("");
+    if !matches!(target, "alarm" | "timer") {
+        return Err("target must be alarm or timer".into());
+    }
+    if !ALERT_SOUND_CATALOG.iter().any(|(k, _)| *k == sound) {
+        return Err("Unknown alert sound id".into());
+    }
+    let (mut alarm, mut timer) = read_alert_sounds();
+    if target == "alarm" {
+        alarm = sound.to_string();
+    } else {
+        timer = sound.to_string();
+    }
+    let _ = fs::create_dir_all("/var/lib/atrios");
+    let data = obj(vec![
+        ("alarm", Json::Str(alarm)),
+        ("timer", Json::Str(timer)),
+    ])
+    .to_string_compact();
+    let _ = fs::write(ALERT_SOUNDS_FILE, format!("{data}\n"));
+    Ok(alert_sounds_payload())
+}
+
+fn preview_alert_sound_cmd(map: &BTreeMap<String, Json>) -> Result<Json, String> {
+    let sound = map.get("sound").and_then(Json::as_str).unwrap_or("sunrise_chimes");
+    if !ALERT_SOUND_CATALOG.iter().any(|(k, _)| *k == sound) {
+        return Err("Unknown alert sound id".into());
+    }
+    let path = format!("{SOUNDS_DIR}/{sound}.wav");
+    if !Path::new(&path).is_file() {
+        return Err("Sound file is not installed on the speaker".into());
+    }
+    let _ = Command::new("/usr/bin/pkill")
+        .args(["-f", "aplay -q -D default /usr/share/atrios/sounds/"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = Command::new("/usr/bin/aplay")
+        .args(["-q", "-D", "default", &path])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    Ok(obj(vec![
+        ("type", Json::Str("alert_sound_preview".into())),
+        ("success", Json::Bool(true)),
+        ("sound", Json::Str(sound.into())),
+    ]))
+}
+
 fn get_ovos_plugins() -> Result<Json, String> {
     if !ovos_plugin_manager_ready() {
         return Ok(obj(vec![
@@ -739,6 +840,9 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
     match cmd {
         "get_status" | "status" => Ok(build_status_payload()),
         "get_ovos_plugins" => get_ovos_plugins(),
+        "get_alert_sounds" => Ok(alert_sounds_payload()),
+        "set_alert_sound" => set_alert_sound_cmd(map),
+        "preview_alert_sound" => preview_alert_sound_cmd(map),
         "set_ovos_plugin" => set_ovos_plugin(map, connection_id),
         "set_ovos_plugin_setting" => set_ovos_plugin_setting(map, connection_id),
         "get_relay_info" => {

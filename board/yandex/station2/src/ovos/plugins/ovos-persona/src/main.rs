@@ -90,6 +90,20 @@ fn start_timer(secs: u64, tx: BusSender) {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
+        let sound_id = std::fs::read_to_string("/var/lib/atrios/alert_sounds.json")
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v.get("timer").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| "crystal_pulse".into());
+        let wav_path = format!("/usr/share/atrios/sounds/{sound_id}.wav");
+        if std::path::Path::new(&wav_path).is_file() {
+            let _ = Command::new("/usr/bin/aplay")
+                .args(["-q", "-D", "default", &wav_path])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
         let _ = tx.emit(OvosMessage::new(
             MSG_SPEAK,
             json!({
