@@ -19,16 +19,24 @@ const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_AUDIO_BYTES: usize = 8 * 1024 * 1024;
 
-const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
-const DEFAULT_OPENROUTER_MODEL: &str = "google/gemini-2.5-flash";
-const DEFAULT_OPENROUTER_TTS_MODEL: &str = "elevenlabs/eleven-v4-turbo";
-const DEFAULT_TTS_VOICE: &str = "alloy";
+const POLLINATIONS_CHAT_URL: &str = "https://text.pollinations.ai/openai";
+const SILICONFLOW_BASE_URL: &str = "https://api.siliconflow.com/v1";
+const DASHSCOPE_CHAT_BASE_URL: &str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1";
+const DASHSCOPE_TTS_URL: &str = "https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation";
+const MISTRAL_BASE_URL: &str = "https://api.mistral.ai/v1";
+const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
+const FISH_AUDIO_TTS_URL: &str = "https://api.fish.audio/v1/tts";
+const ATRI_BASE_URL: &str = "https://ai.leftymods.tech";
 
 const SYSTEM_PROMPT_RU: &str = "Ты — Атри, умная голосовая колонка и дружелюбный ассистент. Отвечай кратко (1-3 предложения), живым разговорным русским языком, без списков, звёздочек и markdown. В самом начале ответа всегда ставь ровно один тег эмоции в квадратных скобках: [emotion:neutral], [emotion:happy], [emotion:sad], [emotion:angry] или [emotion:whisper]. Например: [emotion:happy] Привет! Чем могу помочь?";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AiProvider {
-    OpenRouter,
+    Pollinations,
+    SiliconFlow,
+    DashScope,
+    Mistral,
+    DeepSeek,
     OpenAiCompat,
     Atri,
 }
@@ -41,8 +49,28 @@ pub struct AiClient {
     tts_provider: String,
     tts_model: String,
     tts_voice: String,
+    tts_token: String,
+    tts_endpoint: String,
     ca_file: Option<String>,
     token: String,
+}
+
+fn validate_https_url(url: &str, allow_lan: bool) -> Result<(), String> {
+    if !(url.starts_with("https://") || (allow_lan && url.starts_with("http://")))
+        || url.contains('@')
+        || url.contains(char::is_whitespace)
+    {
+        return Err("AI/TTS URL must be a valid HTTPS URL".into());
+    }
+    if !allow_lan
+        && (url.contains("localhost")
+            || url.contains("127.0.0.1")
+            || url.contains("192.168.")
+            || url.contains("10."))
+    {
+        return Err("AI server must be a public HTTPS URL".into());
+    }
+    Ok(())
 }
 
 impl AiClient {
@@ -67,15 +95,12 @@ impl AiClient {
             .unwrap_or("")
             .trim()
             .to_string();
-        if token.is_empty() || token.len() > 4096 || token.contains(char::is_whitespace) {
-            return Err("AI authentication token is missing or invalid".into());
-        }
 
         let configured_provider = persona
             .get_str("provider")
             .map(str::trim)
             .filter(|v| !v.is_empty())
-            .unwrap_or(if token.starts_with("sk-or-") { "openrouter" } else { "atri" });
+            .unwrap_or("pollinations");
 
         let configured_server = persona
             .get_str("endpoint")
@@ -83,74 +108,72 @@ impl AiClient {
             .filter(|v| !v.is_empty())
             .or_else(|| legacy.get_str("server").map(str::trim).filter(|v| !v.is_empty()));
 
-        let (provider, server) = match configured_provider {
-            "openrouter" => (
-                AiProvider::OpenRouter,
-                configured_server
-                    .unwrap_or(OPENROUTER_BASE_URL)
-                    .trim_end_matches('/')
-                    .to_string(),
-            ),
-            "openai_compat" => (
-                AiProvider::OpenAiCompat,
-                configured_server
-                    .unwrap_or(OPENROUTER_BASE_URL)
-                    .trim_end_matches('/')
-                    .to_string(),
-            ),
-            _ => {
-                let srv = configured_server
-                    .unwrap_or("https://ai.leftymods.tech")
-                    .trim_end_matches('/')
-                    .to_string();
-                if srv.contains("openrouter.ai") || token.starts_with("sk-or-") {
-                    (AiProvider::OpenRouter, srv)
-                } else {
-                    (AiProvider::Atri, srv)
-                }
-            }
+        let (provider, default_url, default_model) = match configured_provider {
+            "pollinations" => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai"),
+            "siliconflow" => (AiProvider::SiliconFlow, SILICONFLOW_BASE_URL, "Qwen/Qwen2.5-7B-Instruct"),
+            "dashscope" => (AiProvider::DashScope, DASHSCOPE_CHAT_BASE_URL, "qwen-plus"),
+            "mistral" => (AiProvider::Mistral, MISTRAL_BASE_URL, "mistral-small-latest"),
+            "deepseek" => (AiProvider::DeepSeek, DEEPSEEK_BASE_URL, "deepseek-chat"),
+            "openai_compat" => (AiProvider::OpenAiCompat, POLLINATIONS_CHAT_URL, "openai"),
+            "atri" => (AiProvider::Atri, ATRI_BASE_URL, "atri"),
+            _ => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai"),
         };
 
-        if !server.starts_with("https://")
-            || server.contains('@')
-            || server.contains(char::is_whitespace)
-            || server.contains("localhost")
-            || server.contains("127.0.0.1")
-            || server.contains("192.168.")
-            || server.contains("10.")
+        let server = match provider {
+            AiProvider::OpenAiCompat | AiProvider::Atri => configured_server
+                .unwrap_or(default_url)
+                .trim_end_matches('/')
+                .to_string(),
+            _ => default_url.trim_end_matches('/').to_string(),
+        };
+        validate_https_url(&server, provider == AiProvider::OpenAiCompat)?;
+
+        if provider != AiProvider::Pollinations
+            && (token.is_empty() || token.len() > 4096 || token.contains(char::is_whitespace))
         {
-            return Err("AI server must be a public HTTPS URL".into());
+            return Err("AI authentication token is missing or invalid".into());
         }
 
         let model = persona
             .get_str("model")
             .map(str::trim)
             .filter(|v| !v.is_empty())
-            .unwrap_or(DEFAULT_OPENROUTER_MODEL)
+            .unwrap_or(default_model)
             .to_string();
 
         let tts_provider = tts
             .get_str("tts_provider")
             .map(str::trim)
             .filter(|v| !v.is_empty())
-            .unwrap_or(match provider {
-                AiProvider::OpenRouter | AiProvider::OpenAiCompat => "openrouter",
-                AiProvider::Atri => "atri",
-            })
+            .unwrap_or("dashscope_qwen3")
             .to_string();
 
         let tts_model = tts
             .get_str("tts_model")
             .map(str::trim)
             .filter(|v| !v.is_empty())
-            .unwrap_or(DEFAULT_OPENROUTER_TTS_MODEL)
+            .unwrap_or("qwen3-tts-flash")
             .to_string();
 
         let tts_voice = tts
             .get_str("tts_voice")
             .map(str::trim)
             .filter(|v| !v.is_empty())
-            .unwrap_or(DEFAULT_TTS_VOICE)
+            .unwrap_or("Cherry")
+            .to_string();
+
+        let tts_token = tts
+            .get_str("tts_api_token")
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .unwrap_or(&token)
+            .to_string();
+
+        let tts_endpoint = tts
+            .get_str("tts_endpoint")
+            .map(str::trim)
+            .unwrap_or("")
+            .trim_end_matches('/')
             .to_string();
 
         let ca_file = legacy
@@ -166,6 +189,8 @@ impl AiClient {
             tts_provider,
             tts_model,
             tts_voice,
+            tts_token,
+            tts_endpoint,
             ca_file,
             token,
         })
@@ -193,10 +218,8 @@ impl AiClient {
             return Err("recognized request is empty or too long".into());
         }
         match self.provider {
-            AiProvider::OpenRouter | AiProvider::OpenAiCompat => {
-                self.chat_openai_compat(query, cancel)
-            }
             AiProvider::Atri => self.chat_atri_legacy(query, cancel),
+            _ => self.chat_openai_compat(query, cancel),
         }
     }
 
@@ -222,12 +245,14 @@ impl AiClient {
             ("temperature", Json::Num(0.7)),
         ]);
         let auth = self.auth_header();
-        let headers = [
-            ("Authorization", auth.as_str()),
-            ("HTTP-Referer", "https://atrios.local"),
-            ("X-Title", "AtriOS Station"),
-        ];
-        let url = if self.base_url.ends_with("/chat/completions") {
+        let headers: Vec<(&str, &str)> = if self.token.is_empty() {
+            vec![("User-Agent", "AtriOS/1.0")]
+        } else {
+            vec![("Authorization", auth.as_str()), ("User-Agent", "AtriOS/1.0")]
+        };
+        let url = if self.provider == AiProvider::Pollinations
+            || self.base_url.ends_with("/chat/completions")
+        {
             self.base_url.clone()
         } else {
             format!("{}/chat/completions", self.base_url)
@@ -249,7 +274,7 @@ impl AiClient {
             .and_then(|msg| msg.get_str("content"))
             .map(str::trim)
             .filter(|s| !s.is_empty() && s.len() <= MAX_TEXT_BYTES)
-            .ok_or_else(|| "OpenRouter returned an empty response".to_string())?;
+            .ok_or_else(|| "AI returned an empty response".to_string())?;
         Ok(extract_emotion_tag(raw_content))
     }
 
@@ -304,94 +329,231 @@ impl AiClient {
         if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES {
             return Err("speech text is empty or too long".into());
         }
-        if self.tts_provider == "local" {
-            return Err("local TTS selected".into());
-        }
-        if self.tts_provider == "openrouter"
-            || matches!(self.provider, AiProvider::OpenRouter | AiProvider::OpenAiCompat)
-        {
-            self.synthesize_openrouter(text, emotion, cancel)
-        } else {
-            self.synthesize_atri_legacy(text, emotion, cancel)
+        match self.tts_provider.as_str() {
+            "local" => Err("local TTS selected".into()),
+            "dashscope_qwen3" => self.synthesize_dashscope_qwen3(text, emotion, cancel),
+            "siliconflow" => self.synthesize_siliconflow(text, emotion, cancel),
+            "fish_audio" => self.synthesize_fish_audio(text, emotion, cancel),
+            "openai_compat" => self.synthesize_openai_compat(text, emotion, cancel),
+            "atri" => self.synthesize_atri_legacy(text, emotion, cancel),
+            _ => Err("no remote TTS configured".into()),
         }
     }
 
-    fn synthesize_openrouter(
+    fn synthesize_dashscope_qwen3(
         &self,
         text: &str,
         emotion: &str,
         cancel: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>, String> {
-        let model_lower = self.tts_model.to_lowercase();
-        let is_tag_model = model_lower.contains("eleven")
-            || model_lower.contains("fish")
-            || model_lower.contains("voxtral");
-        let styled_input = if is_tag_model {
+        if self.tts_token.is_empty() {
+            return Err("DashScope API key is missing for Qwen3-TTS".into());
+        }
+        let instructions = match emotion {
+            "happy" | "excited" => "Speak warmly, cheerfully and expressively in Russian.",
+            "sad" => "Speak softly, gently and slightly sadly in Russian.",
+            "angry" => "Speak firmly and energetically in Russian.",
+            "whisper" => "Speak in a very soft, quiet whisper in Russian.",
+            _ => "Speak naturally and warmly in Russian.",
+        };
+        let voice = if self.tts_voice.is_empty() { "Cherry" } else { self.tts_voice.as_str() };
+        let model = if self.tts_model.starts_with("qwen") {
+            self.tts_model.as_str()
+        } else {
+            "qwen3-tts-flash"
+        };
+        let payload = obj(vec![
+            ("model", Json::Str(model.into())),
+            (
+                "input",
+                obj(vec![
+                    ("text", Json::Str(text.to_string())),
+                    ("voice", Json::Str(voice.into())),
+                    ("language_type", Json::Str("Russian".into())),
+                    ("instructions", Json::Str(instructions.into())),
+                ]),
+            ),
+        ]);
+        let auth = format!("Bearer {}", self.tts_token);
+        let headers = [("Authorization", auth.as_str())];
+        let reply = https::request_json(
+            DASHSCOPE_TTS_URL,
+            Some(&payload),
+            &headers,
+            self.ca_file.as_deref(),
+            30,
+            256 * 1024,
+            Some(cancel),
+        )?;
+        let audio_url = reply
+            .get("output")
+            .and_then(|o| o.get("audio"))
+            .and_then(|a| a.get_str("url"))
+            .map(str::trim)
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+            .ok_or_else(|| "DashScope Qwen3-TTS did not return an audio URL".to_string())?;
+        let audio = https::request_bytes(
+            audio_url,
+            None,
+            &[],
+            self.ca_file.as_deref(),
+            30,
+            MAX_AUDIO_BYTES,
+            Some(cancel),
+        )?;
+        if audio.len() <= 64 {
+            return Err("DashScope Qwen3-TTS audio was empty".into());
+        }
+        Ok(audio)
+    }
+
+    fn synthesize_siliconflow(
+        &self,
+        text: &str,
+        emotion: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        if self.tts_token.is_empty() {
+            return Err("SiliconFlow API key is missing".into());
+        }
+        let model = if self.tts_model.contains('/') {
+            self.tts_model.as_str()
+        } else {
+            "FunAudioLLM/CosyVoice2-0.5B"
+        };
+        let voice = if self.tts_voice.contains(':') {
+            self.tts_voice.clone()
+        } else {
+            format!("{model}:anna")
+        };
+        let styled = if model.contains("CosyVoice") {
             match emotion {
-                "whisper" => format!("[whispering] {text}"),
-                "happy" | "excited" => format!("[excited] {text}"),
-                "sad" => format!("[sighing] {text}"),
+                "happy" | "excited" => format!("С радостью и теплом <|endofprompt|>{text}"),
+                "sad" => format!("Тихо и с грустью <|endofprompt|>{text}"),
+                "angry" => format!("Строго и выразительно <|endofprompt|>{text}"),
+                "whisper" => format!("Тихим шёпотом <|endofprompt|>{text}"),
                 _ => text.to_string(),
             }
         } else {
             text.to_string()
         };
-
-        let instructions = match emotion {
-            "happy" | "excited" => "Говори на русском языке тепло, живо и радостно.",
-            "sad" => "Говори на русском языке мягко, спокойно и с лёгкой грустью.",
-            "angry" => "Говори на русском языке строго и выразительно.",
-            "whisper" => "Говори на русском языке очень тихо, мягким шёпотом.",
-            _ => "Говори на русском языке естественно, живо и дружелюбно.",
-        };
-
-        let tts_base = if self.base_url.contains("openrouter.ai")
-            || matches!(self.provider, AiProvider::OpenAiCompat)
-        {
-            self.base_url.clone()
-        } else {
-            OPENROUTER_BASE_URL.to_string()
-        };
-        let url = format!("{}/audio/speech", tts_base.trim_end_matches('/'));
-        let auth = self.auth_header();
+        let payload = obj(vec![
+            ("model", Json::Str(model.into())),
+            ("input", Json::Str(styled)),
+            ("voice", Json::Str(voice)),
+            ("response_format", Json::Str("mp3".into())),
+        ])
+        .to_string_compact();
+        let auth = format!("Bearer {}", self.tts_token);
         let headers = [
             ("Authorization", auth.as_str()),
             ("Content-Type", "application/json"),
-            ("HTTP-Referer", "https://atrios.local"),
-            ("X-Title", "AtriOS Station"),
         ];
-
-        // Try wav first (direct aplay), then mp3 (decoded by atri-mp3dec)
-        let mut last_err = String::new();
-        for fmt in ["wav", "mp3"] {
-            let mut fields = vec![
-                ("model", Json::Str(self.tts_model.clone())),
-                ("input", Json::Str(styled_input.clone())),
-                ("voice", Json::Str(self.tts_voice.clone())),
-                ("response_format", Json::Str(fmt.into())),
-            ];
-            if model_lower.contains("gpt-4o-mini-tts") {
-                fields.push(("instructions", Json::Str(instructions.into())));
-            }
-            let payload = obj(fields).to_string_compact();
-            match https::request_bytes(
-                &url,
-                Some(payload.as_bytes()),
-                &headers,
-                self.ca_file.as_deref(),
-                30,
-                MAX_AUDIO_BYTES,
-                Some(cancel),
-            ) {
-                Ok(bytes) if bytes.len() > 64 => return Ok(bytes),
-                Ok(_) => last_err = format!("OpenRouter TTS ({fmt}) returned empty audio"),
-                Err(e) => last_err = e,
-            }
-            if cancel() {
-                break;
-            }
+        let bytes = https::request_bytes(
+            &format!("{SILICONFLOW_BASE_URL}/audio/speech"),
+            Some(payload.as_bytes()),
+            &headers,
+            self.ca_file.as_deref(),
+            30,
+            MAX_AUDIO_BYTES,
+            Some(cancel),
+        )?;
+        if bytes.len() <= 64 {
+            return Err("SiliconFlow TTS returned empty audio".into());
         }
-        Err(last_err)
+        Ok(bytes)
+    }
+
+    fn synthesize_fish_audio(
+        &self,
+        text: &str,
+        emotion: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        if self.tts_token.is_empty() {
+            return Err("Fish Audio API key is missing".into());
+        }
+        let styled = match emotion {
+            "happy" | "excited" => format!("(excited) {text}"),
+            "sad" => format!("(sad) {text}"),
+            "angry" => format!("(angry) {text}"),
+            "whisper" => format!("(whispering) {text}"),
+            _ => text.to_string(),
+        };
+        let mut fields = vec![
+            ("text", Json::Str(styled)),
+            ("format", Json::Str("mp3".into())),
+        ];
+        if !self.tts_voice.is_empty() && self.tts_voice != "Cherry" && self.tts_voice != "alloy" {
+            fields.push(("reference_id", Json::Str(self.tts_voice.clone())));
+        }
+        let payload = obj(fields).to_string_compact();
+        let auth = format!("Bearer {}", self.tts_token);
+        let headers = [
+            ("Authorization", auth.as_str()),
+            ("Content-Type", "application/json"),
+            ("model", "s1"),
+        ];
+        let bytes = https::request_bytes(
+            FISH_AUDIO_TTS_URL,
+            Some(payload.as_bytes()),
+            &headers,
+            self.ca_file.as_deref(),
+            30,
+            MAX_AUDIO_BYTES,
+            Some(cancel),
+        )?;
+        if bytes.len() <= 64 {
+            return Err("Fish Audio TTS returned empty audio".into());
+        }
+        Ok(bytes)
+    }
+
+    fn synthesize_openai_compat(
+        &self,
+        text: &str,
+        emotion: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        if self.tts_endpoint.is_empty() {
+            return Err("Custom TTS endpoint is empty".into());
+        }
+        validate_https_url(&self.tts_endpoint, true)?;
+        let url = if self.tts_endpoint.ends_with("/audio/speech") {
+            self.tts_endpoint.clone()
+        } else {
+            format!("{}/audio/speech", self.tts_endpoint)
+        };
+        let payload = obj(vec![
+            ("model", Json::Str(self.tts_model.clone())),
+            ("input", Json::Str(text.to_string())),
+            ("voice", Json::Str(self.tts_voice.clone())),
+            ("emotion", Json::Str(emotion.to_string())),
+            ("response_format", Json::Str("wav".into())),
+        ])
+        .to_string_compact();
+        let auth = format!("Bearer {}", self.tts_token);
+        let headers: Vec<(&str, &str)> = if self.tts_token.is_empty() {
+            vec![("Content-Type", "application/json")]
+        } else {
+            vec![
+                ("Authorization", auth.as_str()),
+                ("Content-Type", "application/json"),
+            ]
+        };
+        let bytes = https::request_bytes(
+            &url,
+            Some(payload.as_bytes()),
+            &headers,
+            self.ca_file.as_deref(),
+            30,
+            MAX_AUDIO_BYTES,
+            Some(cancel),
+        )?;
+        if bytes.len() <= 64 {
+            return Err("Custom TTS returned empty audio".into());
+        }
+        Ok(bytes)
     }
 
     fn synthesize_atri_legacy(

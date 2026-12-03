@@ -868,6 +868,7 @@ fn spawn_audio_loop(
             let mut speech_hits: u32 = 0;
             let mut silence_frames: u32 = 0;
             let mut peak_rms: f32 = 0.0;
+            let mut recent_rms_win: VecDeque<f32> = VecDeque::with_capacity(16);
             let mut active_until: Option<Instant> = None;
             let mut thinking_until: Option<Instant> = None;
             let mut prev_tts_speaking = false;
@@ -979,6 +980,10 @@ fn spawn_audio_loop(
                 let use_bnr = is_tts || music_active();
                 let mono = deinterleave_dual_vqe(&raw, use_bnr);
                 let rms = frame_rms(&mono);
+                if recent_rms_win.len() == 16 {
+                    recent_rms_win.pop_front();
+                }
+                recent_rms_win.push_back(rms);
 
                 let mut wake_hits = Vec::new();
                 let mut wake_failure: Option<String> = None;
@@ -1016,6 +1021,21 @@ fn spawn_audio_loop(
                 for phrase in wake_hits {
                     if in_boot_warmup {
                         info!(%phrase, "ignoring wake hit during 3s startup warmup");
+                        continue;
+                    }
+                    let recent_peak_rms = recent_rms_win
+                        .iter()
+                        .copied()
+                        .fold(rms, f32::max);
+                    let wake_snr_floor = (noise_rms * 1.45).max(55.0);
+                    if !is_tts && recent_peak_rms < wake_snr_floor {
+                        info!(
+                            %phrase,
+                            recent_peak_rms,
+                            noise_rms,
+                            wake_snr_floor,
+                            "ignoring low-SNR background noise wake hit"
+                        );
                         continue;
                     }
                     let phrase = normalize_ru(&phrase);

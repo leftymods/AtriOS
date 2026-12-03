@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "id": "ovos-tts-audio",
-  "name": "Atri TTS & Audio (Эмоциональный русский)",
-  "version": "0.2.0",
+  "name": "Atri TTS & Audio (Qwen3-TTS / CosyVoice / Fish)",
+  "version": "0.3.0",
   "api_version": 1,
   "binary": "ovos-tts-audio",
   "capabilities": [
@@ -13,14 +13,26 @@
   "settings": [
     {
       "key": "tts_provider",
-      "label": "Источник голоса (TTS)",
-      "description": "OpenRouter TTS использует ключ из плагина Atri Persona.",
+      "label": "Провайдер озвучки (TTS)",
+      "description": "Qwen3-TTS (DashScope), CosyVoice2 / Fish Speech (SiliconFlow) и Fish Audio — живой русский с эмоциями. Без ключа работает локальный голос.",
       "kind": "choice",
-      "default": "openrouter",
+      "default": "dashscope_qwen3",
       "choices": [
         {
-          "value": "openrouter",
-          "label": "OpenRouter TTS (эмоции, русский)"
+          "value": "dashscope_qwen3",
+          "label": "Qwen3-TTS (Alibaba DashScope — эмоции, русский)"
+        },
+        {
+          "value": "siliconflow",
+          "label": "SiliconFlow (CosyVoice2 / Fish Speech — эмоции)"
+        },
+        {
+          "value": "fish_audio",
+          "label": "Fish Audio (живые эмоции, русский)"
+        },
+        {
+          "value": "openai_compat",
+          "label": "Свой TTS сервер (Qwen3-TTS / CosyVoice3)"
         },
         {
           "value": "atri",
@@ -34,40 +46,53 @@
     },
     {
       "key": "tts_model",
-      "label": "Модель голоса OpenRouter",
-      "description": "ElevenLabs v4 Turbo и Fish Audio S3 Pro поддерживают живой русский с эмоциями.",
+      "label": "Модель голоса",
+      "description": "Выберите модель под выбранного провайдера.",
       "kind": "choice",
-      "default": "elevenlabs/eleven-v4-turbo",
+      "default": "qwen3-tts-flash",
       "choices": [
         {
-          "value": "elevenlabs/eleven-v4-turbo",
-          "label": "ElevenLabs v4 Turbo (топ эмоции, быстрый)"
+          "value": "qwen3-tts-flash",
+          "label": "Qwen3-TTS Flash (DashScope — русский + эмоции)"
         },
         {
-          "value": "fish-audio/s3-pro:free",
-          "label": "Fish Audio S3 Pro Free (бесплатный, эмоции)"
+          "value": "FunAudioLLM/CosyVoice2-0.5B",
+          "label": "CosyVoice 2 (SiliconFlow — русский + эмоции)"
         },
         {
-          "value": "openai/gpt-4o-mini-tts",
-          "label": "OpenAI GPT-4o Mini TTS (инструкции эмоций)"
+          "value": "fishaudio/fish-speech-1.5",
+          "label": "Fish Speech 1.5 (SiliconFlow — эмоции)"
         },
         {
-          "value": "elevenlabs/eleven-multilingual-v2",
-          "label": "ElevenLabs Multilingual v2 (выразительный)"
-        },
-        {
-          "value": "mistralai/voxtral-mini-tts-3-0",
-          "label": "Mistral Voxtral TTS 3 (эмоции)"
+          "value": "s1",
+          "label": "Fish Audio S1 (api.fish.audio — живые эмоции)"
         }
       ]
     },
     {
       "key": "tts_voice",
-      "label": "Голос (voice)",
-      "description": "Например: alloy, coral, nova, shimmer (или имя/ID голоса выбранной модели).",
+      "label": "Голос (voice / reference_id)",
+      "description": "Для Qwen3-TTS: Cherry, Serena, Ethan; для CosyVoice2: FunAudioLLM/CosyVoice2-0.5B:anna; для Fish Audio: ID голоса.",
       "kind": "text",
-      "default": "alloy",
+      "default": "Cherry",
       "max_length": 128
+    },
+    {
+      "key": "tts_api_token",
+      "label": "API-ключ TTS (опционально)",
+      "description": "Если пусто — используется ключ из плагина Atri Persona.",
+      "kind": "text",
+      "default": "",
+      "secret": true,
+      "max_length": 4096
+    },
+    {
+      "key": "tts_endpoint",
+      "label": "Свой URL TTS (опционально)",
+      "description": "Для своего сервера Qwen3-TTS / CosyVoice3 (OpenAI /audio/speech).",
+      "kind": "text",
+      "default": "",
+      "max_length": 256
     },
     {
       "key": "speed",

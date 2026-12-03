@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "id": "ovos-persona",
-  "name": "Atri Persona (OpenRouter / HTTPS AI)",
-  "version": "0.2.0",
+  "name": "Atri Persona (Бесплатный ИИ)",
+  "version": "0.3.0",
   "api_version": 1,
   "binary": "ovos-persona",
   "capabilities": [
@@ -14,17 +14,33 @@
     {
       "key": "provider",
       "label": "Провайдер ИИ",
-      "description": "OpenRouter позволяет выбрать любую модель и озвучку по одному ключу.",
+      "description": "Pollinations работает бесплатно и без ключа прямо из коробки. SiliconFlow и DashScope дают бесплатные квоты Qwen3/DeepSeek.",
       "kind": "choice",
-      "default": "openrouter",
+      "default": "pollinations",
       "choices": [
         {
-          "value": "openrouter",
-          "label": "OpenRouter (LLM + TTS)"
+          "value": "pollinations",
+          "label": "Pollinations.AI (бесплатно, без ключа)"
+        },
+        {
+          "value": "siliconflow",
+          "label": "SiliconFlow (бесплатные модели Qwen3 / DeepSeek)"
+        },
+        {
+          "value": "dashscope",
+          "label": "Alibaba DashScope (Qwen3 + Qwen3-TTS)"
+        },
+        {
+          "value": "mistral",
+          "label": "Mistral AI (бесплатный тариф)"
+        },
+        {
+          "value": "deepseek",
+          "label": "DeepSeek API"
         },
         {
           "value": "atri",
-          "label": "Atri AI (по умолчанию)"
+          "label": "Atri AI"
         },
         {
           "value": "openai_compat",
@@ -34,16 +50,16 @@
     },
     {
       "key": "model",
-      "label": "Модель OpenRouter",
-      "description": "Например: google/gemini-2.5-flash, openai/gpt-4o-mini, deepseek/deepseek-chat, qwen/qwen-2.5-72b-instruct.",
+      "label": "Модель (опционально)",
+      "description": "Пусто = лучшая модель провайдера (openai / Qwen/Qwen2.5-7B-Instruct / qwen-plus / mistral-small-latest / deepseek-chat).",
       "kind": "text",
-      "default": "google/gemini-2.5-flash",
+      "default": "",
       "max_length": 128
     },
     {
       "key": "api_token",
-      "label": "API-ключ (OpenRouter / Atri)",
-      "description": "Ключ sk-or-v1-... для OpenRouter или токен Atri AI. Хранится на колонке и скрыт.",
+      "label": "API-ключ (для Pollinations не нужен)",
+      "description": "Нужен для SiliconFlow, DashScope, Mistral, DeepSeek или Atri AI. Хранится на колонке и скрыт.",
       "kind": "text",
       "default": "",
       "secret": true,
@@ -51,8 +67,8 @@
     },
     {
       "key": "endpoint",
-      "label": "HTTPS API (опционально)",
-      "description": "Для OpenRouter оставь пустым (подставится openrouter.ai/api/v1).",
+      "label": "Свой HTTPS API (опционально)",
+      "description": "Только для режима «Свой OpenAI-совместимый API» (например, свой vLLM/Ollama).",
       "kind": "text",
       "default": "",
       "max_length": 256
