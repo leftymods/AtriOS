@@ -109,14 +109,14 @@ impl AiClient {
             .or_else(|| legacy.get_str("server").map(str::trim).filter(|v| !v.is_empty()));
 
         let (provider, default_url, default_model) = match configured_provider {
-            "pollinations" => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai"),
+            "pollinations" => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai-fast"),
             "siliconflow" => (AiProvider::SiliconFlow, SILICONFLOW_BASE_URL, "Qwen/Qwen2.5-7B-Instruct"),
             "dashscope" => (AiProvider::DashScope, DASHSCOPE_CHAT_BASE_URL, "qwen-plus"),
             "mistral" => (AiProvider::Mistral, MISTRAL_BASE_URL, "mistral-small-latest"),
             "deepseek" => (AiProvider::DeepSeek, DEEPSEEK_BASE_URL, "deepseek-chat"),
             "openai_compat" => (AiProvider::OpenAiCompat, POLLINATIONS_CHAT_URL, "openai"),
             "atri" => (AiProvider::Atri, ATRI_BASE_URL, "atri"),
-            _ => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai"),
+            _ => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai-fast"),
         };
 
         let server = match provider {
@@ -241,7 +241,7 @@ impl AiClient {
         let payload = obj(vec![
             ("model", Json::Str(self.model.clone())),
             ("messages", messages),
-            ("max_tokens", Json::Num(240.0)),
+            ("max_tokens", Json::Num(140.0)),
             ("temperature", Json::Num(0.7)),
         ]);
         let auth = self.auth_header();

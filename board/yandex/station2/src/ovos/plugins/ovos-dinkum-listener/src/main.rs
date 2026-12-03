@@ -1027,7 +1027,7 @@ fn spawn_audio_loop(
                         .iter()
                         .copied()
                         .fold(rms, f32::max);
-                    let wake_snr_floor = (noise_rms * 1.45).max(55.0);
+                    let wake_snr_floor = (noise_rms * 1.25).max(38.0);
                     if !is_tts && recent_peak_rms < wake_snr_floor {
                         info!(
                             %phrase,
@@ -1396,7 +1396,7 @@ fn spawn_audio_loop(
                         MSG_RECORD_END,
                         json!({"duration_ms": dur_ms, "peak_rms": peak_rms}),
                     ));
-                    trigger_light(&["ring", "fill", "122", "90", "248"]);
+                    trigger_light(&["ring", "violet_thinking", "30"]);
                     trigger_light(&["screen", "eyes", "thinking"]);
                     info!(text = %active_text, stt_ms, is_whisper, "ovos-dinkum-listener: emitting active utterance");
                     let _ = sender.emit(OvosMessage::new(
