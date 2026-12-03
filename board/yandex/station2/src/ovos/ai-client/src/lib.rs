@@ -28,7 +28,7 @@ const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 const FISH_AUDIO_TTS_URL: &str = "https://api.fish.audio/v1/tts";
 const ATRI_BASE_URL: &str = "https://ai.leftymods.tech";
 
-const SYSTEM_PROMPT_RU: &str = "Ты — Атри, умная голосовая колонка и дружелюбный ассистент. Отвечай кратко (1-3 предложения), живым разговорным русским языком, без списков, звёздочек и markdown. В самом начале ответа всегда ставь ровно один тег эмоции в квадратных скобках: [emotion:neutral], [emotion:happy], [emotion:sad], [emotion:angry] или [emotion:whisper]. Например: [emotion:happy] Привет! Чем могу помочь?";
+const SYSTEM_PROMPT_RU: &str = "Ты — Атри, умная голосовая колонка и дружелюбный ИИ-ассистент на русском языке. Если спрашивают «кто ты» или «как тебя зовут», представляйся: «Я Атри, твоя умная голосовая колонка и помощник». Отвечай всегда по существу, кратко (1-2 предложения), живым разговорным русским, без markdown и списков. В самом начале ответа ставь тег эмоции: [emotion:neutral], [emotion:happy], [emotion:sad], [emotion:angry] или [emotion:whisper].";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AiProvider {
@@ -109,14 +109,14 @@ impl AiClient {
             .or_else(|| legacy.get_str("server").map(str::trim).filter(|v| !v.is_empty()));
 
         let (provider, default_url, default_model) = match configured_provider {
-            "pollinations" => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai-fast"),
+            "pollinations" => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai"),
             "siliconflow" => (AiProvider::SiliconFlow, SILICONFLOW_BASE_URL, "Qwen/Qwen2.5-7B-Instruct"),
             "dashscope" => (AiProvider::DashScope, DASHSCOPE_CHAT_BASE_URL, "qwen-plus"),
             "mistral" => (AiProvider::Mistral, MISTRAL_BASE_URL, "mistral-small-latest"),
             "deepseek" => (AiProvider::DeepSeek, DEEPSEEK_BASE_URL, "deepseek-chat"),
             "openai_compat" => (AiProvider::OpenAiCompat, POLLINATIONS_CHAT_URL, "openai"),
             "atri" => (AiProvider::Atri, ATRI_BASE_URL, "atri"),
-            _ => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai-fast"),
+            _ => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai"),
         };
 
         let server = match provider {
@@ -591,24 +591,34 @@ impl AiClient {
 }
 
 pub fn extract_emotion_tag(raw: &str) -> (String, String) {
-    let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix("[emotion:") {
-        if let Some(end) = rest.find(']') {
-            let emo = rest[..end].trim().to_lowercase();
-            let clean = rest[end + 1..].trim().to_string();
-            let valid_emo = match emo.as_str() {
+    let mut text = raw.trim().to_string();
+    let mut detected = "neutral".to_string();
+    while let Some(start) = text.find("[emotion:") {
+        let after = &text[start + 9..];
+        if let Some(rel_end) = after.find(']') {
+            let emo = after[..rel_end].trim().to_lowercase();
+            detected = match emo.as_str() {
                 "happy" | "excited" => "happy",
                 "sad" => "sad",
                 "angry" => "angry",
                 "whisper" => "whisper",
                 _ => "neutral",
-            };
-            if !clean.is_empty() {
-                return (clean, valid_emo.to_string());
             }
+            .to_string();
+            let end = start + 9 + rel_end + 1;
+            let mut next = String::with_capacity(text.len());
+            next.push_str(text[..start].trim_end());
+            let tail = text[end..].trim_start();
+            if !next.is_empty() && !tail.is_empty() {
+                next.push(' ');
+            }
+            next.push_str(tail);
+            text = next;
+        } else {
+            break;
         }
     }
-    (trimmed.to_string(), "neutral".to_string())
+    (text.trim().to_string(), detected)
 }
 
 fn read_private_json(path: &str) -> Result<Option<Json>, String> {
