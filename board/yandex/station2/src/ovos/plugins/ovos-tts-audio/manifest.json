@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "ovos-tts-audio",
-  "name": "Atri TTS & Audio (Qwen3-TTS / CosyVoice / Fish)",
+  "name": "Atri TTS & Audio (Piper Irina / Qwen3-TTS / CosyVoice)",
   "version": "0.3.0",
   "api_version": 1,
   "binary": "ovos-tts-audio",
@@ -14,9 +14,9 @@
     {
       "key": "tts_provider",
       "label": "Провайдер озвучки (TTS)",
-      "description": "Qwen3-TTS (DashScope), CosyVoice2 / Fish Speech (SiliconFlow) и Fish Audio — живой русский с эмоциями. Без ключа работает локальный голос.",
+      "description": "По умолчанию работает локальный нейросетевой русский голос Piper (Ирина) без ключей. Можно переключить на Qwen3-TTS, CosyVoice2 или Fish Audio.",
       "kind": "choice",
-      "default": "dashscope_qwen3",
+      "default": "local",
       "choices": [
         {
           "value": "dashscope_qwen3",
@@ -40,7 +40,7 @@
         },
         {
           "value": "local",
-          "label": "Локальный голос (espeak-ng)"
+          "label": "Локальный нейросетевой голос (Piper Irina — офлайн)"
         }
       ]
     },

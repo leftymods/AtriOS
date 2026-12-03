@@ -184,6 +184,65 @@ fn set_visual_state(ring_args: &[&str], screen_args: &[&str], mode: &str) {
     }
 }
 
+fn try_piper_wav(utterance: &str, speed_i64: i64, emotion: &str, whisper: bool) -> Option<Vec<u8>> {
+    let bin = std::path::Path::new("/usr/lib/atrios/piper/piper");
+    if !bin.is_file() {
+        return None;
+    }
+    let model = [
+        "/usr/share/atrios/models/piper/ru_RU-irina-medium.onnx",
+        "/var/lib/atrios/models/piper/ru_RU-irina-medium.onnx",
+    ]
+    .into_iter()
+    .find(|m| std::path::Path::new(m).is_file())?;
+
+    let base_scale = (155.0f32 / (speed_i64.clamp(100, 220) as f32)).clamp(0.70, 1.45);
+    let emo_mult = if whisper || emotion == "whisper" {
+        1.06
+    } else {
+        match emotion {
+            "happy" | "excited" => 0.93,
+            "sad" => 1.12,
+            "angry" => 0.90,
+            _ => 1.00,
+        }
+    };
+    let length_scale = format!("{:.2}", (base_scale * emo_mult).clamp(0.68, 1.50));
+    let out_path = "/tmp/atrios-piper-out.wav";
+    let _ = std::fs::remove_file(out_path);
+
+    let mut child = Command::new(bin)
+        .env("LD_LIBRARY_PATH", "/usr/lib/atrios/piper")
+        .args([
+            "--model",
+            model,
+            "--length_scale",
+            &length_scale,
+            "--output_file",
+            out_path,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(utterance.as_bytes());
+        let _ = stdin.write_all(b"\n");
+    }
+    let status = child.wait().ok()?;
+    if !status.success() {
+        return None;
+    }
+    let wav = std::fs::read(out_path).ok()?;
+    if wav.len() > 44 && &wav[..4] == b"RIFF" && &wav[8..12] == b"WAVE" {
+        Some(wav)
+    } else {
+        None
+    }
+}
+
 fn try_voice_pack_wav(utterance: &str) -> Option<Vec<u8>> {
     // Use high-quality pre-recorded Russian voice clips in /usr/share/atrios/voice/
     // for "Сейчас H часов M минут" when available, falling back to espeak-ng otherwise.
@@ -337,7 +396,9 @@ impl TtsAudioPlugin {
                     Ok(wav) => Ok(wav),
                     Err(remote_error) if !cancelled.load(Ordering::SeqCst) => {
                         let mut local_error = String::from("no local speech synthesizer found");
-                        let mut local_wav = None;
+                        let speed_num: i64 = speed.parse().unwrap_or(155);
+                        let mut local_wav = try_piper_wav(&utterance, speed_num, &emotion, whisper);
+                        if local_wav.is_none() {
                         for (program, local_voice) in [
                             ("/usr/bin/espeak-ng", voice),
                             ("/usr/bin/espeak", "ru"),
@@ -356,6 +417,7 @@ impl TtsAudioPlugin {
                                 Ok(out) => local_error = format!("{program} exited {}", out.status),
                                 Err(e) => local_error = format!("{program} failed: {e}"),
                             }
+                        }
                         }
                         if let Some(wav) = local_wav {
                             Ok(wav)
