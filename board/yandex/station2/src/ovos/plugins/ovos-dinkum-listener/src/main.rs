@@ -19,9 +19,9 @@ const SR: usize = 16000;
 const FRAME_SAMPLES: usize = 512; // 32 ms @ 16 kHz
 const MONO_FRAME_BYTES: usize = FRAME_SAMPLES * 2; // 1024 B
 const DUAL_FRAME_BYTES: usize = MONO_FRAME_BYTES * 2; // 2048 B interleaved (vqe_0, vqe_bnr_0)
-const PRE_ROLL_FRAMES: usize = 9; // 288 ms bounded pre-roll
-const MAX_UTTERANCE_BYTES: usize = SR * 2 * 8; // 8 s hard upper bound (256 KiB)
-const ACTIVE_WINDOW_SECS: u64 = 7;
+const PRE_ROLL_FRAMES: usize = 12; // 384 ms bounded pre-roll
+const MAX_UTTERANCE_BYTES: usize = SR * 2 * 10; // 10 s hard upper bound (320 KiB)
+const ACTIVE_WINDOW_SECS: u64 = 8;
 
 const VOSK_LIB_PATHS: &[&str] = &[
     "/usr/lib/atrios/libvosk.so",
@@ -234,6 +234,10 @@ struct VoskEngine {
     fast_stream_confidence_sum: f32,
     fast_stream_confidence_count: u32,
     fast_stream_incomplete: bool,
+    full_stream_text: String,
+    full_stream_confidence_sum: f32,
+    full_stream_confidence_count: u32,
+    full_stream_incomplete: bool,
 }
 
 unsafe impl Send for VoskEngine {}
@@ -330,6 +334,10 @@ impl VoskEngine {
             fast_stream_confidence_sum: 0.0,
             fast_stream_confidence_count: 0,
             fast_stream_incomplete: false,
+            full_stream_text: String::new(),
+            full_stream_confidence_sum: 0.0,
+            full_stream_confidence_count: 0,
+            full_stream_incomplete: false,
         })
     }
 
@@ -404,6 +412,62 @@ impl VoskEngine {
         });
         let result = (self.fast_stream_text.clone(), confidence);
         self.reset_fast_stream();
+        Some(result)
+    }
+
+    fn reset_full_stream(&mut self) {
+        unsafe { (self.reset)(self.rec_full) };
+        self.full_stream_text.clear();
+        self.full_stream_confidence_sum = 0.0;
+        self.full_stream_confidence_count = 0;
+        self.full_stream_incomplete = false;
+    }
+
+    fn feed_full_stream(&mut self, pcm: &[u8]) {
+        if pcm.is_empty() || self.full_stream_incomplete {
+            return;
+        }
+        let accepted = unsafe {
+            (self.accept)(self.rec_full, pcm.as_ptr() as *const c_char, pcm.len() as c_int)
+        };
+        if accepted < 0 {
+            self.full_stream_incomplete = true;
+            return;
+        }
+        if accepted > 0 {
+            if let Some(result) = self.result_res {
+                let (text, confidence) = unsafe {
+                    parse_vosk_output(result(self.rec_full), "text")
+                };
+                append_stream_segment(&mut self.full_stream_text, &text);
+                if let Some(score) = confidence {
+                    self.full_stream_confidence_sum += score;
+                    self.full_stream_confidence_count += 1;
+                }
+            } else {
+                self.full_stream_incomplete = true;
+            }
+        }
+    }
+
+    fn finish_full_stream(&mut self) -> Option<(String, Option<f32>)> {
+        if self.full_stream_incomplete {
+            self.reset_full_stream();
+            return None;
+        }
+        let (tail, tail_confidence) = unsafe {
+            parse_vosk_output((self.final_res)(self.rec_full), "text")
+        };
+        append_stream_segment(&mut self.full_stream_text, &tail);
+        if let Some(score) = tail_confidence {
+            self.full_stream_confidence_sum += score;
+            self.full_stream_confidence_count += 1;
+        }
+        let confidence = (self.full_stream_confidence_count > 0).then(|| {
+            self.full_stream_confidence_sum / self.full_stream_confidence_count as f32
+        });
+        let result = (self.full_stream_text.clone(), confidence);
+        self.reset_full_stream();
         Some(result)
     }
 
@@ -495,6 +559,19 @@ pub fn boost_whisper_pcm(pcm: &[u8]) -> Vec<u8> {
         let s = i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0;
         let boosted = ((s * gain).tanh() * 32767.0).clamp(-32768.0, 32767.0) as i16;
         out.extend_from_slice(&boosted.to_le_bytes());
+    }
+    out
+}
+
+pub fn scale_pcm_gain(pcm: &[u8], gain: f32) -> Vec<u8> {
+    if gain <= 1.05 {
+        return pcm.to_vec();
+    }
+    let mut out = Vec::with_capacity(pcm.len());
+    for c in pcm.chunks_exact(2) {
+        let s = i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0;
+        let scaled = ((s * gain).tanh() * 32767.0).clamp(-32768.0, 32767.0) as i16;
+        out.extend_from_slice(&scaled.to_le_bytes());
     }
     out
 }
@@ -792,27 +869,60 @@ fn spawn_audio_loop(
             let mut silence_frames: u32 = 0;
             let mut peak_rms: f32 = 0.0;
             let mut active_until: Option<Instant> = None;
+            let mut thinking_until: Option<Instant> = None;
+            let mut prev_tts_speaking = false;
+            let mut active_stt_gain: f32 = 1.0;
             let mut recent_station_command: Option<(String, Instant)> = None;
             let mut capture_ready_sent = false;
             let capture_started_at = Instant::now();
             let _ = std::fs::remove_file("/var/run/atrios/assistant_button");
 
             loop {
+                let tts_now = tts_speaking.load(Ordering::Relaxed);
+                if prev_tts_speaking && !tts_now {
+                    thinking_until = None;
+                }
+                prev_tts_speaking = tts_now;
+                if let Some(t) = thinking_until {
+                    if Instant::now() >= t {
+                        thinking_until = None;
+                    }
+                }
+
                 if std::path::Path::new("/var/run/atrios/assistant_button").exists() {
                     let _ = std::fs::remove_file("/var/run/atrios/assistant_button");
-                    let is_busy = tts_speaking.load(Ordering::Relaxed) || active_until.is_some() || speaking;
-                    if is_busy {
-                        info!("ovos-dinkum-listener: hardware button -> emergency stop");
+                    let is_assistant_active = tts_now
+                        || active_until.is_some()
+                        || thinking_until.is_some();
+                    if is_assistant_active {
+                        info!("ovos-dinkum-listener: hardware button -> cancel/stop assistant");
                         active_until = None;
+                        thinking_until = None;
                         speaking = false;
                         speech_hits = 0;
                         silence_frames = 0;
+                        peak_rms = 0.0;
                         utt.clear();
+                        pre_roll.clear();
+                        if let Some(vosk_engine) = vosk.as_mut() {
+                            vosk_engine.reset_full_stream();
+                            vosk_engine.reset_fast_stream();
+                        }
                         let _ = sender.emit(OvosMessage::stop());
                         trigger_light(&["ring", "off"]);
                         trigger_light(&["screen", "clock"]);
                     } else {
                         info!("ovos-dinkum-listener: hardware button -> summon assistant");
+                        speaking = false;
+                        speech_hits = 0;
+                        silence_frames = 0;
+                        peak_rms = 0.0;
+                        active_stt_gain = 1.0;
+                        utt.clear();
+                        pre_roll.clear();
+                        if let Some(vosk_engine) = vosk.as_mut() {
+                            vosk_engine.reset_full_stream();
+                        }
                         active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
                         let _ = sender.emit(OvosMessage::new(
                             MSG_WAKEWORD,
@@ -822,14 +932,20 @@ fn spawn_audio_loop(
                             MSG_RECORD_BEGIN,
                             json!({"mode": "active", "spotter": "hardware_button"}),
                         ));
-                        trigger_light(&["ring", "green", "6"]);
+                        trigger_light(&["ring", "green", "8"]);
                         trigger_light(&["screen", "eyes", "listening"]);
                     }
                 }
                 if stop_requested.swap(false, Ordering::SeqCst) {
                     active_until = None;
+                    thinking_until = None;
                     speaking = false;
+                    speech_hits = 0;
+                    silence_frames = 0;
                     utt.clear();
+                    if let Some(vosk_engine) = vosk.as_mut() {
+                        vosk_engine.reset_full_stream();
+                    }
                     trigger_light(&["ring", "off"]);
                     trigger_light(&["screen", "clock"]);
                 }
@@ -919,6 +1035,19 @@ fn spawn_audio_loop(
                         let _ = sender.emit(OvosMessage::stop());
                     }
                     if active_until.is_none() || interrupted_tts {
+                        // Reset any in-progress wake-word audio so the wake word never bleeds
+                        // into post-wake STT or triggers premature VAD cutoff on a pause.
+                        speaking = false;
+                        speech_hits = 0;
+                        silence_frames = 0;
+                        peak_rms = 0.0;
+                        active_stt_gain = 1.0;
+                        thinking_until = None;
+                        utt.clear();
+                        pre_roll.clear();
+                        if let Some(vosk_engine) = vosk.as_mut() {
+                            vosk_engine.reset_full_stream();
+                        }
                         active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
                         let _ = sender.emit(OvosMessage::new(
                             MSG_WAKEWORD,
@@ -928,7 +1057,7 @@ fn spawn_audio_loop(
                             MSG_RECORD_BEGIN,
                             json!({"mode": "active", "spotter": "station_oem"}),
                         ));
-                        trigger_light(&["ring", "green", "6"]);
+                        trigger_light(&["ring", "green", "8"]);
                         trigger_light(&["screen", "eyes", "listening"]);
                     }
                 }
@@ -1002,34 +1131,60 @@ fn spawn_audio_loop(
                     continue;
                 }
 
-                let start_thr = if use_bnr {
+                let is_active = active_until.is_some();
+                let start_thr = if is_active {
+                    if use_bnr {
+                        (noise_rms * 2.1).max(180.0)
+                    } else {
+                        (noise_rms * 1.45).max(70.0)
+                    }
+                } else if use_bnr {
                     (noise_rms * 2.6).max(260.0)
                 } else if whisper_enabled {
                     (noise_rms * 1.85).max(115.0)
                 } else {
                     (noise_rms * 2.3).max(200.0)
                 };
-                let keep_thr = (start_thr * 0.55).max(75.0);
+                let keep_thr = if is_active {
+                    (start_thr * 0.50).max(50.0)
+                } else {
+                    (start_thr * 0.55).max(75.0)
+                };
+                let needed_hits: u32 = if is_active { 1 } else { 2 };
 
                 if !speaking {
                     if rms >= start_thr {
                         speech_hits += 1;
-                        if speech_hits >= 2 {
+                        if speech_hits >= needed_hits {
                             speaking = true;
                             silence_frames = 0;
                             peak_rms = rms;
                             utt.clear();
+                            if is_active {
+                                let target_gain = (3500.0 / rms.max(120.0)).clamp(1.0, 12.0);
+                                active_stt_gain = target_gain;
+                            }
                             for pr in &pre_roll {
                                 push_bounded_utterance(&mut utt, pr);
                             }
                             push_bounded_utterance(&mut utt, &mono);
                             if !wake_diagnostic_only {
                                 if let Some(vosk_engine) = vosk.as_mut() {
-                                    vosk_engine.reset_fast_stream();
-                                    for pr in &pre_roll {
-                                        let _ = vosk_engine.feed_fast_stream(pr);
+                                    if is_active {
+                                        vosk_engine.reset_full_stream();
+                                        for pr in &pre_roll {
+                                            let scaled = scale_pcm_gain(pr, active_stt_gain);
+                                            vosk_engine.feed_full_stream(&scaled);
+                                        }
+                                        let scaled = scale_pcm_gain(&mono, active_stt_gain);
+                                        vosk_engine.feed_full_stream(&scaled);
+                                    } else if command_spotter.is_none() {
+                                        vosk_engine.reset_fast_stream();
+                                        for pr in &pre_roll {
+                                            let _ = vosk_engine.feed_fast_stream(pr);
+                                        }
+                                        let _ = vosk_engine.feed_fast_stream(&mono);
                                     }
-                                    let _ = vosk_engine.feed_fast_stream(&mono);
                                 }
                             }
                         }
@@ -1047,10 +1202,23 @@ fn spawn_audio_loop(
                 if rms > peak_rms {
                     peak_rms = rms;
                 }
+                if is_active && rms >= keep_thr {
+                    let target_gain = (3500.0 / rms.max(120.0)).clamp(1.0, 12.0);
+                    active_stt_gain = if target_gain < active_stt_gain {
+                        active_stt_gain * 0.65 + target_gain * 0.35
+                    } else {
+                        active_stt_gain * 0.92 + target_gain * 0.08
+                    };
+                }
                 let hit_max = push_bounded_utterance(&mut utt, &mono);
                 if !wake_diagnostic_only {
                     if let Some(vosk_engine) = vosk.as_mut() {
-                        let _ = vosk_engine.feed_fast_stream(&mono);
+                        if is_active {
+                            let scaled = scale_pcm_gain(&mono, active_stt_gain);
+                            vosk_engine.feed_full_stream(&scaled);
+                        } else if command_spotter.is_none() {
+                            let _ = vosk_engine.feed_fast_stream(&mono);
+                        }
                     }
                 }
                 if rms < keep_thr {
@@ -1059,7 +1227,7 @@ fn spawn_audio_loop(
                     silence_frames = 0;
                 }
 
-                let end_frames = if active_until.is_some() { 14 } else { 11 };
+                let end_frames = if is_active { 25 } else { 11 };
                 if !hit_max && silence_frames < end_frames {
                     continue;
                 }
@@ -1072,6 +1240,15 @@ fn spawn_audio_loop(
                 let dur_ms = (utt.len() * 1000) / (SR * 2);
                 if dur_ms < 320 {
                     utt.clear();
+                    if let Some(vosk_engine) = vosk.as_mut() {
+                        vosk_engine.reset_full_stream();
+                    }
+                    continue;
+                }
+
+                // When idle and OEM command spotter is active, skip burning CPU on idle Vosk STT.
+                if !is_active && command_spotter.is_some() {
+                    utt.clear();
                     continue;
                 }
 
@@ -1081,15 +1258,25 @@ fn spawn_audio_loop(
                 };
                 let is_whisper = !use_bnr && peak_rms < 1100.0;
                 let t0 = Instant::now();
-                let streamed_fast = vosk_engine.finish_fast_stream();
-                let (mut text, mut _confidence) = if active_until.is_some() {
-                    vosk_engine.decode_full_with_confidence(&utt)
-                } else if let Some((stream_text, stream_confidence)) =
-                    streamed_fast.filter(|(stream_text, _)| !stream_text.trim().is_empty())
-                {
-                    (stream_text, stream_confidence)
+                let (mut text, mut _confidence) = if is_active {
+                    if let Some((stream_text, stream_conf)) = vosk_engine
+                        .finish_full_stream()
+                        .filter(|(t, _)| !t.trim().is_empty())
+                    {
+                        (stream_text, stream_conf)
+                    } else {
+                        let boosted = boost_whisper_pcm(&utt);
+                        vosk_engine.decode_full_with_confidence(&boosted)
+                    }
                 } else {
-                    vosk_engine.decode_fast_with_confidence(&utt)
+                    let streamed_fast = vosk_engine.finish_fast_stream();
+                    if let Some((stream_text, stream_confidence)) =
+                        streamed_fast.filter(|(stream_text, _)| !stream_text.trim().is_empty())
+                    {
+                        (stream_text, stream_confidence)
+                    } else {
+                        vosk_engine.decode_fast_with_confidence(&utt)
+                    }
                 };
                 if text.is_empty() && whisper_enabled && is_whisper {
                     let boosted = boost_whisper_pcm(&utt);
@@ -1098,8 +1285,26 @@ fn spawn_audio_loop(
                 let stt_ms = t0.elapsed().as_millis() as u64;
                 let clean = normalize_ru(&text.replace("[unk]", ""));
 
+                // If user pressed the button while final STT was finishing, abort immediately.
+                if std::path::Path::new("/var/run/atrios/assistant_button").exists() {
+                    let _ = std::fs::remove_file("/var/run/atrios/assistant_button");
+                    info!("ovos-dinkum-listener: hardware button -> cancelled during STT");
+                    active_until = None;
+                    thinking_until = None;
+                    utt.clear();
+                    let _ = sender.emit(OvosMessage::stop());
+                    trigger_light(&["ring", "off"]);
+                    trigger_light(&["screen", "clock"]);
+                    continue;
+                }
+
                 if clean.is_empty() {
-                    if active_until.is_some() {
+                    if let Some(deadline) = active_until {
+                        // Keep listening if there is still plenty of time left in the active window.
+                        if Instant::now() + Duration::from_millis(1200) < deadline {
+                            utt.clear();
+                            continue;
+                        }
                         active_until = None;
                         let _ = sender.emit(OvosMessage::new(
                             MSG_RECORD_END,
@@ -1137,6 +1342,12 @@ fn spawn_audio_loop(
                     let (wake_prefix, wake_rest) = match_configured_wake(&clean, &custom_wake);
                     let active_text = if wake_prefix { wake_rest } else { clean.clone() };
                     if active_text.is_empty() {
+                        if let Some(deadline) = active_until {
+                            if Instant::now() + Duration::from_millis(1200) < deadline {
+                                utt.clear();
+                                continue;
+                            }
+                        }
                         active_until = None;
                         let _ = sender.emit(OvosMessage::new(
                             MSG_RECORD_END,
@@ -1160,6 +1371,7 @@ fn spawn_audio_loop(
                         continue;
                     }
                     active_until = None;
+                    thinking_until = Some(Instant::now() + Duration::from_secs(12));
                     let _ = sender.emit(OvosMessage::new(
                         MSG_RECORD_END,
                         json!({"duration_ms": dur_ms, "peak_rms": peak_rms}),
