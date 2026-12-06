@@ -562,16 +562,41 @@ fn get_redirect_ticket(token: &str, device_id: &str) -> Result<(String, String, 
 }
 
 fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBool) -> Result<(), String> {
-    let (host, ticket, session_id, keepalive_sec) = get_redirect_ticket(token, device_id)?;
-    let url = format!("wss://{host}{YNISON_STATE_PATH}");
     let auth_hdr = format!("OAuth {token}");
-    let proto = build_ws_protocol(device_id, Some(&ticket), Some(&session_id));
-    let headers = [
-        ("Authorization", auth_hdr.as_str()),
-        ("Origin", YNISON_ORIGIN),
-        ("Sec-WebSocket-Protocol", proto.as_str()),
-    ];
-    let mut ws = WssClient::connect(&url, &headers, 15)?;
+    let mut connected = None;
+    let mut last_err = String::from("Ynison shard connect failed");
+    for attempt in 0..3 {
+        if stop_flag.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let (host, ticket, session_id, keepalive_sec) = get_redirect_ticket(token, device_id)?;
+        let proto = build_ws_protocol(device_id, Some(&ticket), Some(&session_id));
+        let headers = [
+            ("Authorization", auth_hdr.as_str()),
+            ("Origin", YNISON_ORIGIN),
+            ("Sec-WebSocket-Protocol", proto.as_str()),
+        ];
+        let url = format!("wss://{host}{YNISON_STATE_PATH}");
+        match WssClient::connect(&url, &headers, 8) {
+            Ok(ws) => {
+                connected = Some((ws, host, keepalive_sec));
+                break;
+            }
+            Err(e) => {
+                eprintln!("[ynison] Shard {host} unreachable (attempt {}): {e}", attempt + 1);
+                last_err = e;
+                // Fallback on last attempt: try main ynison.music.yandex.ru directly with the ticket
+                if attempt == 2 {
+                    let fb_url = format!("wss://ynison.music.yandex.ru{YNISON_STATE_PATH}");
+                    if let Ok(ws) = WssClient::connect(&fb_url, &headers, 8) {
+                        connected = Some((ws, "ynison.music.yandex.ru".to_string(), keepalive_sec));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let (mut ws, host, keepalive_sec) = connected.ok_or(last_err)?;
     let init_vol = (crate::bt_control::get_current_volume() as f64 / 100.0).clamp(0.0, 1.0);
     ws.send_text(&build_initial_full_state(device_id, init_vol))?;
     println!("[ynison] Connected as AtriStation (device_id={device_id}, host={host})");
