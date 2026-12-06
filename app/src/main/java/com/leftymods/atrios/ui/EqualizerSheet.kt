@@ -87,6 +87,7 @@ fun EqualizerPanel(
                 checked = enabled,
                 onCheckedChange = {
                     enabled = it
+                    lastLiveSent.set(System.currentTimeMillis())
                     onApplyEq(enabled, preset, bands)
                 },
                 accentColor = palette.accent
@@ -102,6 +103,7 @@ fun EqualizerPanel(
                         enabled = true
                         preset = p.id
                         bands = p.bands
+                        lastLiveSent.set(System.currentTimeMillis())
                         onApplyEq(true, p.id, p.bands)
                     },
                     shape = RoundedCornerShape(TypeUI.RadiusPill),
@@ -152,7 +154,7 @@ fun EqualizerPanel(
                                 enabled = true
                                 preset = "custom"
                                 val now = System.currentTimeMillis()
-                                if (now - lastLiveSent.get() >= 90L) {
+                                if (now - lastLiveSent.get() >= 60L) {
                                     lastLiveSent.set(now)
                                     onApplyEq(true, "custom", updated)
                                 }
@@ -187,6 +189,7 @@ fun EqualizerPanel(
                     val flat = listOf(0f, 0f, 0f, 0f, 0f)
                     bands = flat
                     preset = "flat"
+                    lastLiveSent.set(System.currentTimeMillis())
                     onApplyEq(enabled, "flat", flat)
                 },
                 shape = RoundedCornerShape(TypeUI.RadiusPill),
