@@ -898,6 +898,7 @@ fn spawn_audio_loop(
             let mut stable_text_frames: u32 = 0;
             let mut recent_station_command: Option<(String, Instant)> = None;
             let mut last_wake_hit_at: Option<Instant> = None;
+            let mut last_cmd_hit_at: Option<Instant> = None;
             let mut capture_ready_sent = false;
             let capture_started_at = Instant::now();
             let _ = std::fs::remove_file("/var/run/atrios/assistant_button");
@@ -1146,12 +1147,48 @@ fn spawn_audio_loop(
 
                 let mut immediate_stop = false;
                 for phrase in station_hits {
+                    if in_boot_warmup {
+                        info!(%phrase, "ignoring command spotter hit during 3s startup warmup");
+                        continue;
+                    }
                     let Some(command) = canonical_fast_command(&phrase) else { continue };
                     // Keep playback leakage from executing ordinary shortcuts. Stop remains
                     // available as the intentional immediate barge-in command.
                     if is_tts && command != "стоп" {
                         continue;
                     }
+                    if last_cmd_hit_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) {
+                        info!(%phrase, command, "ignoring duplicate command spotter hit within 1200ms debounce");
+                        continue;
+                    }
+                    if !is_tts {
+                        let recent_peak_rms = recent_rms_win
+                            .iter()
+                            .copied()
+                            .fold(rms, f32::max);
+                        let cmd_snr_floor = if use_bnr {
+                            if command == "стоп" {
+                                (noise_rms * 2.50).max(220.0)
+                            } else {
+                                (noise_rms * 2.80).max(260.0)
+                            }
+                        } else {
+                            (noise_rms * 1.60).max(70.0)
+                        };
+                        if recent_peak_rms < cmd_snr_floor {
+                            info!(
+                                %phrase,
+                                command,
+                                recent_peak_rms,
+                                noise_rms,
+                                cmd_snr_floor,
+                                use_bnr,
+                                "ignoring low-SNR background/music command spotter hit"
+                            );
+                            continue;
+                        }
+                    }
+                    last_cmd_hit_at = Some(Instant::now());
                     if command == "стоп" {
                         info!(%phrase, "OEM command spotter: immediate stop");
                         active_until = None;
