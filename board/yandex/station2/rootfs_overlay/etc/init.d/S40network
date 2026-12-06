@@ -16,6 +16,8 @@ case "$1" in
 		fi
 		if command -v iw >/dev/null 2>&1; then
 			iw dev wlan0 set power_save off >/dev/null 2>&1 || true
+			iw reg set RU >/dev/null 2>&1 || true
+			echo Y > /sys/module/rtw88_core/parameters/disable_lps_deep 2>/dev/null || true
 		fi
 		if command -v udhcpc >/dev/null 2>&1 && ! pgrep -f "udhcpc.*wlan0" >/dev/null 2>&1; then
 			udhcpc -b -i wlan0 -x hostname:atrios -p /var/run/udhcpc.wlan0.pid >/dev/null 2>&1 || true
