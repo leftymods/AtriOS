@@ -612,6 +612,8 @@ fn write_status(st: &mut YMusicStatus) {
     }
     let body = format!("{}\n", st.to_json().to_string_pretty());
     let _ = atomic_write_bytes(Path::new(YMUSIC_STATUS_FILE), body.as_bytes(), 0o644, false);
+    let playing_flag = if matches!(st.state.as_str(), "playing" | "loading") { b"1\n" } else { b"0\n" };
+    let _ = atomic_write_bytes(Path::new("/var/run/atrios/ymusic-playing"), playing_flag, 0o644, false);
 }
 
 pub fn is_active() -> bool {
@@ -1879,7 +1881,7 @@ impl ActivePipeline {
         let dec_in = decoder.stdin.take().ok_or("Missing atri-mp3dec stdin")?;
         let mut dec_out = decoder.stdout.take().ok_or("Missing atri-mp3dec stdout")?;
         let mut sink = Command::new("aplay")
-            .args(["-q", "-B", "100000", "-F", "25000", "-t", "raw", "-f", "S16_LE", "-r", "44100", "-c", "2"])
+            .args(["-q", "-B", "36000", "-F", "9000", "-t", "raw", "-f", "S16_LE", "-r", "44100", "-c", "2"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1894,7 +1896,7 @@ impl ActivePipeline {
         let started_at = std::time::Instant::now();
         let signal = ready.clone();
         thread::spawn(move || {
-            let mut pcm = [0u8; 8192];
+            let mut pcm = [0u8; 2048];
             loop {
                 let count = match dec_out.read(&mut pcm) {
                     Ok(0) => break,
@@ -2188,6 +2190,15 @@ impl ActivePipeline {
         self.started_at.elapsed() >= Duration::from_millis(1000)
     }
 
+    fn stop_fast(self) {
+        if let Some(cancel) = &self.cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        thread::spawn(move || {
+            self.stop();
+        });
+    }
+
     fn stop(mut self) {
         if let Some(cancel) = &self.cancel {
             cancel.store(true, Ordering::Relaxed);
@@ -2245,6 +2256,11 @@ enum DaemonEvent {
         gen: u64,
         track_id: String,
         result: Result<(), String>,
+    },
+    SeekRangeReady {
+        gen: u64,
+        track_id: String,
+        result: Result<String, String>,
     },
 }
 
@@ -2764,6 +2780,51 @@ impl PlayerState {
                     self.report_seek_error(error);
                 }
             }
+            DaemonEvent::SeekRangeReady { gen, track_id, result } => {
+                let current = self.queue.get(self.index).is_some_and(|t| t.id == track_id);
+                if !current || !self.pending_seek.as_ref()
+                    .is_some_and(|p| p.gen == gen && p.track_id == track_id)
+                {
+                    return;
+                }
+                let target = self.pending_seek.take().unwrap().target_ms;
+                match result {
+                    Ok(url) => {
+                        let cache_key = self.playing_quality.cache_key(&track_id);
+                        self.current_stream_url = Some((cache_key, url.clone()));
+                        let est_offset = ((target.max(0) as u64) * (self.playing_quality.approx_bitrate_kbps() as u64) / 8) as usize;
+                        let paused = self.pipeline.as_ref().map_or(self.status.state == "paused", |p| p.paused);
+                        self.bump_gen();
+                        self.pending_play_at = None;
+                        if let Some(pipe) = self.pipeline.take() {
+                            pipe.stop_fast();
+                        }
+                        match ActivePipeline::spawn_range_stream(&url, est_offset) {
+                            Ok(mut pipe) => {
+                                if paused {
+                                    pipe.set_paused(true);
+                                }
+                                self.pipeline = Some(pipe);
+                                self.status.position_ms = target;
+                                self.status.started_ts = 0;
+                                self.status.state = if paused { "paused" } else { "loading" }.into();
+                                self.status.error = None;
+                                self.status.seek_state = "applied".into();
+                                write_status(&mut self.status);
+                                println!("[ymusic] Applied async Quasar HTTP Range seek to {target} ms");
+                            }
+                            Err(error) => {
+                                self.status.seek_state = "failed".into();
+                                self.report_seek_error(error);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.status.seek_state = "failed".into();
+                        self.report_seek_error(error);
+                    }
+                }
+            }
             DaemonEvent::LikedChecked { track_id, liked } => {
                 if self.status.track_id == track_id && self.status.liked != liked {
                     if let Some(cur) = self.queue.get_mut(self.index) {
@@ -2964,7 +3025,7 @@ impl PlayerState {
         self.bump_gen();
         self.pending_play_at = None;
         if let Some(pipe) = self.pipeline.take() {
-            pipe.stop();
+            pipe.stop_fast();
         }
         let mut pipe = ActivePipeline::spawn_from_ram_at(bytes, point)?;
         if paused {
@@ -3019,7 +3080,7 @@ impl PlayerState {
             self.bump_gen();
             self.pending_play_at = None;
             if let Some(pipe) = self.pipeline.take() {
-                pipe.stop();
+                pipe.stop_fast();
             }
             match ActivePipeline::spawn_range_stream(&stream_url, est_offset) {
                 Ok(mut pipe) => {
@@ -3061,23 +3122,16 @@ impl PlayerState {
         let load_gen = self.load_gen.clone();
         thread::spawn(move || {
             let cancelled = || load_gen.load(Ordering::SeqCst) != gen;
-            let result = (|| -> Result<(), String> {
-                // Let an in-flight playback download fill the cache first.
-                for _ in 0..5 {
-                    if cancelled() { return Err("Seek cancelled".into()); }
-                    if mp3_cache_get(&cache_key).is_some() { return Ok(()); }
-                    thread::sleep(Duration::from_millis(100));
+            if mp3_cache_get(&cache_key).is_some() {
+                if !cancelled() {
+                    let _ = tx.send(DaemonEvent::SeekCacheReady { gen, track_id, result: Ok(()) });
                 }
-                let url = resolve_track_stream_url(&auth, &track_id, quality)?;
-                let bytes = request_bytes(&url, None, &[], None, 30, MP3_CACHE_LIMIT, Some(&cancelled))?;
-                if mp3_cache_put(cache_key, bytes) {
-                    Ok(())
-                } else {
-                    Err("Seek requires a complete MP3 stream that fits in the cache".into())
-                }
-            })();
+                return;
+            }
+            // Quasar-style instant URL resolve -> HTTP Range stream (no 500ms sleep, no full MP3 download!)
+            let result = resolve_track_stream_url(&auth, &track_id, quality);
             if !cancelled() {
-                let _ = tx.send(DaemonEvent::SeekCacheReady { gen, track_id, result });
+                let _ = tx.send(DaemonEvent::SeekRangeReady { gen, track_id, result });
             }
         });
     }

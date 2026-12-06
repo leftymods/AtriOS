@@ -731,9 +731,18 @@ fn trigger_light(args: &[&str]) {
         .spawn();
 }
 fn music_active() -> bool {
-    std::fs::read_to_string("/var/run/atrios/ymusic-playing")
+    if std::fs::read_to_string("/var/run/atrios/ymusic-playing")
         .map(|s| s.trim() == "1")
         .unwrap_or(false)
+    {
+        return true;
+    }
+    if let Ok(txt) = std::fs::read_to_string("/var/run/atrios/ymusic_status.json") {
+        if txt.contains(r#""state": "playing""#) || txt.contains(r#""state": "loading""#) {
+            return true;
+        }
+    }
+    false
 }
 
 struct ListenerPlugin {
@@ -1046,9 +1055,9 @@ fn spawn_audio_loop(
                         .copied()
                         .fold(rms, f32::max);
                     let wake_snr_floor = if use_bnr && !is_tts {
-                        (noise_rms * 2.15).max(165.0)
+                        (noise_rms * 2.50).max(220.0)
                     } else {
-                        (noise_rms * 1.55).max(65.0)
+                        (noise_rms * 1.60).max(70.0)
                     };
                     if !is_tts && recent_peak_rms < wake_snr_floor {
                         info!(

@@ -537,7 +537,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
         }
 
         // Hybrid Initiator + Low-Latency Status & Skip Sync (only when enabled, not in Standby)
-        if enabled && last_status_push.elapsed() >= Duration::from_millis(150) {
+        if enabled && last_status_push.elapsed() >= Duration::from_millis(100) {
             let st = read_status();
             let cur_vol_pct = crate::bt_control::get_current_volume();
             let remote_vol_grace = last_remote_vol_at
