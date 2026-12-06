@@ -703,7 +703,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                     && last_server_queue
                         .as_ref()
                         .and_then(|sq| server_queue_tracks_ahead(sq, &st.track_id))
-                        .is_some_and(|(_, ahead)| ahead <= 3)
+                        .is_some_and(|(_, ahead)| ahead == 0)
                     && st.queue_ids.len().saturating_sub(st.queue_index + 1) > 3;
                 let queue_changed = !is_active
                     || st.track_id != last_pushed_track

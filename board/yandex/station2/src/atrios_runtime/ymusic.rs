@@ -2714,7 +2714,12 @@ impl PlayerState {
                 self.status.error = None;
                 write_status(&mut self.status);
                 println!("[ymusic] Playing: {} — {}", track.artist, track.title);
-                self.prebuffer_next_in_bg(auth);
+                // Only prebuffer next track when current track is already in RAM cache so we don't
+        // contend with the active track download / Range seek over Wi-Fi.
+        let cur_key = self.playing_quality.cache_key(&track.id);
+        if mp3_cache_get(&cur_key).is_some() {
+            self.prebuffer_next_in_bg(auth);
+        }
                 if self.mode == "wave" || self.mode == "station" {
                     let auth_c = auth.clone();
                     let st = self.active_station.clone();
@@ -3532,7 +3537,29 @@ impl PlayerState {
                 "ynison".into()
             };
             self.ynison_managed = true;
-            // Fast path: same queue already loaded -> jump immediately without network fetch!
+            // Fast path 0: remote sync points to the EXACT track we are already playing/loading ->
+            // never kill/restart the active pipeline (avoids 5s->0s progress bounce on YM RADIO sync)!
+            let target_tid = target_ids
+                .get(rel_idx.min(target_ids.len().saturating_sub(1)))
+                .copied()
+                .unwrap_or("");
+            let already_on_track = !target_tid.is_empty()
+                && self.status.track_id == target_tid
+                && self.pipeline.is_some();
+            if already_on_track {
+                self.mode = synced_mode.clone();
+                self.status.mode = synced_mode;
+                if is_radio {
+                    self.active_station = radio_station;
+                }
+                if want_play && self.status.state == "paused" {
+                    self.handle_command("play");
+                } else if !want_play && self.status.state == "playing" {
+                    self.handle_command("pause");
+                }
+                return;
+            }
+            // Fast path 1: same queue already loaded -> jump immediately without network fetch!
             let same_queue = self.queue.len() == target_ids.len()
                 && self.queue.iter().zip(target_ids.iter()).all(|(t, id)| t.id == *id);
             if same_queue {
