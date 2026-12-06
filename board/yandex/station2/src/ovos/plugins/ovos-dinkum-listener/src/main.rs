@@ -1051,18 +1051,29 @@ fn spawn_audio_loop(
                         info!(%phrase, "ignoring duplicate wake hit within 1200ms debounce");
                         continue;
                     }
-                    let recent_peak_rms = recent_rms_win
-                        .iter()
+                    let mut sorted_rms: Vec<f32> = recent_rms_win.iter().copied().collect();
+                    sorted_rms.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+                    let recent_peak_rms = sorted_rms.first().copied().unwrap_or(rms);
+                    // 4th-highest frame out of 16 (~128ms sustained vocal energy) rejects single-frame
+                    // kick-drum / snare / bass transients during music while passing real speech.
+                    let sustained_rms = sorted_rms
+                        .get(3)
                         .copied()
-                        .fold(rms, f32::max);
+                        .unwrap_or(recent_peak_rms);
+                    let check_rms = if use_bnr && !is_tts {
+                        sustained_rms
+                    } else {
+                        recent_peak_rms
+                    };
                     let wake_snr_floor = if use_bnr && !is_tts {
-                        (noise_rms * 2.50).max(220.0)
+                        (noise_rms * 2.80).max(260.0)
                     } else {
                         (noise_rms * 1.60).max(70.0)
                     };
-                    if !is_tts && recent_peak_rms < wake_snr_floor {
+                    if !is_tts && check_rms < wake_snr_floor {
                         info!(
                             %phrase,
+                            sustained_rms,
                             recent_peak_rms,
                             noise_rms,
                             wake_snr_floor,
@@ -1078,7 +1089,7 @@ fn spawn_audio_loop(
                         warn!(%phrase, %requested, "ignored OEM wake event that does not match the configured wake word");
                         continue;
                     }
-                    info!(%phrase, "OEM station wake spotter hit");
+                    info!(%phrase, sustained_rms, recent_peak_rms, noise_rms, use_bnr, "OEM station wake spotter hit");
                     if wake_diagnostic_only {
                         trigger_light(&["ring", "green", "2"]);
                         trigger_light(&["screen", "heard", "OK", "2"]);

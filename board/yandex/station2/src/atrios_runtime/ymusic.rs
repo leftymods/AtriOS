@@ -2587,15 +2587,12 @@ impl PlayerState {
         if !(self.mode == "wave" || self.mode == "station") {
             return;
         }
-        // When Ynison (phone YM app) owns the RADIO queue, do not inject mismatched local rotor
-        // tracks mid-queue; only refill if playback naturally reaches the tail (force == true).
-        if self.ynison_managed && !force {
-            return;
-        }
         if self.wave_refill_inflight && !force {
             return;
         }
-        if !force && self.index + 3 < self.queue.len() {
+        // Keep at least 5 upcoming tracks ready (including for Ynison RADIO so YM app can skip freely)
+        let min_ahead = if self.ynison_managed { 4 } else { 3 };
+        if !force && self.index + min_ahead < self.queue.len() {
             return;
         }
         let Some(auth) = load_auth() else {
@@ -2656,19 +2653,20 @@ impl PlayerState {
         // Hard stop at first seen track (index == 0): NEVER wrap around backward!
         self.status.can_prev = self.index > 0;
         self.status.can_next = true;
-        self.status.queue_ids = self
-            .queue
+        let win_start = self.index.saturating_sub(5);
+        let win_end = (win_start + 40).min(self.queue.len());
+        self.status.queue_ids = self.queue[win_start..win_end]
             .iter()
-            .take(40)
             .map(|t| t.id.clone())
             .collect::<Vec<String>>();
-        self.status.queue_album_ids = self
-            .queue
+        self.status.queue_album_ids = self.queue[win_start..win_end]
             .iter()
-            .take(40)
             .map(|t| t.album_id.clone())
             .collect::<Vec<String>>();
-        self.status.queue_index = self.index.min(self.status.queue_ids.len().saturating_sub(1));
+        self.status.queue_index = self
+            .index
+            .saturating_sub(win_start)
+            .min(self.status.queue_ids.len().saturating_sub(1));
         if self.index > 0 {
             if let Some(prv) = self.queue.get(self.index - 1) {
                 self.status.prev_title = prv.title.clone();

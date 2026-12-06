@@ -422,6 +422,99 @@ fn find_track_index_in_queue(server_queue: &Json, track_id: &str) -> Option<usiz
         .position(|item| item.get_str("playable_id").map(|s| s.trim() == track_id).unwrap_or(false))
 }
 
+fn server_queue_tracks_ahead(server_queue: &Json, track_id: &str) -> Option<(usize, usize)> {
+    let arr = server_queue.get("playable_list")?.as_arr()?;
+    let idx = arr
+        .iter()
+        .position(|item| item.get_str("playable_id").map(|s| s.trim() == track_id).unwrap_or(false))?;
+    Some((idx, arr.len().saturating_sub(idx + 1)))
+}
+
+fn build_extended_server_queue_update(
+    device_id: &str,
+    server_queue: &Json,
+    st: &YMusicStatus,
+    paused: bool,
+    progress_ms: i64,
+) -> Option<(String, Json, usize)> {
+    let mut q_map = match server_queue {
+        Json::Obj(m) => m.clone(),
+        _ => return None,
+    };
+    let mut playables = server_queue
+        .get("playable_list")
+        .and_then(|v| v.as_arr())
+        .map(|s| s.to_vec())
+        .unwrap_or_default();
+    let mut existing: std::collections::HashSet<String> = playables
+        .iter()
+        .filter_map(|item| item.get_str("playable_id").map(|s| s.trim().to_string()))
+        .collect();
+    let mut added = 0usize;
+    for (i, tid) in st.queue_ids.iter().enumerate() {
+        if tid.is_empty() || existing.contains(tid) {
+            continue;
+        }
+        let mut f = vec![
+            ("playable_id", Json::Str(tid.clone())),
+            ("playable_type", Json::Str("TRACK".into())),
+            ("from", Json::Str("AtriOS-speaker".into())),
+        ];
+        if let Some(aid) = st.queue_album_ids.get(i) {
+            if !aid.is_empty() {
+                f.push(("album_id_optional", Json::Str(aid.clone())));
+            }
+        }
+        playables.push(obj(f));
+        existing.insert(tid.clone());
+        added += 1;
+    }
+    if added == 0 {
+        return None;
+    }
+    // Keep server queue bounded (trim old history if > 60 items)
+    let cur_idx = playables
+        .iter()
+        .position(|item| item.get_str("playable_id").map(|s| s.trim() == st.track_id).unwrap_or(false))?;
+    let (final_list, final_idx) = if playables.len() > 60 && cur_idx > 10 {
+        let drop_n = cur_idx - 10;
+        (playables.split_off(drop_n), 10)
+    } else {
+        (playables, cur_idx)
+    };
+    q_map.insert("playable_list".to_string(), Json::Arr(final_list));
+    q_map.insert("current_playable_index".to_string(), Json::Num(final_idx as f64));
+    q_map.insert("version".to_string(), make_version_block(device_id));
+    let updated_q = Json::Obj(q_map);
+    let player_state = obj(vec![
+        (
+            "status",
+            obj(vec![
+                ("paused", Json::Bool(paused)),
+                ("duration_ms", Json::Str(st.duration_ms.max(0).to_string())),
+                ("progress_ms", Json::Str(progress_ms.max(0).to_string())),
+                ("playback_speed", Json::Num(1.0)),
+                ("version", make_version_block(device_id)),
+            ]),
+        ),
+        ("player_queue", updated_q.clone()),
+    ]);
+    let msg = obj(vec![
+        (
+            "update_player_state",
+            obj(vec![("player_state", player_state)]),
+        ),
+        ("rid", Json::Str(next_rid())),
+        ("player_action_timestamp_ms", Json::Str(now_ms().to_string())),
+        (
+            "activity_interception_type",
+            Json::Str("DO_NOT_INTERCEPT_BY_DEFAULT".into()),
+        ),
+    ])
+    .to_string_compact();
+    Some((msg, updated_q, final_idx))
+}
+
 fn send_ymusic_cmd(cmd: &str) {
     if let Ok(sock) = UnixDatagram::unbound() {
         let _ = sock.send_to(cmd.as_bytes(), YMUSIC_CMD_SOCK);
@@ -577,26 +670,90 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                 last_remote_progress = Some((st.track_id.clone(), pos));
             }
             if !paused && !st.track_id.is_empty() && st.mode != "ynison" {
-                // Do NOT re-push full state just because My Wave appended background tracks
-                // while the same track is already playing — that resets YM's RADIO state & seeks!
+                let pos = position_at(&st, now_ms());
+                let is_radio_mode = st.mode == "wave" || st.mode == "station";
+                let server_needs_refill = is_active
+                    && is_radio_mode
+                    && st.track_id == last_pushed_track
+                    && last_server_queue
+                        .as_ref()
+                        .and_then(|sq| server_queue_tracks_ahead(sq, &st.track_id))
+                        .is_some_and(|(_, ahead)| ahead <= 3)
+                    && st.queue_ids.len().saturating_sub(st.queue_index + 1) > 3;
                 let queue_changed = !is_active
                     || st.track_id != last_pushed_track
-                    || (st.mode != "wave" && st.mode != "station" && local_queue_sig != last_queue_sig);
+                    || (!is_radio_mode && local_queue_sig != last_queue_sig);
                 if queue_changed {
                     prev_local_track = last_pushed_track.clone();
-                    let _ = ws.send_text(&build_hybrid_full_state(
-                        device_id,
-                        cur_vol_pct as f64 / 100.0,
-                        &st,
-                        true,
-                    ));
+                    // If active and track is already in YM's server queue (with tracks ahead),
+                    // push an index update to preserve YM's RADIO session instead of resetting it!
+                    let pushed_index = if is_active {
+                        last_server_queue.as_ref().and_then(|sq| {
+                            let (real_idx, ahead) = server_queue_tracks_ahead(sq, &st.track_id)?;
+                            if is_radio_mode && ahead <= 2 {
+                                return None;
+                            }
+                            let _ = ws.send_text(&build_player_state_index_update(
+                                device_id,
+                                sq,
+                                real_idx,
+                                false,
+                                pos,
+                                st.duration_ms,
+                            ));
+                            Some(real_idx as i64)
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(real_idx) = pushed_index {
+                        last_idx = real_idx;
+                    } else if is_active && is_radio_mode {
+                        if let Some((msg, new_q, new_idx)) = last_server_queue
+                            .as_ref()
+                            .and_then(|sq| build_extended_server_queue_update(device_id, sq, &st, false, pos))
+                        {
+                            let _ = ws.send_text(&msg);
+                            last_server_queue = Some(new_q);
+                            last_idx = new_idx as i64;
+                        } else {
+                            let _ = ws.send_text(&build_hybrid_full_state(
+                                device_id,
+                                cur_vol_pct as f64 / 100.0,
+                                &st,
+                                true,
+                            ));
+                            last_idx = st.queue_index as i64;
+                        }
+                    } else {
+                        let _ = ws.send_text(&build_hybrid_full_state(
+                            device_id,
+                            cur_vol_pct as f64 / 100.0,
+                            &st,
+                            true,
+                        ));
+                        last_idx = st.queue_index as i64;
+                    }
                     is_active = true;
                     last_queue_sig = local_queue_sig;
-                    last_idx = st.queue_index as i64;
                     last_paused = Some(false);
                     last_pushed_track = st.track_id.clone();
                     last_pushed_paused = false;
                     last_local_queue_push_at = Some(Instant::now());
+                } else if server_needs_refill {
+                    // Seamlessly append newly fetched My Wave tracks to YM's RADIO playable_list
+                    // while keeping playback & progress untouched so YM can keep skipping forward!
+                    if let Some((msg, new_q, new_idx)) = last_server_queue
+                        .as_ref()
+                        .and_then(|sq| build_extended_server_queue_update(device_id, sq, &st, false, pos))
+                    {
+                        println!("[ynison] Extended YM RADIO queue with refilled My Wave tracks (idx={new_idx})");
+                        let _ = ws.send_text(&msg);
+                        last_server_queue = Some(new_q);
+                        last_queue_sig = local_queue_sig;
+                        last_idx = new_idx as i64;
+                        last_progress_push = Instant::now();
+                    }
                 } else if position_changed
                     || audio_started_changed
                     || track_ack_ready
@@ -604,7 +761,6 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                 {
                     last_progress_push = Instant::now();
                     pending_track_ack = false;
-                    let pos = position_at(&st, now_ms());
                     let _ = ws.send_text(&build_playing_status_msg(
                         device_id,
                         false,

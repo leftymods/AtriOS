@@ -15,8 +15,8 @@ sample-rate 16000
 skip-rate 1
 spotter-type chen14
 string-representations атри
-thresholds 0.94
-subthresholds 0.68
+thresholds 0.955
+subthresholds 0.76
 use-vad false
 hit-at-peak subhit
 version ru-RU-atrios-oem-finetuned-atri-v5
