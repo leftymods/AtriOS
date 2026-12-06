@@ -3029,7 +3029,11 @@ impl PlayerState {
                     Ok(url) => {
                         let cache_key = self.playing_quality.cache_key(&track_id);
                         self.current_stream_url = Some((cache_key, url.clone()));
-                        let est_offset = ((target.max(0) as u64) * (self.playing_quality.approx_bitrate_kbps() as u64) / 8) as usize;
+                        // Use conservative bitrate (192 kbps max unless known) and keep >= 4s before EOF so
+            // HTTP Range never overshoots 192 kbps tracks and triggers HTTP 416!
+            let safe_target_ms = target.min(self.status.duration_ms.saturating_sub(4000)).max(0) as u64;
+            let safe_kbps = self.playing_quality.approx_bitrate_kbps().min(192) as u64;
+            let est_offset = (safe_target_ms * safe_kbps / 8) as usize;
                         let paused = self.pipeline.as_ref().map_or(self.status.state == "paused", |p| p.paused);
                         self.bump_gen();
                         self.pending_play_at = None;
@@ -3312,7 +3316,11 @@ impl PlayerState {
             .filter(|(k, _)| k == &cache_key_now)
             .cloned()
         {
-            let est_offset = ((target.max(0) as u64) * (self.playing_quality.approx_bitrate_kbps() as u64) / 8) as usize;
+            // Use conservative bitrate (192 kbps max unless known) and keep >= 4s before EOF so
+            // HTTP Range never overshoots 192 kbps tracks and triggers HTTP 416!
+            let safe_target_ms = target.min(self.status.duration_ms.saturating_sub(4000)).max(0) as u64;
+            let safe_kbps = self.playing_quality.approx_bitrate_kbps().min(192) as u64;
+            let est_offset = (safe_target_ms * safe_kbps / 8) as usize;
             let paused = self.pipeline.as_ref().map_or(self.status.state == "paused", |p| p.paused);
             self.bump_gen();
             self.pending_play_at = None;

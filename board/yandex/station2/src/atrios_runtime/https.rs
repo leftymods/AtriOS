@@ -256,8 +256,12 @@ fn resolve_addrs_cached(host: &str, port: u16) -> Result<Vec<SocketAddr>, String
     if addrs.is_empty() {
         return Err(format!("No address resolved for {key}"));
     }
-    // Prefer IPv4 first to avoid multi-second IPv6 connect timeouts on IPv4-only LANs
-    addrs.sort_by_key(|a| if a.is_ipv4() { 0u8 } else { 1u8 });
+    // Prefer IPv4 exclusively when available: embedded Wi-Fi routers often advertise
+    // ULA IPv6 default routes without global IPv6 internet, causing 3s connect stalls.
+    let v4: Vec<SocketAddr> = addrs.iter().copied().filter(|a| a.is_ipv4()).collect();
+    if !v4.is_empty() {
+        addrs = v4;
+    }
     if let Ok(mut guard) = cache.lock() {
         if guard.len() > 64 {
             guard.clear();

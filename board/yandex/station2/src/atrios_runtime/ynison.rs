@@ -1076,7 +1076,7 @@ pub fn spawn_ynison_thread(stop_flag: &'static AtomicBool) {
                         thread::sleep(Duration::from_secs(1));
                         slept += 1;
                     }
-                    backoff_sec = (backoff_sec * 2).min(30);
+                    backoff_sec = (backoff_sec * 2).min(5);
                 }
             }
         }

@@ -1002,8 +1002,12 @@ fn spawn_audio_loop(
                     capture_ready_sent = true;
                 }
                 let is_tts = tts_speaking.load(Ordering::Relaxed);
-                let use_bnr = is_tts || music_active();
-                let mono = deinterleave_dual_vqe(&raw, use_bnr);
+                let is_music = music_active();
+                let use_bnr = is_tts || is_music;
+                // Quasar feeds clean `vqe` (ch 0) to spotter (spotterChannelName="vqe");
+                // `vqe_bnr` (ch 1) in station-vqe-host can hard-clip to 32767.5 under loud music!
+                let vqe_clean = deinterleave_dual_vqe(&raw, false);
+                let mono = if is_tts { deinterleave_dual_vqe(&raw, true) } else { vqe_clean.clone() };
                 let rms = frame_rms(&mono);
                 if recent_rms_win.len() == 16 {
                     recent_rms_win.pop_front();
@@ -1025,9 +1029,9 @@ fn spawn_audio_loop(
                         wake_failure = Some("OEM wake spotter host exited".into());
                     }
                     if wake_failure.is_none() {
-                        // Feed Kalman-BNR cleaned channel during music/TTS (Quasar bnr-channel model)
-                        // so speaker playback residuals do not false-trigger the wake spotter.
-                        let wake_pcm = if use_bnr { &mono } else { &deinterleave_dual_vqe(&raw, false) };
+                        // Match Quasar `spotterChannelName: "vqe"` (ch 0) during music to avoid
+                        // vqe_bnr 32767.5 clipping bursts; keep BNR during TTS barge-in.
+                        let wake_pcm = if is_tts { &mono } else { &vqe_clean };
                         if let Err(e) = spotter.feed(wake_pcm) {
                             wake_failure = Some(e);
                         }
@@ -1070,7 +1074,7 @@ fn spawn_audio_loop(
                     } else {
                         (noise_rms * 1.60).max(70.0)
                     };
-                    if !is_tts && check_rms < wake_snr_floor {
+                    if !is_tts && (check_rms < wake_snr_floor || (is_music && sustained_rms > 24000.0)) {
                         info!(
                             %phrase,
                             sustained_rms,
@@ -1078,7 +1082,7 @@ fn spawn_audio_loop(
                             noise_rms,
                             wake_snr_floor,
                             use_bnr,
-                            "ignoring low-SNR background/music wake hit"
+                            "ignoring low-SNR or clipped background/music wake hit"
                         );
                         continue;
                     }
