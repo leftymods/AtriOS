@@ -34,18 +34,34 @@ fn remote_seek_target(
     if local.track_id.is_empty()
         || local.track_id != remote_track
         || local.duration_ms <= 0
-        || !matches!(local.state.as_str(), "playing" | "paused")
+        || !matches!(local.state.as_str(), "playing" | "paused" | "loading")
         || progress_ms < 0
     {
         return None;
     }
     let local_progress = position_at(local, now);
-    // The first status can arrive as playback is handed to the speaker.
-    if first_update && local.position_ms == 0 && local_progress < 6000 && progress_ms <= 6000 {
+    // The first status can arrive as playback is handed to the speaker (ignore near-start drift,
+    // but still allow explicit seeks back to 0 ms or further into the track).
+    if first_update
+        && progress_ms > 0
+        && local.position_ms == 0
+        && local_progress < 6000
+        && progress_ms <= 6000
+    {
         return None;
     }
     let target = progress_ms.min(local.duration_ms.saturating_sub(1));
     (target.abs_diff(local_progress) >= 1000).then_some(target)
+}
+
+fn is_stale_remote_queue(
+    queue_author: &str,
+    device_id: &str,
+    q_ts: i64,
+    last_remote_queue_ts: i64,
+) -> bool {
+    queue_author == device_id
+        || (q_ts > 0 && last_remote_queue_ts > 0 && q_ts < last_remote_queue_ts)
 }
 
 pub fn is_ynison_enabled() -> bool {
@@ -483,7 +499,11 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
     let mut last_remote_sync_at: Option<Instant> = None;
     let mut last_remote_status_ts: i64 = 0;
     let mut last_remote_progress: Option<(String, i64)> = None;
-    let mut last_local_queue_push_ms: i64 = 0;
+    let mut last_remote_queue_ts: i64 = 0;
+    let mut last_local_queue_push_at: Option<Instant> = None;
+    let mut prev_local_track = String::new();
+    let mut last_local_seek_at: Option<Instant> = None;
+    let mut last_remote_vol_at: Option<Instant> = None;
 
     while !stop_flag.load(Ordering::SeqCst) {
         // Logout completely removes AtriStation from official Yandex Music app via Close(1000)
@@ -518,7 +538,9 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
         if enabled && last_status_push.elapsed() >= Duration::from_millis(400) {
             let st = read_status();
             let cur_vol_pct = crate::bt_control::get_current_volume();
-            if (cur_vol_pct - last_remote_vol_pct).abs() >= 1 {
+            let remote_vol_grace = last_remote_vol_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(1200));
+            if !remote_vol_grace && (cur_vol_pct - last_remote_vol_pct).abs() >= 1 {
                 last_remote_vol_pct = cur_vol_pct;
                 let _ = ws.send_text(&build_volume_info_msg(
                     device_id,
@@ -540,11 +562,19 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
             }
             let local_queue_sig = st.queue_ids.join(",");
             let position_changed = st.track_id == last_pushed_track && st.position_ms != last_position_base;
+            if position_changed {
+                let pos = position_at(&st, now_ms());
+                last_local_seek_at = Some(Instant::now());
+                last_remote_progress = Some((st.track_id.clone(), pos));
+            }
             if !paused && !st.track_id.is_empty() && st.mode != "ynison" {
-                let queue_changed = local_queue_sig != last_queue_sig
+                // Do NOT re-push full state just because My Wave appended background tracks
+                // while the same track is already playing — that resets YM's RADIO state & seeks!
+                let queue_changed = !is_active
                     || st.track_id != last_pushed_track
-                    || !is_active;
+                    || (st.mode != "wave" && st.mode != "station" && local_queue_sig != last_queue_sig);
                 if queue_changed {
+                    prev_local_track = last_pushed_track.clone();
                     let _ = ws.send_text(&build_hybrid_full_state(
                         device_id,
                         cur_vol_pct as f64 / 100.0,
@@ -552,13 +582,12 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                         true,
                     ));
                     is_active = true;
-                    last_server_queue = None;
                     last_queue_sig = local_queue_sig;
                     last_idx = st.queue_index as i64;
                     last_paused = Some(false);
                     last_pushed_track = st.track_id.clone();
                     last_pushed_paused = false;
-                    last_local_queue_push_ms = now_ms();
+                    last_local_queue_push_at = Some(Instant::now());
                 } else if position_changed || last_progress_push.elapsed() >= Duration::from_secs(2) {
                     last_progress_push = Instant::now();
                     let pos = position_at(&st, now_ms());
@@ -574,6 +603,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                 let pause_changed = paused != last_pushed_paused;
                 let pos = position_at(&st, now_ms());
                 if track_changed {
+                    prev_local_track = last_pushed_track.clone();
                     // Speaker skipped Next/Prev (from our app or track auto-advance):
                     // push updated current_playable_index inside update_player_state so official YM moves to the new track!
                     if let Some(ref sq) = last_server_queue {
@@ -608,7 +638,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                     last_pushed_track = st.track_id.clone();
                     last_pushed_paused = paused;
                     last_paused = Some(paused);
-                    last_local_queue_push_ms = now_ms();
+                    last_local_queue_push_at = Some(Instant::now());
                 } else if pause_changed || position_changed || (!paused && last_progress_push.elapsed() >= Duration::from_secs(2)) {
                     last_progress_push = Instant::now();
                     let _ = ws.send_text(&build_playing_status_msg(
@@ -666,8 +696,9 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                         let pct = (v.clamp(0.0, 1.0) * 100.0).round() as i32;
                         if now_active && (pct - last_remote_vol_pct).abs() >= 1 {
                             last_remote_vol_pct = pct;
-                            // Non-blocking coalesced apply so rapid phone volume steps never stall WS frames!
-                            PENDING_REMOTE_VOL.store(pct, Ordering::SeqCst);
+                            last_remote_vol_at = Some(Instant::now());
+                            // Non-blocking: writes VOLUME_FILE synchronously and wakes the smooth I2C ramp thread immediately!
+                            crate::bt_control::set_system_volume(pct);
                         }
                     }
                 }
@@ -716,17 +747,21 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
             .unwrap_or(false);
 
         if let Some(q) = queue {
+            // Always keep last_server_queue populated when playables are present (even for our own
+            // echoed queue) so subsequent status-only seek frames from YM still know the active track!
+            if current_queue_track(q).is_some() {
+                last_server_queue = Some(q.clone());
+            }
             let q_ts = q
                 .get("version")
                 .and_then(|v| v.get("timestamp_ms"))
                 .and_then(protocol_ms)
                 .unwrap_or(0);
-            // Ignore our own echoed queue OR any stale queue older than our last local push
-            // (prevents Ynison from yanking My Wave back 1-2 tracks during batch replenishment!)
-            let stale_queue = queue_author == device_id
-                || (q_ts > 0 && last_local_queue_push_ms > 0 && q_ts <= last_local_queue_push_ms);
+            let stale_queue = is_stale_remote_queue(queue_author, device_id, q_ts, last_remote_queue_ts);
             if !stale_queue {
-                last_server_queue = Some(q.clone());
+                if q_ts > last_remote_queue_ts {
+                    last_remote_queue_ts = q_ts;
+                }
                 let cur_idx = q
                     .get("current_playable_index")
                     .and_then(protocol_ms)
@@ -743,18 +778,30 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                     }
                 }
                 if !ids.is_empty() && cur_idx >= 0 && (cur_idx as usize) < ids.len() {
+                    let remote_track_id = &ids[cur_idx as usize];
+                    // Brief monotonic guard: ignore a stale server bounce that still points to the
+                    // previous track we just skipped away from locally (<600ms ago).
+                    let echoing_old_local_track = last_local_queue_push_at
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(600))
+                        && !prev_local_track.is_empty()
+                        && remote_track_id == &prev_local_track;
                     let win_start = (cur_idx as usize).saturating_sub(5);
                     let win_end = (win_start + 40).min(ids.len());
                     let rel_idx = (cur_idx as usize) - win_start;
                     let joined = ids[win_start..win_end].join(",");
-                    if joined != last_queue_sig || cur_idx != last_idx {
+                    if !echoing_old_local_track
+                        && (joined != last_queue_sig
+                            || cur_idx != last_idx
+                            || remote_track_id != &last_pushed_track)
+                    {
                         last_queue_sig = joined.clone();
                         last_idx = cur_idx;
                         last_paused = Some(paused);
-                        last_pushed_track = ids[cur_idx as usize].clone();
+                        last_pushed_track = remote_track_id.clone();
                         last_pushed_paused = paused;
-                        expected_remote_track = ids[cur_idx as usize].clone();
+                        expected_remote_track = remote_track_id.clone();
                         last_remote_sync_at = Some(Instant::now());
+                        last_remote_progress = None;
                         let mode_tag = if paused { "pause" } else { "play" };
                         let entity_type = q.get_str("entity_type").unwrap_or("");
                         let entity_id = q.get_str("entity_id").unwrap_or("");
@@ -778,19 +825,26 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                 .and_then(|v| v.get("timestamp_ms"))
                 .and_then(protocol_ms)
                 .unwrap_or(0);
-            if status_ts > last_remote_status_ts {
-                last_remote_status_ts = status_ts;
-                let track = queue.and_then(current_queue_track)
-                    .or_else(|| last_server_queue.as_ref().and_then(current_queue_track));
+            let local_seek_grace = last_local_seek_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(1200));
+            if status_ts >= last_remote_status_ts && !local_seek_grace {
+                if status_ts > last_remote_status_ts {
+                    last_remote_status_ts = status_ts;
+                }
+                let local = read_status();
+                let track_owned = queue
+                    .and_then(current_queue_track)
+                    .or_else(|| last_server_queue.as_ref().and_then(current_queue_track))
+                    .map(|s| s.to_string())
+                    .or_else(|| (!local.track_id.is_empty()).then(|| local.track_id.clone()));
                 if let (Some(track), Some(progress)) =
-                    (track, status.and_then(|s| s.get("progress_ms")).and_then(protocol_ms))
+                    (track_owned.as_deref(), status.and_then(|s| s.get("progress_ms")).and_then(protocol_ms))
                 {
                     let previous = last_remote_progress.replace((track.to_string(), progress));
                     let same_track = previous.as_ref().filter(|(id, _)| id == track);
                     // A repeated progress anchor can arrive with a newer
                     // volume or pause update. It is not a new seek.
                     if !same_track.is_some_and(|(_, pos)| *pos == progress) {
-                        let local = read_status();
                         let now = now_ms();
                         if let Some(target) = remote_seek_target(&local, track, progress, now, same_track.is_none()) {
                             println!("[ynison] Remote seek -> {target} ms (local was {} ms)", position_at(&local, now));
@@ -870,6 +924,15 @@ fn remote_seek_respects_track_and_elapsed_position() {
     assert_eq!(remote_seek_target(&local, "403", 45_000, now, false), None);
     assert_eq!(remote_seek_target(&local, "402", 45_000, now, false), Some(45_000));
     assert_eq!(remote_seek_target(&local, "402", 0, now, false), Some(0));
+
+    assert_eq!(remote_seek_target(&local, "402", 0, now, true), Some(0));
+    local.state = "loading".into();
+    assert_eq!(remote_seek_target(&local, "402", 45_000, now, false), Some(45_000));
+    // Remote queue timestamp is compared only against remote timestamps, never local clock!
+    assert!(!is_stale_remote_queue("phone-1", "speaker-1", 1000, 0));
+    assert!(!is_stale_remote_queue("phone-1", "speaker-1", 2000, 1000));
+    assert!(is_stale_remote_queue("phone-1", "speaker-1", 900, 1000));
+    assert!(is_stale_remote_queue("speaker-1", "speaker-1", 3000, 1000));
 
     let queue = Json::parse(r#"{"current_playable_index":"0","playable_list":[{"playable_id":"402"}]}"#).unwrap();
     assert_eq!(current_queue_track(&queue), Some("402"));

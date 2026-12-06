@@ -2652,6 +2652,9 @@ impl PlayerState {
                 if gen != cur_gen {
                     return; // User paused or skipped while URL was resolving!
                 }
+                if self.pending_seek.as_ref().is_some_and(|p| p.gen == gen && p.track_id == track_id) {
+                    return; // SeekCacheReady is already fetching to start at the requested offset!
+                }
                 let Some(auth) = load_auth() else { return; };
                 let Some(track) = self.queue.get(self.index).cloned() else { return; };
                 if track.id != track_id {

@@ -254,28 +254,36 @@ pub(crate) fn get_current_volume() -> i32 {
         .unwrap_or(60)
 }
 
-fn apply_volume_hw_fast(pct: i32) {
+fn sync_volume_alsa(pct: i32, touch_switches: bool) {
     use std::io::Write;
     let pct = pct.clamp(0, 100);
     let raw = if pct == 0 { 0 } else { crate::rotaryd::volume_to_raw(pct, 255) };
     let raw_wfr = if pct == 0 { 0 } else { crate::rotaryd::woofer_volume_to_raw(pct, 255) };
     let raw_hp = if pct == 0 { 0 } else { crate::rotaryd::volume_to_raw(pct, 191) };
-    let sw = if pct == 0 { 0 } else { 1 };
-    let msw = if pct == 0 { 0 } else { 3 };
-    let spk_mute = if pct == 0 { 1 } else { 0 };
-    let script = format!(
-        "cset name='Woofer Master Playback Volume' {raw_wfr}\n\
-         cset name='Tweeters Master Playback Volume' {raw}\n\
-         cset name='Headphone DAC Playback Volume' {raw_hp}\n\
-         cset name='Woofer Master Playback Switch' {msw}\n\
-         cset name='Tweeters Master Playback Switch' {msw}\n\
-         cset name='Woofer Ch1 Playback Switch' {sw}\n\
-         cset name='Woofer Ch2 Playback Switch' {sw}\n\
-         cset name='Tweeters Ch1 Playback Switch' {sw}\n\
-         cset name='Tweeters Ch2 Playback Switch' {sw}\n\
-         cset name='Headphone Headphone Switch' {sw}\n\
-         cset name='SPK mute' {spk_mute}\n"
-    );
+    let script = if touch_switches {
+        let sw = if pct == 0 { 0 } else { 1 };
+        let msw = if pct == 0 { 0 } else { 3 };
+        let spk_mute = if pct == 0 { 1 } else { 0 };
+        format!(
+            "cset name='Woofer Master Playback Volume' {raw_wfr}\n\
+             cset name='Tweeters Master Playback Volume' {raw}\n\
+             cset name='Headphone DAC Playback Volume' {raw_hp}\n\
+             cset name='Woofer Master Playback Switch' {msw}\n\
+             cset name='Tweeters Master Playback Switch' {msw}\n\
+             cset name='Woofer Ch1 Playback Switch' {sw}\n\
+             cset name='Woofer Ch2 Playback Switch' {sw}\n\
+             cset name='Tweeters Ch1 Playback Switch' {sw}\n\
+             cset name='Tweeters Ch2 Playback Switch' {sw}\n\
+             cset name='Headphone Headphone Switch' {sw}\n\
+             cset name='SPK mute' {spk_mute}\n"
+        )
+    } else {
+        format!(
+            "cset name='Woofer Master Playback Volume' {raw_wfr}\n\
+             cset name='Tweeters Master Playback Volume' {raw}\n\
+             cset name='Headphone DAC Playback Volume' {raw_hp}\n"
+        )
+    };
     if let Ok(mut child) = Command::new("amixer")
         .args(["-q", "-c", "AMLAUGESOUND", "-s"])
         .stdin(Stdio::piped())
@@ -291,29 +299,74 @@ fn apply_volume_hw_fast(pct: i32) {
 }
 
 pub(crate) fn set_system_volume(pct: i32) {
-    use std::sync::atomic::AtomicI32;
-    use std::sync::OnceLock;
-    static PENDING_VOL: AtomicI32 = AtomicI32::new(-1);
+    use std::sync::{Condvar, Mutex, OnceLock};
+    static VOL_SIGNAL: OnceLock<(Mutex<(i32, u64)>, Condvar)> = OnceLock::new();
+    static ALSA_SIGNAL: OnceLock<(Mutex<(i32, bool, u64)>, Condvar)> = OnceLock::new();
     static WORKER_INIT: OnceLock<()> = OnceLock::new();
 
     let pct = pct.clamp(0, 100);
     let _ = atomic_write_bytes(Path::new(VOLUME_FILE), format!("{pct}\n").as_bytes(), 0o644, false);
-    PENDING_VOL.store(pct, Ordering::SeqCst);
+
+    let vol_sig = VOL_SIGNAL.get_or_init(|| (Mutex::new((-1, 0)), Condvar::new()));
+    let alsa_sig = ALSA_SIGNAL.get_or_init(|| (Mutex::new((-1, true, 0)), Condvar::new()));
 
     WORKER_INIT.get_or_init(|| {
-        thread::spawn(|| {
+        // Fast I2C ramp thread: applies smooth hardware fade in <20ms with zero amixer delay!
+        thread::spawn(move || {
+            let (lock, cv) = vol_sig;
+            let (alock, acv) = alsa_sig;
             let mut last_applied = -1i32;
+            let mut seen_seq = 0u64;
             loop {
-                let target = PENDING_VOL.swap(-1, Ordering::SeqCst);
+                let target = {
+                    let mut g = lock.lock().unwrap();
+                    while g.1 == seen_seq {
+                        g = cv.wait(g).unwrap();
+                    }
+                    seen_seq = g.1;
+                    g.0
+                };
                 if target >= 0 && target != last_applied {
-                    apply_volume_hw_fast(target);
+                    let touch_switches = last_applied <= 0 || target == 0;
+                    crate::rotaryd::apply_volume_i2c_smooth(target, touch_switches);
                     last_applied = target;
-                } else {
-                    thread::sleep(Duration::from_millis(25));
+                    let mut ag = alock.lock().unwrap();
+                    ag.0 = target;
+                    ag.1 = ag.1 || touch_switches;
+                    ag.2 = ag.2.wrapping_add(1);
+                    acv.notify_one();
+                }
+            }
+        });
+        // Decoupled ALSA sync thread: keeps mixer controls in sync without ever stalling I2C fades
+        thread::spawn(move || {
+            let (alock, acv) = alsa_sig;
+            let mut seen_seq = 0u64;
+            loop {
+                let (target, touch_switches) = {
+                    let mut g = alock.lock().unwrap();
+                    while g.2 == seen_seq {
+                        g = acv.wait(g).unwrap();
+                    }
+                    seen_seq = g.2;
+                    let ts = g.1;
+                    g.1 = false;
+                    (g.0, ts)
+                };
+                if target >= 0 {
+                    sync_volume_alsa(target, touch_switches);
                 }
             }
         });
     });
+
+    let (lock, cv) = vol_sig;
+    {
+        let mut g = lock.lock().unwrap();
+        g.0 = pct;
+        g.1 = g.1.wrapping_add(1);
+    }
+    cv.notify_one();
 }
 
 pub(crate) fn valid_timezone_name(tz: &str) -> bool {

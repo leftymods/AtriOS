@@ -127,6 +127,16 @@ fn read_alsa_controls() -> Option<(i32, i32)> {
     Some((vals[0], vals[1]))
 }
 
+static SHARED_I2C_RAW: std::sync::OnceLock<Mutex<Option<i32>>> = std::sync::OnceLock::new();
+
+pub(crate) fn apply_volume_i2c_smooth(pct: i32, force_switches: bool) {
+    let lock = SHARED_I2C_RAW.get_or_init(|| {
+        let init_pct = read_state_volume().unwrap_or(DEFAULT_VOLUME);
+        Mutex::new(Some(volume_to_raw(init_pct, 255)))
+    });
+    set_volume_i2c(lock, pct, force_switches);
+}
+
 fn set_volume_i2c(last_raw: &Mutex<Option<i32>>, pct: i32, force_switches: bool) {
     let pct = pct.clamp(0, 100);
     let raw = volume_to_raw(pct, 255);
@@ -161,7 +171,7 @@ fn set_volume_i2c(last_raw: &Mutex<Option<i32>>, pct: i32, force_switches: bool)
         unsafe { ioctl(fd, I2C_SLAVE_FORCE, 0x2busize) };
         let _ = f.write_all(&[0x07, vw as u8]);
         if multi {
-            thread::sleep(Duration::from_millis(1));
+            thread::sleep(Duration::from_millis(2));
         }
     }
     if force_switches {
