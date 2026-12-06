@@ -728,8 +728,11 @@ fun AtriOSApp(
     LaunchedEffect(pendingSeek?.id, connected) {
         val request = pendingSeek ?: return@LaunchedEffect
         if (!connected) return@LaunchedEffect
-        repeat(24) {
-            delay(1800)
+        delay(120)
+        client.ymusicStatus()
+        repeat(30) {
+            delay(350)
+            if (pendingSeek?.id != request.id) return@LaunchedEffect
             client.ymusicStatus()
         }
         if (pendingSeek?.id == request.id) {
@@ -746,9 +749,9 @@ fun AtriOSApp(
         client.ymusicPlay(mode, query)
         trackTransitionJobRef.getAndSet(
             scope.launch {
-                delay(650)
+                delay(200)
                 client.ymusicStatus()
-                delay(1400)
+                delay(600)
                 if (status.ymusic.state == "loading") {
                     client.ymusicStatus()
                 }
@@ -843,9 +846,9 @@ fun AtriOSApp(
         if (action == "next" || action == "prev") {
             trackTransitionJobRef.getAndSet(
                 scope.launch {
-                    delay(650)
+                    delay(200)
                     client.ymusicStatus()
-                    delay(1200)
+                    delay(600)
                     if (status.ymusic.state == "loading") {
                         client.ymusicStatus()
                     }
@@ -1013,11 +1016,17 @@ fun AtriOSApp(
         }
     }
 
-    LaunchedEffect(connected, status.ymusic.isActive) {
-        // Only poll ymusic_status on BT transport; Relay already polls full /status (with ymusic) every 1.5s
-        while (connected && status.ymusic.isActive && !client.isRelayActive()) {
-            delay(1800)
-            client.ymusicStatus()
+    LaunchedEffect(connected) {
+        // Continuously sync ymusic_status on BT/LAN transport (even when idle, so playback started
+        // in official Yandex Music via Ynison appears immediately in our app!)
+        while (connected) {
+            if (!client.isRelayActive()) {
+                val intervalMs = if (status.ymusic.state == "playing" || status.ymusic.state == "loading") 700L else 1500L
+                delay(intervalMs)
+                client.ymusicStatus()
+            } else {
+                delay(1500L)
+            }
         }
     }
 
