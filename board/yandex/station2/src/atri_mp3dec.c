@@ -36,15 +36,67 @@ static int g_eq_enabled = 0;
 static float g_eq_gains[5] = {0.f, 0.f, 0.f, 0.f, 0.f};
 static float g_eq_headroom = 1.0f;
 static ino_t g_eq_ino = 0;
+static off_t g_eq_size = -1;
 static long g_eq_nsec = -1;
 static time_t g_eq_mtime = 0;
 static int g_eq_sr = 44100;
+
+
+/* ---- Always-on Acoustic Bass Contour (65Hz +3.5dB shelf, 105Hz +1.5dB punch, 320Hz -1.2dB de-mud) ---- */
+static eq_band_t g_contour[3];
+static int g_contour_sr = 0;
+
+static void contour_reset_state(void) {
+    for (int i = 0; i < 3; i++) {
+        g_contour[i].z1[0] = g_contour[i].z1[1] = 0.f;
+        g_contour[i].z2[0] = g_contour[i].z2[1] = 0.f;
+    }
+}
+
+static void contour_init_if_needed(int sr) {
+    if (sr < 8000) sr = 44100;
+    if (sr == g_contour_sr) return;
+    g_contour_sr = sr;
+    /* [0]: 65Hz low-shelf +3.5dB Q=0.70, [1]: 105Hz peak +1.5dB Q=1.10, [2]: 320Hz peak -1.2dB Q=1.20 */
+    static const float cf[3] = {65.f, 105.f, 320.f};
+    static const float cg[3] = {3.5f, 1.5f, -1.2f};
+    static const float cq[3] = {0.70f, 1.10f, 1.20f};
+    for (int i = 0; i < 3; i++) {
+        float A = powf(10.f, cg[i] / 40.f);
+        float w0 = 2.f * 3.14159265f * cf[i] / (float)sr;
+        float cw = cosf(w0), sw = sinf(w0);
+        float alpha = sw / (2.f * cq[i]);
+        float b0, b1, b2, a0, a1, a2;
+        if (i == 0) {
+            float s2 = 2.f * sqrtf(A) * alpha;
+            b0 = A * ((A + 1.f) - (A - 1.f) * cw + s2);
+            b1 = 2.f * A * ((A - 1.f) - (A + 1.f) * cw);
+            b2 = A * ((A + 1.f) - (A - 1.f) * cw - s2);
+            a0 = (A + 1.f) + (A - 1.f) * cw + s2;
+            a1 = -2.f * ((A - 1.f) + (A + 1.f) * cw);
+            a2 = (A + 1.f) + (A - 1.f) * cw - s2;
+        } else {
+            b0 = 1.f + alpha * A;
+            b1 = -2.f * cw;
+            b2 = 1.f - alpha * A;
+            a0 = 1.f + alpha / A;
+            a1 = -2.f * cw;
+            a2 = 1.f - alpha / A;
+        }
+        g_contour[i].b0 = b0 / a0;
+        g_contour[i].b1 = b1 / a0;
+        g_contour[i].b2 = b2 / a0;
+        g_contour[i].a1 = a1 / a0;
+        g_contour[i].a2 = a2 / a0;
+    }
+}
 
 static void eq_reset_state(void) {
     for (int i = 0; i < 5; i++) {
         g_eq[i].z1[0] = g_eq[i].z1[1] = 0.f;
         g_eq[i].z2[0] = g_eq[i].z2[1] = 0.f;
     }
+    contour_reset_state();
 }
 
 static void eq_calc_coeffs(int sr) {
@@ -63,8 +115,8 @@ static void eq_calc_coeffs(int sr) {
             g_eq[i].a1 = 0.f; g_eq[i].a2 = 0.f;
             continue;
         }
-        /* Pronounced 1.35x musical shelf/peak response */
-        float A = powf(10.f, (db * 1.35f) / 40.f);
+        /* Crisp 1.25x musical shelf/peak response for unmistakable live EQ */
+        float A = powf(10.f, (db * 1.25f) / 40.f);
         float w0 = 2.f * 3.14159265f * freqs[i] / (float)sr;
         if (w0 > 2.95f) w0 = 2.95f;
         float cw = cosf(w0), sw = sinf(w0);
@@ -100,7 +152,10 @@ static void eq_calc_coeffs(int sr) {
         g_eq[i].a1 = a1 / a0;
         g_eq[i].a2 = a2 / a0;
     }
-    g_eq_headroom = (max_boost > 2.f) ? powf(10.f, -max_boost * 0.025f) : 1.0f;
+    /* Gentle musical pre-headroom (max -3.5 dB) so bass stays full and loud while
+     * the soft-knee tanh limiter below catches transient peaks without hard clipping. */
+    float eff_boost = (max_boost > 10.0f) ? 10.0f : max_boost;
+    g_eq_headroom = (eff_boost > 2.0f) ? powf(10.f, -eff_boost * 0.0175f) : 1.0f;
 }
 
 static void eq_reload_if_changed(int sr) {
@@ -109,8 +164,9 @@ static void eq_reload_if_changed(int sr) {
         g_eq_enabled = 0;
         return;
     }
-    if (st.st_ino == g_eq_ino && st.st_mtime == g_eq_mtime && st.st_mtim.tv_nsec == g_eq_nsec && sr == g_eq_sr) return;
+    if (st.st_ino == g_eq_ino && st.st_size == g_eq_size && st.st_mtime == g_eq_mtime && st.st_mtim.tv_nsec == g_eq_nsec && sr == g_eq_sr) return;
     g_eq_ino = st.st_ino;
+    g_eq_size = st.st_size;
     g_eq_mtime = st.st_mtime;
     g_eq_nsec = st.st_mtim.tv_nsec;
     FILE *fp = fopen(EQ_CONFIG_FILE, "r");
@@ -233,17 +289,36 @@ static const int16_t *dsp_process_frame(
 ) {
     int ch = (channels == 1) ? 1 : channels;
     int total = samples * ch;
-    eq_reload_if_changed(hz > 0 ? hz : 44100);
+    int eff_sr = (hz > 0) ? hz : 44100;
+    contour_init_if_needed(eff_sr);
+    eq_reload_if_changed(eff_sr);
 
-    if (g_eq_enabled) {
+    {
+        /* -1.5 dB contour headroom so sub-bass stays deep & punchy without clipping */
+        const float pre = g_eq_enabled ? (0.84f * g_eq_headroom) : 0.84f;
+        const float knee = 27850.0f;
+        const float span = 4850.0f; /* asymptotic ceiling ~32700 */
         for (int i = 0; i < samples; i++) {
             for (int c = 0; c < ch && c < 2; c++) {
-                float x = (float)pcm[i * ch + c] * g_eq_headroom;
-                for (int b = 0; b < 5; b++) {
-                    float y = g_eq[b].b0 * x + g_eq[b].z1[c];
-                    g_eq[b].z1[c] = g_eq[b].b1 * x - g_eq[b].a1 * y + g_eq[b].z2[c];
-                    g_eq[b].z2[c] = g_eq[b].b2 * x - g_eq[b].a2 * y;
+                float x = (float)pcm[i * ch + c] * pre;
+                for (int k = 0; k < 3; k++) {
+                    float y = g_contour[k].b0 * x + g_contour[k].z1[c];
+                    g_contour[k].z1[c] = g_contour[k].b1 * x - g_contour[k].a1 * y + g_contour[k].z2[c];
+                    g_contour[k].z2[c] = g_contour[k].b2 * x - g_contour[k].a2 * y;
                     x = y;
+                }
+                if (g_eq_enabled) {
+                    for (int b = 0; b < 5; b++) {
+                        float y = g_eq[b].b0 * x + g_eq[b].z1[c];
+                        g_eq[b].z1[c] = g_eq[b].b1 * x - g_eq[b].a1 * y + g_eq[b].z2[c];
+                        g_eq[b].z2[c] = g_eq[b].b2 * x - g_eq[b].a2 * y;
+                        x = y;
+                    }
+                }
+                if (x > knee) {
+                    x = knee + span * tanhf((x - knee) / span);
+                } else if (x < -knee) {
+                    x = -knee - span * tanhf((-x - knee) / span);
                 }
                 if (x > 32767.f) x = 32767.f;
                 else if (x < -32768.f) x = -32768.f;

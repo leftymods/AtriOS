@@ -29,6 +29,7 @@ const E_FPS: u64 = 15;
 
 pub const BOOTING_FLAG_FILE: &str = "/var/run/atrios/booting";
 pub const SCREEN_MODE_FILE: &str = "/var/run/atrios/screen_mode";
+pub const SCREEN_OVERLAY_FILE: &str = "/var/run/atrios/screen_overlay";
 pub const VOICE_LEVEL_FILE: &str = "/var/run/atrios/voice_level";
 pub const RING_OVERRIDE_FILE: &str = "/var/run/atrios/ring_override";
 pub const BT_ACTIVE_FILE: &str = "/var/run/atrios/bt_active";
@@ -73,8 +74,32 @@ pub fn screen_send_frame_raw(buf: &[u8]) -> bool {
     }
 }
 
+pub fn is_screen_overlay_active() -> bool {
+    let Ok(txt) = fs::read_to_string(SCREEN_OVERLAY_FILE) else {
+        return false;
+    };
+    let until_ms = txt.trim().parse::<u64>().unwrap_or(0);
+    let now_ms = (crate::sys::now_unix_secs() * 1000.0) as u64;
+    if now_ms < until_ms {
+        true
+    } else {
+        let _ = fs::remove_file(SCREEN_OVERLAY_FILE);
+        false
+    }
+}
+
+pub fn begin_screen_overlay(duration_ms: u64) {
+    let _ = fs::create_dir_all("/var/run/atrios");
+    let until_ms = (crate::sys::now_unix_secs() * 1000.0) as u64 + duration_ms;
+    let _ = fs::write(SCREEN_OVERLAY_FILE, format!("{until_ms}\n"));
+}
+
+pub fn end_screen_overlay() {
+    let _ = fs::remove_file(SCREEN_OVERLAY_FILE);
+}
+
 pub fn screen_send_frame(buf: &[u8]) -> bool {
-    if active_error().is_some() {
+    if active_error().is_some() || is_screen_overlay_active() {
         return false;
     }
     screen_send_frame_raw(buf)
@@ -331,7 +356,139 @@ pub fn render_music_icon_frame(kind: &str, brightness: u8) -> Vec<u8> {
     buf
 }
 
+
+static MIC_ANIM_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn animate_mic_mute(muted: bool) {
+    use std::sync::atomic::Ordering;
+    let gen = MIC_ANIM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let cancelled = || MIC_ANIM_GEN.load(Ordering::SeqCst) != gen;
+
+    begin_screen_overlay(1500);
+    // 9x11 microphone bitmap centered on 25x16 LED matrix (x0=8, y0=2)
+    static MIC_BMP: [&str; 11] = [
+        "...###...",
+        "..#####..",
+        "..#####..",
+        "..#####..",
+        "...###...",
+        ".#.....#.",
+        ".#.....#.",
+        "..#####..",
+        "....#....",
+        "....#....",
+        "..#####..",
+    ];
+    let draw_mic = |buf: &mut [u8], br: u8| {
+        let x0: isize = 8;
+        let y0: isize = 2;
+        for (r, row) in MIC_BMP.iter().enumerate() {
+            for (c, ch) in row.chars().enumerate() {
+                if ch == '#' {
+                    screen_set_pixel(buf, x0 + c as isize, y0 + r as isize, br);
+                }
+            }
+        }
+    };
+    let draw_slash = |buf: &mut [u8], len: usize, br: u8| {
+        for k in 0..len.min(11) {
+            let x = 7 + k as isize;
+            let y = 2 + k as isize;
+            screen_set_pixel(buf, x, y, br);
+            if k < 10 {
+                screen_set_pixel(buf, x + 1, y, br);
+            }
+        }
+    };
+    let draw_waves = |buf: &mut [u8], phase: usize, br: u8| {
+        if phase >= 1 {
+            for dy in 3..=7isize {
+                screen_set_pixel(buf, 5, dy, br);
+                screen_set_pixel(buf, 19, dy, br);
+            }
+        }
+        if phase >= 2 {
+            for dy in 2..=8isize {
+                screen_set_pixel(buf, 3, dy, br / 2);
+                screen_set_pixel(buf, 21, dy, br / 2);
+            }
+        }
+    };
+
+    if muted {
+        for step in [110u8, 215u8] {
+            if cancelled() { return; }
+            let mut buf = vec![0u8; SCR_SIZE];
+            draw_mic(&mut buf, step);
+            screen_send_frame_raw(&buf);
+            thread::sleep(Duration::from_millis(18));
+        }
+        for k in [2usize, 4, 6, 8, 10, 11] {
+            if cancelled() { return; }
+            let mut buf = vec![0u8; SCR_SIZE];
+            let mic_br = (215usize.saturating_sub(k * 10)).max(90) as u8;
+            draw_mic(&mut buf, mic_br);
+            draw_slash(&mut buf, k, 235);
+            screen_send_frame_raw(&buf);
+            thread::sleep(Duration::from_millis(18));
+        }
+        for _ in 0..13 {
+            if cancelled() { return; }
+            thread::sleep(Duration::from_millis(20));
+        }
+        for step in (0..=3usize).rev() {
+            if cancelled() { return; }
+            let mut buf = vec![0u8; SCR_SIZE];
+            draw_mic(&mut buf, (step * 28) as u8);
+            draw_slash(&mut buf, 11, (step * 75) as u8);
+            screen_send_frame_raw(&buf);
+            thread::sleep(Duration::from_millis(22));
+        }
+    } else {
+        for k in [11usize, 9, 6, 3, 0] {
+            if cancelled() { return; }
+            let mut buf = vec![0u8; SCR_SIZE];
+            let mic_br = (225usize.saturating_sub(k * 10)).max(95) as u8;
+            draw_mic(&mut buf, mic_br);
+            if k > 0 {
+                draw_slash(&mut buf, k, 215);
+            }
+            screen_send_frame_raw(&buf);
+            thread::sleep(Duration::from_millis(16));
+        }
+        for phase in [1usize, 2] {
+            if cancelled() { return; }
+            let mut buf = vec![0u8; SCR_SIZE];
+            draw_mic(&mut buf, 230);
+            draw_waves(&mut buf, phase, 220);
+            screen_send_frame_raw(&buf);
+            thread::sleep(Duration::from_millis(55));
+        }
+        for _ in 0..12 {
+            if cancelled() { return; }
+            thread::sleep(Duration::from_millis(20));
+        }
+        for step in (0..=3usize).rev() {
+            if cancelled() { return; }
+            let mut buf = vec![0u8; SCR_SIZE];
+            draw_mic(&mut buf, (step * 75) as u8);
+            draw_waves(&mut buf, 2, (step * 55) as u8);
+            screen_send_frame_raw(&buf);
+            thread::sleep(Duration::from_millis(22));
+        }
+    }
+
+    if cancelled() { return; }
+    end_screen_overlay();
+    if fs::read_to_string(SCREEN_MODE_FILE).ok().map(|s| s.trim() == "clock").unwrap_or(true) {
+        let now = format_local("%H:%M", None);
+        let buf = render_clock_frame(&now, is_bt_active(), 200);
+        screen_send_frame_raw(&buf);
+    }
+}
+
 fn screen_music_icon(kind: &str, brightness: u8) {
+    begin_screen_overlay(2000);
     let steps = if kind == "like" { 6 } else { 4 };
     for i in 0..steps {
         let b = if kind == "like" && i % 2 == 1 {
@@ -343,9 +500,11 @@ fn screen_music_icon(kind: &str, brightness: u8) {
         screen_send_frame_raw(&buf);
         thread::sleep(Duration::from_millis(220));
     }
+    end_screen_overlay();
 }
 
 fn screen_timer_off(brightness: u8) {
+    begin_screen_overlay(2000);
     let word = "OFF";
     for step in 0..=12 {
         let p = step as f64 / 12.0;
@@ -372,6 +531,7 @@ fn screen_timer_off(brightness: u8) {
         screen_send_frame_raw(&buf);
         thread::sleep(Duration::from_millis(85));
     }
+    end_screen_overlay();
 }
 
 fn font_5x7(ch: char) -> [u8; 7] {

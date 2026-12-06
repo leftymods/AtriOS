@@ -257,8 +257,8 @@ pub(crate) fn get_current_volume() -> i32 {
 fn sync_volume_alsa(pct: i32, touch_switches: bool) {
     use std::io::Write;
     let pct = pct.clamp(0, 100);
-    let raw = if pct == 0 { 0 } else { crate::rotaryd::volume_to_raw(pct, 255) };
-    let raw_wfr = if pct == 0 { 0 } else { crate::rotaryd::woofer_volume_to_raw(pct, 255) };
+    let raw = if pct == 0 { 0 } else { crate::rotaryd::volume_to_raw(pct, crate::rotaryd::SPEAKER_MAX_RAW) };
+    let raw_wfr = if pct == 0 { 0 } else { crate::rotaryd::woofer_volume_to_raw(pct, crate::rotaryd::SPEAKER_MAX_RAW) };
     let raw_hp = if pct == 0 { 0 } else { crate::rotaryd::volume_to_raw(pct, 191) };
     let script = if touch_switches {
         let sw = if pct == 0 { 0 } else { 1 };

@@ -33,7 +33,7 @@ const KEY_MICMUTE: u16 = 248;
 const KEY_PAGEUP: u16 = 104;
 const KEY_PAGEDOWN: u16 = 109;
 const EV_KEY: u16 = 1;
-const MIC_MUTE_ACTIVE_LOW: bool = true;
+const MIC_MUTE_ACTIVE_LOW: bool = false;
 
 #[derive(Clone)]
 struct SharedState {
@@ -46,6 +46,9 @@ struct SharedState {
     volume_dirty: bool,
     wake_seq: u64,
 }
+
+/// SY6045S speaker master ceiling: 251 = -2.0 dB (prevents tweeter harshness on 20V PVDD).
+pub const SPEAKER_MAX_RAW: i32 = 251;
 
 pub fn volume_to_raw(pct: i32, zero_db_raw: i32) -> i32 {
     let pct = pct.clamp(0, 100);
@@ -65,19 +68,22 @@ pub fn woofer_volume_to_raw(pct: i32, zero_db_raw: i32) -> i32 {
     }
     let raw = volume_to_raw(pct, zero_db_raw);
     if pct < 30 {
-        // Ramp loudness boost gently from 0 at 1% so 1%..5% stay whisper-quiet and distinct
-        let ramp = ((pct as f64) / 10.0).min(1.0);
-        let boost = (14.0 * ramp * (1.0 - (pct as f64) / 30.0)).round() as i32;
+        // Fletcher-Munson loudness compensation: up to +9.0 dB (+18 steps) at low volume,
+        // blending smoothly into +5.0 dB (+10 steps) at 30%.
+        let ramp = ((pct as f64) / 6.0).min(1.0);
+        let low_boost = 10.0 + 8.0 * (1.0 - (pct as f64) / 30.0);
+        let boost = (low_boost * ramp).round() as i32;
         return (raw + boost).min(zero_db_raw);
     }
-    if pct <= 40 {
-        return raw;
+    if pct <= 65 {
+        // Deep, rich +5.0 dB (+10 raw steps) woofer shelf across normal listening volumes
+        return (raw + 10).min(zero_db_raw);
     }
-    // Dynamic bass limiting above 40%: keep tweeters scaling full range while softly capping
-    // woofer excursion to +2.0 dB (+4 raw steps) from 40% to 100% so bass stays tight & clean.
-    let base_40 = volume_to_raw(40, zero_db_raw);
-    let extra = ((((pct - 40) as f64) / 60.0).powf(0.75) * 4.0).round() as i32;
-    (base_40 + extra).clamp(1, zero_db_raw)
+    // Smoothly taper from +5.0 dB (+10) at 65% down to 0.0 dB (0) at 100% so max volume
+    // stays deep and punchy without woofer overload.
+    let t = ((pct - 65) as f64) / 35.0;
+    let delta = (10.0 * (1.0 - t.powf(1.15))).round() as i32;
+    (raw + delta).clamp(1, zero_db_raw)
 }
 
 fn read_state_volume() -> Option<i32> {
@@ -132,15 +138,15 @@ static SHARED_I2C_RAW: std::sync::OnceLock<Mutex<Option<i32>>> = std::sync::Once
 pub(crate) fn apply_volume_i2c_smooth(pct: i32, force_switches: bool) {
     let lock = SHARED_I2C_RAW.get_or_init(|| {
         let init_pct = read_state_volume().unwrap_or(DEFAULT_VOLUME);
-        Mutex::new(Some(volume_to_raw(init_pct, 255)))
+        Mutex::new(Some(volume_to_raw(init_pct, SPEAKER_MAX_RAW)))
     });
     set_volume_i2c(lock, pct, force_switches);
 }
 
 fn set_volume_i2c(last_raw: &Mutex<Option<i32>>, pct: i32, force_switches: bool) {
     let pct = pct.clamp(0, 100);
-    let raw = volume_to_raw(pct, 255);
-    let raw_wfr = woofer_volume_to_raw(pct, 255);
+    let raw = volume_to_raw(pct, SPEAKER_MAX_RAW);
+    let raw_wfr = woofer_volume_to_raw(pct, SPEAKER_MAX_RAW);
     let raw_hp = volume_to_raw(pct, 191);
     let mute_i2c: u8 = if pct == 0 { 0x08 } else { 0x00 };
     let mute_es: u8 = if pct == 0 { 0x00 } else { 0x11 };
@@ -197,8 +203,8 @@ fn set_volume_full(
     let pct = pct.clamp(0, 100);
     set_volume_i2c(last_raw, pct, force_switches);
     let _g = alsa_lock.lock().unwrap();
-    let raw = volume_to_raw(pct, 255);
-    let raw_wfr = woofer_volume_to_raw(pct, 255);
+    let raw = volume_to_raw(pct, SPEAKER_MAX_RAW);
+    let raw_wfr = woofer_volume_to_raw(pct, SPEAKER_MAX_RAW);
     let sw = if pct == 0 { "0" } else { "1" };
     let master_sw = if pct == 0 { "0" } else { "3" };
     for card in [CARD, "0"] {
@@ -420,6 +426,23 @@ fn init_ring_triggers() {
     }
 }
 
+
+fn read_initial_mic_mute_state(open_fds: &BTreeMap<RawFd, String>) -> bool {
+    // EVIOCGKEY(96): _IOC(_IOC_READ=2, 'E'=0x45, 0x18, 96) = 0x80604518
+    const EVIOCGKEY_96: std::os::raw::c_ulong = 0x8060_4518;
+    let mut bits = [0u8; 96];
+    let byte_idx = (KEY_MICMUTE as usize) / 8;
+    let bit_mask = 1u8 << ((KEY_MICMUTE as usize) % 8);
+    for &fd in open_fds.keys() {
+        bits.fill(0);
+        let rc = unsafe { ioctl(fd, EVIOCGKEY_96, bits.as_mut_ptr() as usize) };
+        if rc >= 0 && (bits[byte_idx] & bit_mask) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 fn run_daemon() -> i32 {
     let mut open_fds: BTreeMap<RawFd, String> = BTreeMap::new();
     init_ring_triggers();
@@ -433,9 +456,10 @@ fn run_daemon() -> i32 {
         }
     };
 
+    let initial_mic_muted = read_initial_mic_mute_state(&open_fds);
     let shared = Arc::new((
         Mutex::new(SharedState {
-            mic_muted: false,
+            mic_muted: initial_mic_muted,
             action_pressed: false,
             ring_active: false,
             current_volume: initial_vol,
@@ -454,7 +478,7 @@ fn run_daemon() -> i32 {
         set_ring_frame(&mut fd_cache, &[0u8; RING_LEDS * 3]);
     }
     set_volume_full(&alsa_lock, &last_raw, initial_vol, true);
-    write_buttons_state(false, false);
+    set_software_mic_mute(initial_mic_muted, false);
 
     // Spawn dedicated 40 FPS LED ring renderer thread
     let render_shared = Arc::clone(&shared);
@@ -469,19 +493,17 @@ fn run_daemon() -> i32 {
         loop {
             let st = render_shared.0.lock().unwrap().clone();
             let err = active_error();
-            if err.is_some() || st.mic_muted {
+            if err.is_some() {
                 if !error_active {
                     enter_volume_ring_override();
                     error_active = true;
                 }
-                let level: u8 = if st.mic_muted {
-                    90
-                } else if (now_unix_secs() * 2.0) as i64 % 2 == 0 {
+                let level: u8 = if (now_unix_secs() * 2.0) as i64 % 2 == 0 {
                     100
                 } else {
                     12
                 };
-                let c = if st.mic_muted { [0u8, 0, level] } else { [0u8, level / 2, level] };
+                let c = [0u8, level / 2, level];
                 let mut frame = Vec::with_capacity(RING_LEDS * 3);
                 for _ in 0..RING_LEDS {
                     frame.extend_from_slice(&c);
@@ -631,15 +653,24 @@ fn run_daemon() -> i32 {
                 } else if ev.code == KEY_PAGEDOWN && ev.value == 1 {
                     net_step += VOLUME_STEP;
                 } else if ev.code == KEY_MICMUTE && (ev.value == 0 || ev.value == 1) {
-                    let pressed = if MIC_MUTE_ACTIVE_LOW { ev.value == 0 } else { ev.value == 1 };
-                    let ap = {
+                    // Physical latching switch: pressed-in (1) = muted, popped-out (0) = unmuted
+                    let new_muted = if MIC_MUTE_ACTIVE_LOW { ev.value == 0 } else { ev.value == 1 };
+                    let (changed, ap) = {
                         let mut g = shared.0.lock().unwrap();
-                        g.mic_muted = pressed;
+                        let ch = g.mic_muted != new_muted;
+                        g.mic_muted = new_muted;
                         g.wake_seq += 1;
-                        g.action_pressed
+                        (ch, g.action_pressed)
                     };
                     shared.1.notify_all();
-                    set_software_mic_mute(pressed, ap);
+                    if changed {
+                        thread::spawn(move || {
+                            set_software_mic_mute(new_muted, ap);
+                        });
+                        thread::spawn(move || {
+                            crate::light::animate_mic_mute(new_muted);
+                        });
+                    }
                 } else if ev.code == KEY_VOICECOMMAND || ev.code == KEY_POWER {
                     if ev.value == 1 {
                         top_press_time = now_unix;
@@ -746,8 +777,8 @@ fn run_daemon() -> i32 {
                     let lr = Arc::clone(&last_raw);
                     thread::spawn(move || set_volume_full(&al, &lr, saved, force_sw));
                 } else if let Some((act_wfr, act_twt)) = read_alsa_controls() {
-                    let exp_wfr = woofer_volume_to_raw(cur_vol, 255);
-                    let exp_twt = volume_to_raw(cur_vol, 255);
+                    let exp_wfr = woofer_volume_to_raw(cur_vol, SPEAKER_MAX_RAW);
+                    let exp_twt = volume_to_raw(cur_vol, SPEAKER_MAX_RAW);
                     if (act_wfr - exp_wfr).abs() > 1 || (act_twt - exp_twt).abs() > 1 {
                         let al = Arc::clone(&alsa_lock);
                         let lr = Arc::clone(&last_raw);
@@ -920,22 +951,9 @@ fn cmd_woofer_raw(args: &[String]) -> i32 {
 }
 
 fn cmd_volume_raw(args: &[String]) -> i32 {
-    let pct = args
-        .first()
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .unwrap_or(0.0);
-    let z = args
-        .get(1)
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .unwrap_or(255.0);
-    if pct <= 0.0 {
-        println!("0");
-    } else {
-        let db = -40.0 * (1.0 - (pct / 100.0).powf(0.65));
-        let max_r = (z as i32).max(1);
-        let r = ((z + 2.0 * db).round() as i32).clamp(1, max_r);
-        println!("{r}");
-    }
+    let pct = args.first().and_then(|s| s.trim().parse::<i32>().ok()).unwrap_or(0);
+    let zero_db = args.get(1).and_then(|s| s.trim().parse::<i32>().ok()).unwrap_or(255);
+    println!("{}", volume_to_raw(pct, zero_db));
     0
 }
 

@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use crate::json::Json;
 use crate::light::{
-    is_bt_active, render_clock_frame, render_error_frame, render_timer_frame,
-    screen_send_frame_raw, SCREEN_MODE_FILE,
+    is_bt_active, is_screen_overlay_active, render_clock_frame, render_error_frame,
+    render_timer_frame, screen_send_frame, screen_send_frame_raw, SCREEN_MODE_FILE,
 };
 use crate::status::active_error;
 use crate::sys::{format_local, now_unix_i64, tzset};
@@ -81,6 +81,11 @@ pub fn run(_args: &[String]) -> i32 {
             thread::sleep(Duration::from_millis(1000 / 15));
             continue;
         }
+        if is_screen_overlay_active() {
+            last_rendered.clear();
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        }
         if get_screen_mode() != "clock" {
             last_rendered.clear();
             thread::sleep(Duration::from_millis(250));
@@ -98,7 +103,7 @@ pub fn run(_args: &[String]) -> i32 {
             let key = format!("T:{rem}:{total}:{colon_on}:{bt}");
             if key != last_rendered {
                 let buf = render_timer_frame(rem, total, colon_on, bt, 200, 2, None);
-                screen_send_frame_raw(&buf);
+                screen_send_frame(&buf);
                 last_rendered = key;
                 last_bt = Some(bt);
             }
@@ -112,7 +117,7 @@ pub fn run(_args: &[String]) -> i32 {
                 let y_off = 2 + (12.0 * p * p).round() as isize;
                 let br = ((1.0 - p) * 200.0).round().clamp(0.0, 200.0) as u8;
                 let buf = render_timer_frame(rem, total, true, bt, br, y_off, None);
-                screen_send_frame_raw(&buf);
+                screen_send_frame(&buf);
                 thread::sleep(Duration::from_millis(40));
             }
             last_rendered.clear();
@@ -121,7 +126,7 @@ pub fn run(_args: &[String]) -> i32 {
         let now = format_local("%H:%M", None);
         if now != last_rendered || Some(bt) != last_bt {
             let buf = render_clock_frame(&now, bt, 200);
-            screen_send_frame_raw(&buf);
+            screen_send_frame(&buf);
             last_rendered = now;
             last_bt = Some(bt);
         }

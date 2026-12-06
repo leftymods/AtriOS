@@ -42,8 +42,8 @@ write_state_pct() {
 
 apply_volume() {
     pct="$1"
-    raw=$(volume_raw "$pct" 255)
-    raw_wfr=$(woofer_raw "$pct" 255)
+    raw=$(volume_raw "$pct" 251)
+    raw_wfr=$(woofer_raw "$pct" 251)
     raw_hp=$(volume_raw "$pct" 191)
     sw=1
     master_sw=3
