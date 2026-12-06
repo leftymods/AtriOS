@@ -234,6 +234,35 @@ fn default_ssl_ctx(fns: &'static OpenSslFns) -> Result<*mut c_void, String> {
 
 const DNS_CACHE_TTL: Duration = Duration::from_secs(600);
 static DNS_CACHE: OnceLock<Mutex<BTreeMap<String, (Instant, Vec<SocketAddr>)>>> = OnceLock::new();
+static CONTENT_LEN_CACHE: OnceLock<Mutex<BTreeMap<String, u64>>> = OnceLock::new();
+
+pub fn cached_content_length(url: &str) -> Option<u64> {
+    CONTENT_LEN_CACHE.get()?.lock().ok()?.get(url).copied()
+}
+
+fn record_content_length(url: &str, code: u16, resp_hdrs: &BTreeMap<String, String>) {
+    let total = if code == 206 {
+        resp_hdrs
+            .get("content-range")
+            .and_then(|v| v.rsplit('/').next())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+    } else if code == 200 {
+        resp_hdrs
+            .get("content-length")
+            .and_then(|s| s.trim().parse::<u64>().ok())
+    } else {
+        None
+    };
+    if let Some(len) = total.filter(|&n| n > 0) {
+        let map = CONTENT_LEN_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+        if let Ok(mut g) = map.lock() {
+            if g.len() > 64 {
+                g.clear();
+            }
+            g.insert(url.to_string(), len);
+        }
+    }
+}
 
 fn resolve_addrs_cached(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
     let key = if host.contains(':') {
@@ -637,6 +666,7 @@ pub fn https_stream(
         };
 
         let (code, resp_hdrs) = parse_headers(&head_buf[..hdr_end])?;
+        record_content_length(url, code, &resp_hdrs);
         let mut pending = head_buf.split_off(hdr_end);
 
         if matches!(code, 301 | 302 | 303 | 307 | 308) {

@@ -1597,6 +1597,33 @@ pub fn fetch_orbs_json() -> Result<Vec<Json>, String> {
 }
 
 
+static STREAM_BITRATE_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+    std::sync::OnceLock::new();
+
+fn record_stream_bitrate(url: &str, kbps: u64) {
+    let m = STREAM_BITRATE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(mut g) = m.lock() {
+        if g.len() > 64 {
+            g.clear();
+        }
+        g.insert(url.to_string(), kbps);
+    }
+}
+
+fn estimate_range_offset(url: &str, target_ms: i64, duration_ms: i64, fallback_kbps: i64) -> usize {
+    let dur = duration_ms.max(1);
+    let safe_pos = target_ms.clamp(0, dur.saturating_sub(2000)) as u128;
+    if let Some(total_bytes) = crate::https::cached_content_length(url) {
+        let off = (total_bytes as u128 * safe_pos / (dur as u128)) as usize;
+        return off.min(total_bytes.saturating_sub(4096) as usize);
+    }
+    let kbps = STREAM_BITRATE_CACHE
+        .get()
+        .and_then(|m| m.lock().ok().and_then(|g| g.get(url).copied()))
+        .unwrap_or_else(|| fallback_kbps.clamp(64, 320) as u64);
+    ((safe_pos as u64) * kbps / 8) as usize
+}
+
 fn resolve_track_stream_url(auth: &YMusicAuth, track_id: &str, quality: MusicQuality) -> Result<String, String> {
     let ep = format!("/tracks/{}/download-info", url_encode(track_id));
     let resp = api_get_json(&auth.token, &ep)?;
@@ -1614,15 +1641,15 @@ fn resolve_track_stream_url(auth: &YMusicAuth, track_id: &str, quality: MusicQua
         } else {
             0
         };
-        Some((rating, codec, url))
+        Some((rating, codec, url, bitrate))
     }).collect::<Vec<_>>();
-    choices.sort_by_key(|(rating, _, _)| std::cmp::Reverse(*rating));
+    choices.sort_by_key(|(rating, _, _, _)| std::cmp::Reverse(*rating));
 
     let auth_hdr = format!("OAuth {}", auth.token);
     let hdrs = [("Authorization", auth_hdr.as_str()), CLIENT_HEADER, LANG_HEADER];
     let mut last_error = String::from("No playable audio stream for track");
     let mut allow_other_codec = None;
-    for (rating, codec, url) in choices {
+    for (rating, codec, url, bitrate) in choices {
         if rating == 0 && !*allow_other_codec.get_or_insert_with(|| {
             bin_exists("ffmpeg") || bin_exists("gst-launch-1.0")
         }) {
@@ -1631,7 +1658,13 @@ fn resolve_track_stream_url(auth: &YMusicAuth, track_id: &str, quality: MusicQua
         match request_bytes(url, None, &hdrs, None, 8, 256 * 1024, None)
             .and_then(|raw| parse_download_info_payload(&raw))
         {
-            Ok((host, path, ts, salt)) => return Ok(build_stream_url(&host, codec, &path, &ts, &salt)),
+            Ok((host, path, ts, salt)) => {
+                let built = build_stream_url(&host, codec, &path, &ts, &salt);
+                if bitrate > 0 {
+                    record_stream_bitrate(&built, bitrate as u64);
+                }
+                return Ok(built);
+            }
             Err(error) => last_error = error,
         }
     }
@@ -2154,27 +2187,44 @@ impl ActivePipeline {
         let prod_s = shared.clone();
         let producer_cancel = cancel.clone();
         thread::spawn(move || {
-            let range_hdr = format!("bytes={byte_offset}-");
-            let headers = [("Range", range_hdr.as_str())];
             let cancelled = || producer_cancel.load(Ordering::Relaxed);
-            let _ = crate::https::request_stream(
-                &stream_url,
-                None,
-                &headers,
-                None,
-                45,
-                64 * 1024 * 1024,
-                Some(&cancelled),
-                |chunk| {
-                    if cancelled() {
-                        return Err("Range seek cancelled".into());
+            for attempt in 0..2 {
+                let mut received = 0usize;
+                let off = if attempt == 0 { byte_offset } else { byte_offset.saturating_sub(65536) };
+                let range_hdr = format!("bytes={off}-");
+                let headers = [("Range", range_hdr.as_str())];
+                let res = crate::https::request_stream(
+                    &stream_url,
+                    None,
+                    &headers,
+                    None,
+                    12,
+                    64 * 1024 * 1024,
+                    Some(&cancelled),
+                    |chunk| {
+                        if cancelled() {
+                            return Err("Range seek cancelled".into());
+                        }
+                        received += chunk.len();
+                        let (lock, cv) = &*prod_s;
+                        lock.lock().unwrap().0.push_back(chunk.to_vec());
+                        cv.notify_one();
+                        Ok(())
+                    },
+                );
+                if res.is_ok() && received > 0 {
+                    break;
+                }
+                if cancelled() || received > 0 || attempt == 1 {
+                    if let Err(e) = res {
+                        if !cancelled() {
+                            eprintln!("[ymusic] Range stream failed (off={off}): {e}");
+                        }
                     }
-                    let (lock, cv) = &*prod_s;
-                    lock.lock().unwrap().0.push_back(chunk.to_vec());
-                    cv.notify_one();
-                    Ok(())
-                },
-            );
+                    break;
+                }
+                thread::sleep(Duration::from_millis(80));
+            }
             let (lock, cv) = &*prod_s;
             lock.lock().unwrap().1 = true;
             cv.notify_one();
@@ -3034,11 +3084,7 @@ impl PlayerState {
                     Ok(url) => {
                         let cache_key = self.playing_quality.cache_key(&track_id);
                         self.current_stream_url = Some((cache_key, url.clone()));
-                        // Use conservative bitrate (192 kbps max unless known) and keep >= 4s before EOF so
-            // HTTP Range never overshoots 192 kbps tracks and triggers HTTP 416!
-            let safe_target_ms = target.min(self.status.duration_ms.saturating_sub(4000)).max(0) as u64;
-            let safe_kbps = self.playing_quality.approx_bitrate_kbps().min(192) as u64;
-            let est_offset = (safe_target_ms * safe_kbps / 8) as usize;
+                        let est_offset = estimate_range_offset(&url, target, self.status.duration_ms, self.playing_quality.approx_bitrate_kbps());
                         let paused = self.pipeline.as_ref().map_or(self.status.state == "paused", |p| p.paused);
                         self.bump_gen();
                         self.pending_play_at = None;
@@ -3321,11 +3367,7 @@ impl PlayerState {
             .filter(|(k, _)| k == &cache_key_now)
             .cloned()
         {
-            // Use conservative bitrate (192 kbps max unless known) and keep >= 4s before EOF so
-            // HTTP Range never overshoots 192 kbps tracks and triggers HTTP 416!
-            let safe_target_ms = target.min(self.status.duration_ms.saturating_sub(4000)).max(0) as u64;
-            let safe_kbps = self.playing_quality.approx_bitrate_kbps().min(192) as u64;
-            let est_offset = (safe_target_ms * safe_kbps / 8) as usize;
+            let est_offset = estimate_range_offset(&stream_url, target, self.status.duration_ms, self.playing_quality.approx_bitrate_kbps());
             let paused = self.pipeline.as_ref().map_or(self.status.state == "paused", |p| p.paused);
             self.bump_gen();
             self.pending_play_at = None;
