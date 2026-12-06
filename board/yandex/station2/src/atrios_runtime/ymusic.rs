@@ -1,9 +1,9 @@
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixDatagram;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1748,12 +1748,192 @@ fn mp3_cache_put(track_id: String, data: Vec<u8>) -> bool {
     false
 }
 
+const MP3DEC_CTRL_SOCK: &str = "/var/run/atrios/mp3dec_ctrl.sock";
+
+struct PersistentMp3Daemon {
+    stdin: Arc<std::sync::Mutex<ChildStdin>>,
+    ready_gen: Arc<AtomicU32>,
+    eos_gen: Arc<AtomicU32>,
+    alive: Arc<AtomicBool>,
+    started_at_ms: Arc<AtomicU64>,
+    _child: Child,
+}
+
+static PERSISTENT_MP3: std::sync::OnceLock<std::sync::Mutex<Option<PersistentMp3Daemon>>> =
+    std::sync::OnceLock::new();
+static NEXT_MP3_GEN: AtomicU32 = AtomicU32::new(1);
+
+fn send_mp3dec_ctrl(cmd: &str) {
+    if let Ok(sock) = UnixDatagram::unbound() {
+        let _ = sock.send_to(cmd.as_bytes(), MP3DEC_CTRL_SOCK);
+    }
+}
+
+fn ensure_persistent_mp3_daemon() -> Result<(Arc<std::sync::Mutex<ChildStdin>>, Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicBool>, Arc<AtomicU64>), String> {
+    let slot = PERSISTENT_MP3.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = slot.lock().unwrap();
+    if let Some(ref d) = *guard {
+        if d.alive.load(Ordering::Acquire) {
+            return Ok((
+                d.stdin.clone(),
+                d.ready_gen.clone(),
+                d.eos_gen.clone(),
+                d.alive.clone(),
+                d.started_at_ms.clone(),
+            ));
+        }
+    }
+    let _ = fs::remove_file(MP3DEC_CTRL_SOCK);
+    let mut child = Command::new("atri-mp3dec")
+        .args(["--alsa-daemon", MP3DEC_CTRL_SOCK])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|e| format!("atri-mp3dec --alsa-daemon spawn failed: {e}"))?;
+    let stdin = Arc::new(std::sync::Mutex::new(
+        child.stdin.take().ok_or("Missing daemon stdin")?,
+    ));
+    let stdout = child.stdout.take().ok_or("Missing daemon stdout")?;
+    let ready_gen = Arc::new(AtomicU32::new(0));
+    let eos_gen = Arc::new(AtomicU32::new(0));
+    let alive = Arc::new(AtomicBool::new(true));
+    let started_at_ms = Arc::new(AtomicU64::new(0));
+
+    let (boot_tx, boot_rx) = mpsc::channel::<bool>();
+    let r_ready = ready_gen.clone();
+    let r_eos = eos_gen.clone();
+    let r_alive = alive.clone();
+    let r_started = started_at_ms.clone();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let mut booted = false;
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let s = line.trim();
+                    if s == "STARTED" && !booted {
+                        booted = true;
+                        let _ = boot_tx.send(true);
+                    } else if let Some(rest) = s.strip_prefix("READY ") {
+                        if let Ok(g) = rest.parse::<u32>() {
+                            r_ready.store(g, Ordering::Release);
+                            let t0 = r_started.load(Ordering::Acquire) as i64;
+                            let dt = if t0 > 0 { (now_unix_ms() - t0).max(0) } else { 0 };
+                            println!("[ymusic] PCM ready after {dt} ms (persistent ALSA, gen={g})");
+                        }
+                    } else if let Some(rest) = s.strip_prefix("EOS ") {
+                        if let Ok(g) = rest.parse::<u32>() {
+                            r_eos.store(g, Ordering::Release);
+                        }
+                    }
+                }
+            }
+        }
+        if !booted {
+            let _ = boot_tx.send(false);
+        }
+        r_alive.store(false, Ordering::Release);
+    });
+
+    match boot_rx.recv_timeout(Duration::from_millis(1500)) {
+        Ok(true) => {
+            let res = (
+                stdin.clone(),
+                ready_gen.clone(),
+                eos_gen.clone(),
+                alive.clone(),
+                started_at_ms.clone(),
+            );
+            *guard = Some(PersistentMp3Daemon {
+                stdin,
+                ready_gen,
+                eos_gen,
+                alive,
+                started_at_ms,
+                _child: child,
+            });
+            println!("[ymusic] Persistent ALSA audio daemon started");
+            Ok(res)
+        }
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err("atri-mp3dec --alsa-daemon did not report STARTED".into())
+        }
+    }
+}
+
+enum NativeAudioWriter {
+    Persistent {
+        gen: u32,
+        stdin: Arc<std::sync::Mutex<ChildStdin>>,
+        cancel: Arc<AtomicBool>,
+    },
+    Legacy(ChildStdin),
+}
+
+impl NativeAudioWriter {
+    fn write_chunk(&mut self, data: &[u8]) -> std::io::Result<()> {
+        match self {
+            Self::Legacy(stdin) => stdin.write_all(data),
+            Self::Persistent { gen, stdin, cancel } => {
+                for slice in data.chunks(8192) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::Interrupted,
+                            "cancelled",
+                        ));
+                    }
+                    let mut hdr = [0u8; 9];
+                    hdr[0] = 1; // PKT_OP_DATA
+                    hdr[1..5].copy_from_slice(&gen.to_le_bytes());
+                    hdr[5..9].copy_from_slice(&(slice.len() as u32).to_le_bytes());
+                    let mut guard = stdin.lock().unwrap();
+                    guard.write_all(&hdr)?;
+                    guard.write_all(slice)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn finish(self) {
+        if let Self::Persistent { gen, stdin, cancel } = self {
+            if !cancel.load(Ordering::Relaxed) {
+                let mut hdr = [0u8; 9];
+                hdr[0] = 4; // PKT_OP_EOS
+                hdr[1..5].copy_from_slice(&gen.to_le_bytes());
+                if let Ok(mut guard) = stdin.lock() {
+                    let _ = guard.write_all(&hdr);
+                    let _ = guard.flush();
+                }
+            }
+        }
+    }
+}
+
+enum PipelineBackend {
+    Persistent {
+        gen: u32,
+        ready_gen: Arc<AtomicU32>,
+        eos_gen: Arc<AtomicU32>,
+        alive: Arc<AtomicBool>,
+    },
+    Legacy {
+        decoder: Child,
+        sink: Option<Child>,
+        ready: Option<Arc<AtomicBool>>,
+    },
+}
+
 struct ActivePipeline {
-    decoder: Child,
-    sink: Option<Child>,
+    backend: PipelineBackend,
     paused: bool,
     started_at: std::time::Instant,
-    ready: Option<Arc<AtomicBool>>,
     cancel: Option<Arc<AtomicBool>>,
 }
 
@@ -1867,7 +2047,22 @@ fn id3v2_header_len(bytes: &[u8]) -> usize {
 }
 
 impl ActivePipeline {
-    fn spawn_native(skip_samples: u64) -> Result<(Self, ChildStdin), String> {
+    fn spawn_native(skip_samples: u64) -> Result<(Self, NativeAudioWriter), String> {
+        if let Ok((stdin, ready_gen, eos_gen, alive, started_at_ms)) = ensure_persistent_mp3_daemon() {
+            let gen = NEXT_MP3_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1).max(1);
+            let cancel = Arc::new(AtomicBool::new(false));
+            started_at_ms.store(now_unix_ms().max(0) as u64, Ordering::Release);
+            send_mp3dec_ctrl(&format!("RESET {gen} {skip_samples}"));
+            let pipe = Self {
+                backend: PipelineBackend::Persistent { gen, ready_gen, eos_gen, alive },
+                paused: false,
+                started_at: std::time::Instant::now(),
+                cancel: Some(cancel.clone()),
+            };
+            let writer = NativeAudioWriter::Persistent { gen, stdin, cancel };
+            return Ok((pipe, writer));
+        }
+
         let mut dec_cmd = Command::new("atri-mp3dec");
         if skip_samples > 0 {
             dec_cmd.args(["--skip-samples", &skip_samples.to_string()]);
@@ -1913,10 +2108,11 @@ impl ActivePipeline {
             }
         });
         Ok((Self {
-            decoder, sink: Some(sink), paused: false, started_at,
-            ready: Some(ready),
+            backend: PipelineBackend::Legacy { decoder, sink: Some(sink), ready: Some(ready) },
+            paused: false,
+            started_at,
             cancel: Some(Arc::new(AtomicBool::new(false))),
-        }, dec_in))
+        }, NativeAudioWriter::Legacy(dec_in)))
     }
 
     fn spawn_from_ram(bytes: Vec<u8>) -> Result<Self, String> {
@@ -1927,7 +2123,9 @@ impl ActivePipeline {
     fn spawn_from_ram_at(bytes: Vec<u8>, point: Mp3SeekPoint) -> Result<Self, String> {
         let (pipe, mut dec_in) = Self::spawn_native(point.skip_samples)?;
         thread::spawn(move || {
-            let _ = dec_in.write_all(&bytes[point.byte_offset..]);
+            if dec_in.write_chunk(&bytes[point.byte_offset..]).is_ok() {
+                dec_in.finish();
+            }
         });
         Ok(pipe)
     }
@@ -1992,11 +2190,12 @@ impl ActivePipeline {
                     queue.0.pop_front()
                 };
                 let Some(bytes) = next else { break };
-                if dec_in.write_all(&bytes).is_err() {
+                if cancel.load(Ordering::Relaxed) || dec_in.write_chunk(&bytes).is_err() {
                     cancel.store(true, Ordering::Relaxed);
                     break;
                 }
             }
+            dec_in.finish();
         });
         Ok(pipe)
     }
@@ -2040,7 +2239,7 @@ impl ActivePipeline {
                     let _ = dec.wait();
                     format!("aplay spawn failed: {e}")
                 })?;
-            return Ok(Self { decoder: dec, sink: Some(sink), paused: false, started_at: std::time::Instant::now(), ready: None, cancel: None });
+            return Ok(Self { backend: PipelineBackend::Legacy { decoder: dec, sink: Some(sink), ready: None }, paused: false, started_at: std::time::Instant::now(), cancel: None });
         }
         if bin_exists("mpg123") {
             let mut dec = Command::new("mpg123")
@@ -2061,7 +2260,7 @@ impl ActivePipeline {
                     let _ = dec.wait();
                     format!("aplay spawn failed: {e}")
                 })?;
-            return Ok(Self { decoder: dec, sink: Some(sink), paused: false, started_at: std::time::Instant::now(), ready: None, cancel: None });
+            return Ok(Self { backend: PipelineBackend::Legacy { decoder: dec, sink: Some(sink), ready: None }, paused: false, started_at: std::time::Instant::now(), cancel: None });
         }
         if bin_exists("gst-launch-1.0") {
             let dec = Command::new("gst-launch-1.0")
@@ -2070,7 +2269,7 @@ impl ActivePipeline {
                 .stderr(Stdio::null())
                 .spawn()
                 .map_err(|e| format!("gst-launch-1.0 spawn failed: {e}"))?;
-            return Ok(Self { decoder: dec, sink: None, paused: false, started_at: std::time::Instant::now(), ready: None, cancel: None });
+            return Ok(Self { backend: PipelineBackend::Legacy { decoder: dec, sink: None, ready: None }, paused: false, started_at: std::time::Instant::now(), cancel: None });
         }
         if bin_exists("madplay") && bin_exists("curl") {
             let dec = Command::new("sh")
@@ -2084,7 +2283,7 @@ impl ActivePipeline {
                 .stderr(Stdio::null())
                 .spawn()
                 .map_err(|e| format!("madplay pipeline failed: {e}"))?;
-            return Ok(Self { decoder: dec, sink: None, paused: false, started_at: std::time::Instant::now(), ready: None, cancel: None });
+            return Ok(Self { backend: PipelineBackend::Legacy { decoder: dec, sink: None, ready: None }, paused: false, started_at: std::time::Instant::now(), cancel: None });
         }
         if bin_exists("atri-mp3dec") {
             let (pipe, mut dec_in) = Self::spawn_native(0)?;
@@ -2148,11 +2347,12 @@ impl ActivePipeline {
                         queue.0.pop_front()
                     };
                     let Some(bytes) = next else { break };
-                    if dec_in.write_all(&bytes).is_err() {
+                    if cancel.load(Ordering::Relaxed) || dec_in.write_chunk(&bytes).is_err() {
                         cancel.store(true, Ordering::Relaxed);
                         break;
                     }
                 }
+                dec_in.finish();
             });
             return Ok(pipe);
         }
@@ -2160,15 +2360,29 @@ impl ActivePipeline {
     }
 
     fn has_audio(&self) -> bool {
-        self.ready.as_ref().is_none_or(|ready| ready.load(Ordering::Acquire))
+        match &self.backend {
+            PipelineBackend::Persistent { gen, ready_gen, .. } => {
+                ready_gen.load(Ordering::Acquire) == *gen
+            }
+            PipelineBackend::Legacy { ready, .. } => {
+                ready.as_ref().is_none_or(|r| r.load(Ordering::Acquire))
+            }
+        }
     }
 
     fn set_paused(&mut self, pause: bool) {
-        let sig = if pause { SIGSTOP_NUM } else { SIGCONT_NUM };
-        unsafe {
-            kill(self.decoder.id() as i32, sig);
-            if let Some(ref s) = self.sink {
-                kill(s.id() as i32, sig);
+        match &self.backend {
+            PipelineBackend::Persistent { .. } => {
+                send_mp3dec_ctrl(if pause { "PAUSE 1" } else { "PAUSE 0" });
+            }
+            PipelineBackend::Legacy { decoder, sink, .. } => {
+                let sig = if pause { SIGSTOP_NUM } else { SIGCONT_NUM };
+                unsafe {
+                    kill(decoder.id() as i32, sig);
+                    if let Some(ref s) = sink {
+                        kill(s.id() as i32, sig);
+                    }
+                }
             }
         }
         self.paused = pause;
@@ -2178,21 +2392,32 @@ impl ActivePipeline {
         if self.paused {
             return false;
         }
-        let exited = if let Some(ref mut s) = self.sink {
-            matches!(s.try_wait(), Ok(Some(_)))
-        } else {
-            matches!(self.decoder.try_wait(), Ok(Some(_)))
+        let exited = match &mut self.backend {
+            PipelineBackend::Persistent { gen, eos_gen, alive, .. } => {
+                eos_gen.load(Ordering::Acquire) == *gen || !alive.load(Ordering::Acquire)
+            }
+            PipelineBackend::Legacy { decoder, sink, .. } => {
+                if let Some(ref mut s) = sink {
+                    matches!(s.try_wait(), Ok(Some(_)))
+                } else {
+                    matches!(decoder.try_wait(), Ok(Some(_)))
+                }
+            }
         };
         if !exited {
             return false;
         }
-        // Guard against rapid-skip loops if a stream exits prematurely (< 2.5s)
+        // Guard against rapid-skip loops if a stream exits prematurely (< 1s)
         self.started_at.elapsed() >= Duration::from_millis(1000)
     }
 
     fn stop_fast(self) {
         if let Some(cancel) = &self.cancel {
             cancel.store(true, Ordering::Relaxed);
+        }
+        if let PipelineBackend::Persistent { gen, .. } = self.backend {
+            send_mp3dec_ctrl(&format!("STOP {gen}"));
+            return;
         }
         thread::spawn(move || {
             self.stop();
@@ -2203,27 +2428,41 @@ impl ActivePipeline {
         if let Some(cancel) = &self.cancel {
             cancel.store(true, Ordering::Relaxed);
         }
-        if self.paused {
-            self.set_paused(false);
-        }
-        // Gracefully stop ALSA sink FIRST (SIGTERM=15) so PCM closes cleanly without DC pop/click
-        if let Some(mut s) = self.sink.take() {
-            unsafe {
-                kill(s.id() as i32, 15);
+        match &mut self.backend {
+            PipelineBackend::Persistent { gen, .. } => {
+                send_mp3dec_ctrl(&format!("STOP {gen}"));
             }
-            let deadline = std::time::Instant::now() + Duration::from_millis(80);
-            while matches!(s.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(10));
+            PipelineBackend::Legacy { decoder, sink, .. } => {
+                if self.paused {
+                    let sig = SIGCONT_NUM;
+                    unsafe {
+                        kill(decoder.id() as i32, sig);
+                        if let Some(ref s) = sink {
+                            kill(s.id() as i32, sig);
+                        }
+                    }
+                    self.paused = false;
+                }
+                // Gracefully stop ALSA sink FIRST (SIGTERM=15) so PCM closes cleanly without DC pop/click
+                if let Some(mut s) = sink.take() {
+                    unsafe {
+                        kill(s.id() as i32, 15);
+                    }
+                    let deadline = std::time::Instant::now() + Duration::from_millis(80);
+                    while matches!(s.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    if matches!(s.try_wait(), Ok(None)) {
+                        let _ = s.kill();
+                    }
+                    let _ = s.wait();
+                }
+                if matches!(decoder.try_wait(), Ok(None)) {
+                    let _ = decoder.kill();
+                }
+                let _ = decoder.wait();
             }
-            if matches!(s.try_wait(), Ok(None)) {
-                let _ = s.kill();
-            }
-            let _ = s.wait();
         }
-        if matches!(self.decoder.try_wait(), Ok(None)) {
-            let _ = self.decoder.kill();
-        }
-        let _ = self.decoder.wait();
     }
 }
 

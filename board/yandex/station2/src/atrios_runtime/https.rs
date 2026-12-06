@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
-use std::net::{IpAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::raw::{c_char, c_int, c_long, c_void};
 use std::os::unix::io::AsRawFd;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::json::Json;
@@ -192,6 +192,7 @@ pub fn migrate_legacy_url(raw: &str) -> String {
 struct SslGuard {
     fns: &'static OpenSslFns,
     ctx: *mut c_void,
+    owns_ctx: bool,
     ssl: *mut c_void,
 }
 
@@ -202,9 +203,79 @@ impl Drop for SslGuard {
                 (self.fns.SSL_shutdown)(self.ssl);
                 (self.fns.SSL_free)(self.ssl);
             }
-            if !self.ctx.is_null() {
+            if self.owns_ctx && !self.ctx.is_null() {
                 (self.fns.SSL_CTX_free)(self.ctx);
             }
+        }
+    }
+}
+
+struct SharedSslCtx(*mut c_void);
+unsafe impl Send for SharedSslCtx {}
+unsafe impl Sync for SharedSslCtx {}
+
+static DEFAULT_SSL_CTX: OnceLock<Result<SharedSslCtx, String>> = OnceLock::new();
+
+fn default_ssl_ctx(fns: &'static OpenSslFns) -> Result<*mut c_void, String> {
+    let res = DEFAULT_SSL_CTX.get_or_init(|| unsafe {
+        let ctx = (fns.SSL_CTX_new)((fns.TLS_client_method)());
+        if ctx.is_null() {
+            return Err("SSL_CTX_new failed".into());
+        }
+        (fns.SSL_CTX_set_verify)(ctx, SSL_VERIFY_PEER, std::ptr::null());
+        if (fns.SSL_CTX_set_default_verify_paths)(ctx) != 1 {
+            let fallback = CString::new("/etc/ssl/certs/ca-certificates.crt").unwrap();
+            let _ = (fns.SSL_CTX_load_verify_locations)(ctx, fallback.as_ptr(), std::ptr::null());
+        }
+        Ok(SharedSslCtx(ctx))
+    });
+    res.as_ref().map(|c| c.0).map_err(|e| e.clone())
+}
+
+const DNS_CACHE_TTL: Duration = Duration::from_secs(600);
+static DNS_CACHE: OnceLock<Mutex<BTreeMap<String, (Instant, Vec<SocketAddr>)>>> = OnceLock::new();
+
+fn resolve_addrs_cached(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+    let key = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let cache = DNS_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ts, addrs)) = guard.get(&key) {
+            if ts.elapsed() < DNS_CACHE_TTL && !addrs.is_empty() {
+                return Ok(addrs.clone());
+            }
+        }
+    }
+    let mut addrs: Vec<SocketAddr> = key
+        .to_socket_addrs()
+        .map_err(|e| format!("DNS resolve failed for {key}: {e}"))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("No address resolved for {key}"));
+    }
+    // Prefer IPv4 first to avoid multi-second IPv6 connect timeouts on IPv4-only LANs
+    addrs.sort_by_key(|a| if a.is_ipv4() { 0u8 } else { 1u8 });
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 64 {
+            guard.clear();
+        }
+        guard.insert(key, (Instant::now(), addrs.clone()));
+    }
+    Ok(addrs)
+}
+
+fn evict_dns_cache(host: &str, port: u16) {
+    let key = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    if let Some(cache) = DNS_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            guard.remove(&key);
         }
     }
 }
@@ -234,18 +305,7 @@ fn tls_connect(
     cancel: Option<&dyn Fn() -> bool>,
 ) -> Result<(TcpStream, SslGuard), String> {
     let fns = load_openssl()?;
-    let addr_str = if parsed.host.contains(':') {
-        format!("[{}]:{}", parsed.host, parsed.port)
-    } else {
-        format!("{}:{}", parsed.host, parsed.port)
-    };
-    let addrs: Vec<_> = addr_str
-        .to_socket_addrs()
-        .map_err(|e| format!("DNS resolve failed for {addr_str}: {e}"))?
-        .collect();
-    if addrs.is_empty() {
-        return Err(format!("No address resolved for {addr_str}"));
-    }
+    let addrs = resolve_addrs_cached(&parsed.host, parsed.port)?;
     let mut last_err = String::from("TCP connect failed");
     let mut tcp = None;
     for addr in addrs {
@@ -261,27 +321,36 @@ fn tls_connect(
             Err(e) => last_err = format!("Connect {addr}: {e}"),
         }
     }
-    let tcp = tcp.ok_or(last_err)?;
+    let tcp = match tcp {
+        Some(s) => s,
+        None => {
+            evict_dns_cache(&parsed.host, parsed.port);
+            return Err(last_err);
+        }
+    };
     let _ = tcp.set_nodelay(true);
     tcp.set_nonblocking(true).map_err(|e| e.to_string())?;
     let fd = tcp.as_raw_fd();
 
-    let ctx = unsafe { (fns.SSL_CTX_new)((fns.TLS_client_method)()) };
-    if ctx.is_null() {
-        return Err("SSL_CTX_new failed".into());
-    }
-    let mut guard = SslGuard { fns, ctx, ssl: std::ptr::null_mut() };
-    unsafe {
-        (fns.SSL_CTX_set_verify)(ctx, SSL_VERIFY_PEER, std::ptr::null());
-        if let Some(ca) = ca_file.filter(|s| !s.is_empty()) {
+    let (ctx, owns_ctx) = if let Some(ca) = ca_file.filter(|s| !s.is_empty()) {
+        let ctx = unsafe { (fns.SSL_CTX_new)((fns.TLS_client_method)()) };
+        if ctx.is_null() {
+            return Err("SSL_CTX_new failed".into());
+        }
+        unsafe {
+            (fns.SSL_CTX_set_verify)(ctx, SSL_VERIFY_PEER, std::ptr::null());
             let c_ca = CString::new(ca).map_err(|_| "Invalid CA path")?;
             if (fns.SSL_CTX_load_verify_locations)(ctx, c_ca.as_ptr(), std::ptr::null()) != 1 {
+                (fns.SSL_CTX_free)(ctx);
                 return Err(format!("TLS error loading CA {ca}: {}", ossl_err(fns)));
             }
-        } else if (fns.SSL_CTX_set_default_verify_paths)(ctx) != 1 {
-            let fallback = CString::new("/etc/ssl/certs/ca-certificates.crt").unwrap();
-            let _ = (fns.SSL_CTX_load_verify_locations)(ctx, fallback.as_ptr(), std::ptr::null());
         }
+        (ctx, true)
+    } else {
+        (default_ssl_ctx(fns)?, false)
+    };
+    let mut guard = SslGuard { fns, ctx, owns_ctx, ssl: std::ptr::null_mut() };
+    unsafe {
         let ssl = (fns.SSL_new)(ctx);
         if ssl.is_null() {
             return Err("SSL_new failed".into());

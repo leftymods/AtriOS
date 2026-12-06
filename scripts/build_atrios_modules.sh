@@ -65,7 +65,7 @@ bash "$PROJECT_ROOT/scripts/build_audio_dsp.sh" \
 
 # 2. Build atri-mp3dec ONLY when MOD_YMUSIC=true
 if [ "${MOD_YMUSIC:-true}" = "true" ]; then
-    "$CC_BIN" -O2 "$SRC_DIR/atri_mp3dec.c" -lm -o "$STAGE_DIR/usr/bin/atri-mp3dec"
+    "$CC_BIN" -O2 "$SRC_DIR/atri_mp3dec.c" -lm -ldl -o "$STAGE_DIR/usr/bin/atri-mp3dec"
     chmod 755 "$STAGE_DIR/usr/bin/atri-mp3dec"
     echo "[modules] built atri-mp3dec ($(stat -c %s "$STAGE_DIR/usr/bin/atri-mp3dec") bytes)"
 else
