@@ -888,6 +888,7 @@ fn spawn_audio_loop(
             let mut last_live_text = String::new();
             let mut stable_text_frames: u32 = 0;
             let mut recent_station_command: Option<(String, Instant)> = None;
+            let mut last_wake_hit_at: Option<Instant> = None;
             let mut capture_ready_sent = false;
             let capture_started_at = Instant::now();
             let _ = std::fs::remove_file("/var/run/atrios/assistant_button");
@@ -1014,11 +1015,10 @@ fn spawn_audio_loop(
                         wake_failure = Some("OEM wake spotter host exited".into());
                     }
                     if wake_failure.is_none() {
-                        // The OEM activation spotter is bound to the station's
-                        // primary VQE channel (vqe_0). Keep this feed stable even
-                        // when command STT switches to BNR during playback.
-                        let wake_pcm = deinterleave_dual_vqe(&raw, false);
-                        if let Err(e) = spotter.feed(&wake_pcm) {
+                        // Feed Kalman-BNR cleaned channel during music/TTS (Quasar bnr-channel model)
+                        // so speaker playback residuals do not false-trigger the wake spotter.
+                        let wake_pcm = if use_bnr { &mono } else { &deinterleave_dual_vqe(&raw, false) };
+                        if let Err(e) = spotter.feed(wake_pcm) {
                             wake_failure = Some(e);
                         }
                     }
@@ -1037,21 +1037,31 @@ fn spawn_audio_loop(
                         info!(%phrase, "ignoring wake hit during 3s startup warmup");
                         continue;
                     }
+                    if last_wake_hit_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1200)) {
+                        info!(%phrase, "ignoring duplicate wake hit within 1200ms debounce");
+                        continue;
+                    }
                     let recent_peak_rms = recent_rms_win
                         .iter()
                         .copied()
                         .fold(rms, f32::max);
-                    let wake_snr_floor = (noise_rms * 1.25).max(38.0);
+                    let wake_snr_floor = if use_bnr && !is_tts {
+                        (noise_rms * 2.15).max(165.0)
+                    } else {
+                        (noise_rms * 1.55).max(65.0)
+                    };
                     if !is_tts && recent_peak_rms < wake_snr_floor {
                         info!(
                             %phrase,
                             recent_peak_rms,
                             noise_rms,
                             wake_snr_floor,
-                            "ignoring low-SNR background noise wake hit"
+                            use_bnr,
+                            "ignoring low-SNR background/music wake hit"
                         );
                         continue;
                     }
+                    last_wake_hit_at = Some(Instant::now());
                     let phrase = normalize_ru(&phrase);
                     let requested = normalize_ru(&custom_wake);
                     if phrase.is_empty() || phrase != requested {

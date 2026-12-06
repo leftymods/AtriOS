@@ -493,6 +493,8 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
     let mut last_status_push = Instant::now();
     let mut last_progress_push = Instant::now();
     let mut last_position_base = 0;
+    let mut last_pushed_started_ts: i64 = 0;
+    let mut pending_track_ack = false;
     let mut last_pushed_track = String::new();
     let mut last_pushed_paused = true;
     let mut expected_remote_track = String::new();
@@ -535,7 +537,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
         }
 
         // Hybrid Initiator + Low-Latency Status & Skip Sync (only when enabled, not in Standby)
-        if enabled && last_status_push.elapsed() >= Duration::from_millis(400) {
+        if enabled && last_status_push.elapsed() >= Duration::from_millis(150) {
             let st = read_status();
             let cur_vol_pct = crate::bt_control::get_current_volume();
             let remote_vol_grace = last_remote_vol_at
@@ -562,6 +564,13 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
             }
             let local_queue_sig = st.queue_ids.join(",");
             let position_changed = st.track_id == last_pushed_track && st.position_ms != last_position_base;
+            let audio_started_changed = st.track_id == last_pushed_track
+                && st.started_ts > 0
+                && st.started_ts != last_pushed_started_ts;
+            let track_ack_ready = pending_track_ack
+                && st.track_id == last_pushed_track
+                && st.duration_ms > 0
+                && matches!(st.state.as_str(), "playing" | "paused");
             if position_changed {
                 let pos = position_at(&st, now_ms());
                 last_local_seek_at = Some(Instant::now());
@@ -588,8 +597,13 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                     last_pushed_track = st.track_id.clone();
                     last_pushed_paused = false;
                     last_local_queue_push_at = Some(Instant::now());
-                } else if position_changed || last_progress_push.elapsed() >= Duration::from_secs(2) {
+                } else if position_changed
+                    || audio_started_changed
+                    || track_ack_ready
+                    || last_progress_push.elapsed() >= Duration::from_secs(2)
+                {
                     last_progress_push = Instant::now();
+                    pending_track_ack = false;
                     let pos = position_at(&st, now_ms());
                     let _ = ws.send_text(&build_playing_status_msg(
                         device_id,
@@ -639,8 +653,14 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                     last_pushed_paused = paused;
                     last_paused = Some(paused);
                     last_local_queue_push_at = Some(Instant::now());
-                } else if pause_changed || position_changed || (!paused && last_progress_push.elapsed() >= Duration::from_secs(2)) {
+                } else if pause_changed
+                    || position_changed
+                    || audio_started_changed
+                    || track_ack_ready
+                    || (!paused && last_progress_push.elapsed() >= Duration::from_secs(2))
+                {
                     last_progress_push = Instant::now();
+                    pending_track_ack = false;
                     let _ = ws.send_text(&build_playing_status_msg(
                         device_id,
                         paused,
@@ -652,6 +672,9 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                 }
             }
             last_position_base = st.position_ms;
+            if st.started_ts > 0 {
+                last_pushed_started_ts = st.started_ts;
+            }
             last_status_push = Instant::now();
         }
 
@@ -802,6 +825,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                         expected_remote_track = remote_track_id.clone();
                         last_remote_sync_at = Some(Instant::now());
                         last_remote_progress = None;
+                        pending_track_ack = true;
                         let mode_tag = if paused { "pause" } else { "play" };
                         let entity_type = q.get_str("entity_type").unwrap_or("");
                         let entity_id = q.get_str("entity_id").unwrap_or("");

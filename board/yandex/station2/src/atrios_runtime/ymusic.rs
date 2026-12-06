@@ -73,6 +73,14 @@ impl MusicQuality {
     fn cache_key(self, track_id: &str) -> String {
         format!("{}:{track_id}", self.id())
     }
+
+    fn approx_bitrate_kbps(self) -> i64 {
+        match self {
+            Self::Economy => 128,
+            Self::Balanced => 192,
+            Self::High => 320,
+        }
+    }
 }
 
 pub fn music_quality() -> &'static str {
@@ -1929,6 +1937,68 @@ impl ActivePipeline {
         Self::spawn_inner(track_id, url)
     }
 
+    /// Quasar souphttpsrc-style HTTP Range streaming seek: streams directly from
+    /// `Range: bytes=<offset>-` into atri-mp3dec (minimp3 auto-syncs to the next frame)
+    /// so seeking uncached tracks or long podcasts (>18MB) starts in ~150ms!
+    fn spawn_range_stream(url: &str, byte_offset: usize) -> Result<Self, String> {
+        if !bin_exists("atri-mp3dec") {
+            return Err("Range seek requires atri-mp3dec".into());
+        }
+        let (pipe, mut dec_in) = Self::spawn_native(0)?;
+        let cancel = pipe.cancel.as_ref().expect("native pipeline cancellation").clone();
+        let stream_url = url.to_string();
+        let shared = Arc::new((
+            std::sync::Mutex::new((std::collections::VecDeque::<Vec<u8>>::new(), false)),
+            std::sync::Condvar::new(),
+        ));
+        let prod_s = shared.clone();
+        let producer_cancel = cancel.clone();
+        thread::spawn(move || {
+            let range_hdr = format!("bytes={byte_offset}-");
+            let headers = [("Range", range_hdr.as_str())];
+            let cancelled = || producer_cancel.load(Ordering::Relaxed);
+            let _ = crate::https::request_stream(
+                &stream_url,
+                None,
+                &headers,
+                None,
+                45,
+                64 * 1024 * 1024,
+                Some(&cancelled),
+                |chunk| {
+                    if cancelled() {
+                        return Err("Range seek cancelled".into());
+                    }
+                    let (lock, cv) = &*prod_s;
+                    lock.lock().unwrap().0.push_back(chunk.to_vec());
+                    cv.notify_one();
+                    Ok(())
+                },
+            );
+            let (lock, cv) = &*prod_s;
+            lock.lock().unwrap().1 = true;
+            cv.notify_one();
+        });
+        thread::spawn(move || {
+            let (lock, cv) = &*shared;
+            loop {
+                let next = {
+                    let mut queue = lock.lock().unwrap();
+                    while queue.0.is_empty() && !queue.1 {
+                        queue = cv.wait(queue).unwrap();
+                    }
+                    queue.0.pop_front()
+                };
+                let Some(bytes) = next else { break };
+                if dec_in.write_all(&bytes).is_err() {
+                    cancel.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+        });
+        Ok(pipe)
+    }
+
     fn spawn_inner(track_id: &str, url: &str) -> Result<Self, String> {
         if bin_exists("ffmpeg") {
             let mut dec = Command::new("ffmpeg")
@@ -2191,6 +2261,8 @@ struct PlayerState {
     queue: Vec<TrackInfo>,
     seen_track_ids: Vec<String>,
     wave_refill_inflight: bool,
+    ynison_managed: bool,
+    current_stream_url: Option<(String, String)>,
     wave_warm_cache: Arc<std::sync::Mutex<Option<(std::time::Instant, String, Vec<TrackInfo>)>>>,
     index: usize,
     pipeline: Option<ActivePipeline>,
@@ -2214,6 +2286,8 @@ impl PlayerState {
             queue: Vec::new(),
             seen_track_ids: Vec::new(),
             wave_refill_inflight: false,
+            ynison_managed: false,
+            current_stream_url: None,
             wave_warm_cache: Arc::new(std::sync::Mutex::new(None)),
             index: 0,
             pipeline: None,
@@ -2256,6 +2330,11 @@ impl PlayerState {
 
     fn maybe_refill_wave(&mut self, force: bool, auto_play: bool) {
         if !(self.mode == "wave" || self.mode == "station") {
+            return;
+        }
+        // When Ynison (phone YM app) owns the RADIO queue, do not inject mismatched local rotor
+        // tracks mid-queue; only refill if playback naturally reaches the tail (force == true).
+        if self.ynison_managed && !force {
             return;
         }
         if self.wave_refill_inflight && !force {
@@ -2469,6 +2548,7 @@ impl PlayerState {
             }
         });
         if let Some(url) = cached_url {
+            self.current_stream_url = Some((cache_key.clone(), url.clone()));
             let res = ActivePipeline::spawn_with_cache(&cache_key, &url);
             self.finish_starting_pipeline(&track, &auth, res);
             return;
@@ -2512,6 +2592,7 @@ impl PlayerState {
     }
 
     fn load_mode(&mut self, mode: &str, query: Option<&str>) {
+        self.ynison_managed = false;
         let gen = self.bump_gen();
         self.pending_play_at = None;
         if let Some(p) = self.pipeline.take() {
@@ -2661,7 +2742,10 @@ impl PlayerState {
                     return;
                 }
                 let cache_key = quality.cache_key(&track.id);
-                let pipe_res = res.and_then(|url| ActivePipeline::spawn_with_cache(&cache_key, &url));
+                let pipe_res = res.and_then(|url| {
+                    self.current_stream_url = Some((cache_key.clone(), url.clone()));
+                    ActivePipeline::spawn_with_cache(&cache_key, &url)
+                });
                 self.finish_starting_pipeline(&track, &auth, pipe_res);
             }
             DaemonEvent::SeekCacheReady { gen, track_id, result } => {
@@ -2922,6 +3006,41 @@ impl PlayerState {
             }
             Ok(false) => {}
         }
+        // Quasar-style HTTP Range streaming seek when track isn't cached in RAM yet (or >18MB):
+        let cache_key_now = self.playing_quality.cache_key(&track_id);
+        if let Some((_, stream_url)) = self
+            .current_stream_url
+            .as_ref()
+            .filter(|(k, _)| k == &cache_key_now)
+            .cloned()
+        {
+            let est_offset = ((target.max(0) as u64) * (self.playing_quality.approx_bitrate_kbps() as u64) / 8) as usize;
+            let paused = self.pipeline.as_ref().map_or(self.status.state == "paused", |p| p.paused);
+            self.bump_gen();
+            self.pending_play_at = None;
+            if let Some(pipe) = self.pipeline.take() {
+                pipe.stop();
+            }
+            match ActivePipeline::spawn_range_stream(&stream_url, est_offset) {
+                Ok(mut pipe) => {
+                    if paused {
+                        pipe.set_paused(true);
+                    }
+                    self.pipeline = Some(pipe);
+                    self.status.position_ms = target;
+                    self.status.started_ts = 0;
+                    self.status.state = if paused { "paused" } else { "loading" }.into();
+                    self.status.error = None;
+                    self.status.seek_state = "applied".into();
+                    write_status(&mut self.status);
+                    println!("[ymusic] Applied Quasar HTTP Range seek to {target} ms (offset={est_offset})");
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("[ymusic] Range seek fallback to cache download: {e}");
+                }
+            }
+        }
         write_status(&mut self.status);
         let gen = self.load_gen.load(Ordering::SeqCst);
         if let Some(pending) = self.pending_seek.as_mut() {
@@ -3113,6 +3232,7 @@ impl PlayerState {
             } else {
                 "ynison".into()
             };
+            self.ynison_managed = true;
             // Fast path: same queue already loaded -> jump immediately without network fetch!
             let same_queue = self.queue.len() == target_ids.len()
                 && self.queue.iter().zip(target_ids.iter()).all(|(t, id)| t.id == *id);
