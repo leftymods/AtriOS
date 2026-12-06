@@ -9,6 +9,7 @@ case "$1" in
   start)
 	printf "Starting network: "
 	ip link set lo up 2>/dev/null || true
+	iw phy0 set antenna 2 3 2>/dev/null || true
 	/usr/lib/atrios/rotaryd ifup wlan0 2>/dev/null || ip link set wlan0 up 2>/dev/null || true
 	if [ -f /etc/wpa_supplicant.conf ] && command -v wpa_supplicant >/dev/null 2>&1; then
 		if ! pgrep -x wpa_supplicant >/dev/null 2>&1; then
