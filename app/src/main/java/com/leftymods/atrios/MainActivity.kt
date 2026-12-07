@@ -190,6 +190,7 @@ private fun AtriPluginSetting(
     plugin: AtriPluginInfo,
     setting: PluginSettingInfo,
     enabled: Boolean,
+    accentColor: Color,
     onChange: (String) -> Unit
 ) {
     val stored = plugin.settings[setting.key]
@@ -203,9 +204,14 @@ private fun AtriPluginSetting(
             ) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(setting.label, color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    if (setting.description.isNotBlank()) Text(setting.description, color = TypeUI.TextSecondary, fontSize = 13.sp)
+                    if (setting.description.isNotBlank()) Text(setting.description, color = TypeUI.TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
                 }
-                AtriSwitch(checked = effective == "true", onCheckedChange = { onChange(it.toString()) }, enabled = enabled)
+                AtriSwitch(
+                    checked = effective == "true",
+                    onCheckedChange = { onChange(it.toString()) },
+                    enabled = enabled,
+                    accentColor = accentColor
+                )
             }
         }
         "integer" -> {
@@ -214,36 +220,103 @@ private fun AtriPluginSetting(
             var sliderValue by remember(plugin.id, setting.key, effective) {
                 mutableStateOf((effective.toFloatOrNull() ?: min).coerceIn(min, max))
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(setting.label, color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(sliderValue.toInt().toString(), color = TypeUI.TextSecondary, fontSize = 13.sp)
+            val unitSuffix = if (setting.key.contains("threshold") || setting.label.contains("%")) "%" else ""
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(setting.label, color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Surface(
+                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                        color = accentColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "${sliderValue.toInt()}$unitSuffix",
+                            color = accentColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
                 }
-                if (setting.description.isNotBlank()) Text(setting.description, color = TypeUI.TextSecondary, fontSize = 13.sp)
+                if (setting.description.isNotBlank()) Text(setting.description, color = TypeUI.TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
                 Slider(
                     value = sliderValue,
                     onValueChange = { sliderValue = it },
                     onValueChangeFinished = { onChange(sliderValue.toInt().toString()) },
                     valueRange = min..max,
-                    enabled = enabled
+                    enabled = enabled,
+                    colors = SliderDefaults.colors(
+                        thumbColor = accentColor,
+                        activeTrackColor = accentColor,
+                        inactiveTrackColor = TypeUI.SwitchTrackOff
+                    )
                 )
             }
         }
         "choice" -> {
             var expanded by remember(plugin.id, setting.key) { mutableStateOf(false) }
             val selected = setting.choices.firstOrNull { it.value == effective }?.label ?: effective
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(setting.label, color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                if (setting.description.isNotBlank()) Text(setting.description, color = TypeUI.TextSecondary, fontSize = 13.sp)
-                Box {
-                    OutlinedButton(onClick = { expanded = true }, enabled = enabled) {
-                        Text(selected)
-                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+                if (setting.description.isNotBlank()) Text(setting.description, color = TypeUI.TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        onClick = { if (enabled) expanded = true },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(14.dp),
+                        color = TypeUI.SurfaceElevated.copy(alpha = if (enabled) 0.55f else 0.25f),
+                        border = BorderStroke(1.dp, TypeUI.Hairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = selected,
+                                color = if (enabled) TypeUI.TextPrimary else TypeUI.TextSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = TypeUI.TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         setting.choices.forEach { choice ->
+                            val isSelected = choice.value == effective
                             DropdownMenuItem(
-                                text = { Text(choice.label) },
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            choice.label,
+                                            color = if (isSelected) accentColor else TypeUI.TextPrimary,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = accentColor,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                },
                                 onClick = { expanded = false; onChange(choice.value) }
                             )
                         }
@@ -2296,26 +2369,84 @@ fun AtriOSApp(
                                                                         }
                                                                     }
                                                                     else -> atriPlugins.forEach { plugin ->
+                                                                        var expanded by remember(plugin.id) {
+                                                                            mutableStateOf(plugin.id == "atri-listener" || plugin.lastError.isNotEmpty())
+                                                                        }
+                                                                        val moduleIcon = when {
+                                                                            plugin.id.contains("listener") || plugin.capabilities.contains("wake_word") -> Icons.Rounded.Mic
+                                                                            plugin.id.contains("persona") || plugin.capabilities.contains("persona") -> Icons.Rounded.AutoAwesome
+                                                                            plugin.id.contains("router") || plugin.capabilities.contains("intent") -> Icons.Rounded.Hub
+                                                                            plugin.id.contains("tts") || plugin.capabilities.contains("tts") -> Icons.Rounded.RecordVoiceOver
+                                                                            else -> Icons.Rounded.Extension
+                                                                        }
+                                                                        val isHealthy = plugin.enabled && plugin.running && plugin.ready && plugin.lastError.isEmpty()
+                                                                        val statusPillText = when {
+                                                                            !plugin.enabled -> "Отключён"
+                                                                            plugin.lastError.isNotEmpty() -> "Ошибка"
+                                                                            !plugin.running -> "Ожидает"
+                                                                            !plugin.ready -> "Запуск…"
+                                                                            else -> "Работает"
+                                                                        }
+                                                                        val statusPillColor = when {
+                                                                            isHealthy -> Color(0xFF4ADE80)
+                                                                            plugin.lastError.isNotEmpty() -> TypeUI.Destructive
+                                                                            plugin.enabled -> Color(0xFFFBBF24)
+                                                                            else -> TypeUI.TextSecondary
+                                                                        }
+                                                                        val hasSettings = plugin.settingSchema.isNotEmpty()
+
                                                                         AtriSurfaceCard(
                                                                             containerColor = palette.cardBg,
                                                                             contentPadding = PaddingValues(16.dp)
                                                                         ) {
                                                                             Column(
                                                                                 Modifier.fillMaxWidth(),
-                                                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                                                verticalArrangement = Arrangement.spacedBy(10.dp)
                                                                             ) {
                                                                                 Row(
-                                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                                    modifier = Modifier
+                                                                                        .fillMaxWidth()
+                                                                                        .let { m -> if (hasSettings) m.clickable { expanded = !expanded } else m },
                                                                                     verticalAlignment = Alignment.CenterVertically,
-                                                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                                                 ) {
-                                                                                    Column(Modifier.weight(1f)) {
-                                                                                        Text(plugin.name, color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                                                                    AtriIconBadge(
+                                                                                        icon = moduleIcon,
+                                                                                        tint = if (plugin.enabled) palette.accent else TypeUI.TextSecondary,
+                                                                                        size = 40.dp,
+                                                                                        iconSize = 20.dp
+                                                                                    )
+                                                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                                                                         Text(
-                                                                                            "${plugin.id} · v${plugin.version}",
-                                                                                            color = TypeUI.TextSecondary,
-                                                                                            fontSize = 12.sp
+                                                                                            plugin.name,
+                                                                                            color = TypeUI.TextPrimary,
+                                                                                            fontWeight = FontWeight.SemiBold,
+                                                                                            fontSize = 15.sp,
+                                                                                            maxLines = 2,
+                                                                                            overflow = TextOverflow.Ellipsis
                                                                                         )
+                                                                                        Row(
+                                                                                            verticalAlignment = Alignment.CenterVertically,
+                                                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                                                        ) {
+                                                                                            Surface(
+                                                                                                shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                                                                                color = statusPillColor.copy(alpha = 0.14f)
+                                                                                            ) {
+                                                                                                Text(
+                                                                                                    text = statusPillText,
+                                                                                                    color = statusPillColor,
+                                                                                                    fontSize = 11.sp,
+                                                                                                    fontWeight = FontWeight.SemiBold,
+                                                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                                                                )
+                                                                                            }
+                                                                                            Text(
+                                                                                                text = "v${plugin.version}" + if (plugin.restarts > 0) " · ↻${plugin.restarts}" else "",
+                                                                                                color = TypeUI.TextSecondary,
+                                                                                                fontSize = 11.sp
+                                                                                            )
+                                                                                        }
                                                                                     }
                                                                                     AtriSwitch(
                                                                                         checked = plugin.enabled,
@@ -2324,54 +2455,63 @@ fun AtriOSApp(
                                                                                         accentColor = palette.accent
                                                                                     )
                                                                                 }
-                                                                                if (plugin.capabilities.isNotEmpty()) {
-                                                                                    Text(
-                                                                                        plugin.capabilities.joinToString(" · ") { cap ->
-                                                                                            when (cap) {
-                                                                                                "wake_word" -> "Активация"
-                                                                                                "audio.capture" -> "Микрофон"
-                                                                                                "audio.playback" -> "Звук"
-                                                                                                "vad" -> "VAD"
-                                                                                                "stt" -> "Распознавание речи"
-                                                                                                "tts" -> "Синтез речи"
-                                                                                                "intent" -> "Намерения"
-                                                                                                "persona" -> "ИИ-персона"
-                                                                                                "transformer" -> "Обработка текста"
-                                                                                                "word_correction" -> "Коррекция слов"
-                                                                                                else -> cap
-                                                                                            }
-                                                                                        },
-                                                                                        color = palette.accent,
-                                                                                        fontSize = 12.sp,
-                                                                                        fontWeight = FontWeight.Medium
-                                                                                    )
-                                                                                }
-                                                                                val runtimeText = when {
-                                                                                    !plugin.enabled -> "Отключён"
-                                                                                    plugin.lastError.isNotEmpty() -> "Не готов"
-                                                                                    !plugin.running -> "Ожидает запуска"
-                                                                                    !plugin.ready -> "Запускается"
-                                                                                    else -> "Работает" + if (plugin.restarts > 0) " · перезапусков: ${plugin.restarts}" else ""
-                                                                                }
-                                                                                Text(
-                                                                                    runtimeText,
-                                                                                    color = if (plugin.running && plugin.ready && plugin.lastError.isEmpty()) Color(0xFF4ADE80) else TypeUI.TextSecondary,
-                                                                                    fontSize = 12.sp
-                                                                                )
+
                                                                                 if (plugin.lastError.isNotEmpty()) {
-                                                                                    Text(
-                                                                                        "Ошибка: ${plugin.lastError}",
-                                                                                        color = TypeUI.Destructive,
-                                                                                        fontSize = 12.sp
-                                                                                    )
+                                                                                    Surface(
+                                                                                        shape = RoundedCornerShape(12.dp),
+                                                                                        color = TypeUI.Destructive.copy(alpha = 0.12f),
+                                                                                        modifier = Modifier.fillMaxWidth()
+                                                                                    ) {
+                                                                                        Text(
+                                                                                            "Ошибка: ${plugin.lastError}",
+                                                                                            color = TypeUI.Destructive,
+                                                                                            fontSize = 12.sp,
+                                                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                                                                        )
+                                                                                    }
                                                                                 }
-                                                                                plugin.settingSchema.forEach { setting ->
-                                                                                    AtriPluginSetting(
-                                                                                        plugin = plugin,
-                                                                                        setting = setting,
-                                                                                        enabled = plugin.enabled,
-                                                                                        onChange = { value -> client.setAtriPluginSetting(plugin.id, setting.key, value) }
-                                                                                    )
+
+                                                                                if (hasSettings) {
+                                                                                    Row(
+                                                                                        modifier = Modifier
+                                                                                            .fillMaxWidth()
+                                                                                            .clip(RoundedCornerShape(10.dp))
+                                                                                            .clickable { expanded = !expanded }
+                                                                                            .padding(vertical = 4.dp),
+                                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                                                    ) {
+                                                                                        Text(
+                                                                                            text = if (expanded) "Скрыть настройки" else "Настройки модуля (${plugin.settingSchema.size})",
+                                                                                            color = palette.accent,
+                                                                                            fontSize = 13.sp,
+                                                                                            fontWeight = FontWeight.Medium
+                                                                                        )
+                                                                                        Icon(
+                                                                                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                                                            contentDescription = null,
+                                                                                            tint = palette.accent,
+                                                                                            modifier = Modifier.size(18.dp)
+                                                                                        )
+                                                                                    }
+
+                                                                                    AnimatedVisibility(visible = expanded) {
+                                                                                        Column(
+                                                                                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                                                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                                                        ) {
+                                                                                            HorizontalDivider(color = TypeUI.Hairline)
+                                                                                            plugin.settingSchema.forEach { setting ->
+                                                                                                AtriPluginSetting(
+                                                                                                    plugin = plugin,
+                                                                                                    setting = setting,
+                                                                                                    enabled = plugin.enabled,
+                                                                                                    accentColor = palette.accent,
+                                                                                                    onChange = { value -> client.setAtriPluginSetting(plugin.id, setting.key, value) }
+                                                                                                )
+                                                                                            }
+                                                                                        }
+                                                                                    }
                                                                                 }
                                                                             }
                                                                         }

@@ -64,7 +64,12 @@ fun FirmwareOtaCard(
     val otaStatusText = when {
         !ota.error.isNullOrBlank() -> "Ошибка: ${ota.error}"
         ota.state == "checking" || localCheckingOta -> "Проверка обновлений..."
-        ota.state == "downloading" -> "Загрузка прошивки: ${ota.progress}%"
+        ota.state == "downloading" -> {
+            val mb = if (ota.downloadedBytes > 0L && ota.assetSize > 0L) {
+                " (${formatMb(ota.downloadedBytes)} / ${formatMb(ota.assetSize)})"
+            } else ""
+            "Загрузка прошивки: ${ota.progress}%$mb"
+        }
         ota.state == "verifying" -> "Проверка целостности..."
         ota.state == "installing" -> "Установка прошивки: ${ota.progress}%"
         ota.state == "rolling_back" -> "Откат прошивки..."
@@ -108,10 +113,32 @@ fun FirmwareOtaCard(
                     )
                     Text(
                         text = "Текущая версия v$displayFw",
-                        color = palette.accent,
+                        color = TypeUI.TextSecondary,
                         fontWeight = FontWeight.Medium,
                         fontSize = 13.sp
                     )
+                }
+                val (badgeText, badgeColor) = when {
+                    !ota.error.isNullOrBlank() -> "Ошибка" to TypeUI.Destructive
+                    ota.isBusy && ota.state != "checking" -> "${ota.progress}%" to palette.accent
+                    ota.rebootRequired -> "Ребут" to androidx.compose.ui.graphics.Color(0xFFFBBF24)
+                    ota.updateAvailable && !ota.latestVersion.isNullOrBlank() -> "v${ota.latestVersion}" to palette.accent
+                    ota.state == "up_to_date" || ota.state == "installed" -> "Актуально" to androidx.compose.ui.graphics.Color(0xFF4ADE80)
+                    else -> null to TypeUI.TextSecondary
+                }
+                if (badgeText != null) {
+                    Surface(
+                        shape = RoundedCornerShape(TypeUI.RadiusPill),
+                        color = badgeColor.copy(alpha = 0.15f)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            color = badgeColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
 
@@ -148,19 +175,29 @@ fun FirmwareOtaCard(
 
             when {
                 ota.isBusy && ota.state != "checking" -> {
-                    LinearProgressIndicator(
-                        progress = { (ota.progress / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(TypeUI.RadiusPill)),
-                        color = palette.accent,
-                        trackColor = TypeUI.SwitchTrackOff
-                    )
+                    val barMod = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(TypeUI.RadiusPill))
+                    if (ota.progress <= 0 || ota.state == "verifying" || ota.state == "rolling_back") {
+                        LinearProgressIndicator(
+                            modifier = barMod,
+                            color = palette.accent,
+                            trackColor = TypeUI.SwitchTrackOff
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { (ota.progress / 100f).coerceIn(0f, 1f) },
+                            modifier = barMod,
+                            color = palette.accent,
+                            trackColor = TypeUI.SwitchTrackOff
+                        )
+                    }
                 }
                 ota.updateAvailable -> {
                     Button(
                         onClick = { showApplyDialog = true },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
                         shape = RoundedCornerShape(TypeUI.RadiusPill),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.accent,
@@ -175,6 +212,7 @@ fun FirmwareOtaCard(
                 ota.rebootRequired -> {
                     Button(
                         onClick = onRebootNow,
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
                         shape = RoundedCornerShape(TypeUI.RadiusPill),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.accent,
@@ -189,6 +227,7 @@ fun FirmwareOtaCard(
                 else -> {
                     FilledTonalButton(
                         enabled = !isCheckingOtaNow && !ota.isBusy,
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
                         onClick = {
                             if (!localCheckingOta && !ota.isBusy) {
                                 localCheckingOta = true
@@ -568,6 +607,7 @@ fun UnifiedUpdatesCard(
                 ota.rebootRequired -> {
                     Button(
                         onClick = onRebootNow,
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
                         shape = RoundedCornerShape(TypeUI.RadiusPill),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.accent,
@@ -582,6 +622,7 @@ fun UnifiedUpdatesCard(
                 else -> {
                     FilledTonalButton(
                         enabled = !isCheckingOtaNow && !ota.isBusy,
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
                         onClick = {
                             if (!localCheckingOta && !ota.isBusy) {
                                 localCheckingOta = true
