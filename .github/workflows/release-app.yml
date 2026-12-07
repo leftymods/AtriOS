@@ -27,7 +27,23 @@ jobs:
         with:
           gradle-version: '8.11'
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          VER="${TAG#app-v}"
+          [ -n "$VER" ] || VER="2.9.2"
+          VC=$(python3 -c '
+import re, sys
+m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(?:beta|rc)\.(\d+))?", sys.argv[1])
+if m:
+    maj, min_, pat = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    beta = int(m.group(4)) if m.group(4) else 99
+    print(maj * 1000000 + min_ * 10000 + pat * 100 + beta)
+else:
+    print(2090299)
+' "$VER")
+          echo "Building APK versionName=$VER versionCode=$VC"
+          gradle assembleDebug -PappVersionName="$VER" -PappVersionCode="$VC" --no-daemon
       - name: Cross-compile aarch64 atrios-runtime
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
@@ -59,5 +75,5 @@ jobs:
           case "$TAG" in *-beta*|*-rc*) PRE_FLAG="--prerelease" ;; esac
           gh release create "$TAG" "$APK_OUT" atrios-runtime-aarch64 atri-mp3dec-aarch64 $PRE_FLAG \
             --title "AtriOS Control v${VER}" \
-            --notes "AtriOS Control v${VER}: continuous Yandex Music sync, instant seek confirmation, persistent ALSA MP3 daemon, and accurate Range seek." \
+            --notes "AtriOS Control v${VER}: unified Atri modules UI, openWakeWord threshold control, polished OTA card, and improved AtriOS ID login." \
             || gh release upload "$TAG" "$APK_OUT" atrios-runtime-aarch64 atri-mp3dec-aarch64 --clobber

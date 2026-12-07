@@ -311,7 +311,14 @@ class AtriAccountClient(
         val enc = URLEncoder.encode(u, "UTF-8")
         val (sCode, sRes) = httpJson("GET", "/salt?username=$enc")
         if (sCode != 200 || !sRes.optBoolean("ok", false)) {
-            throw IllegalStateException(sRes.optString("error", "salt_failed_$sCode"))
+            val rawErr = sRes.optString("error", "salt_failed_$sCode")
+            val msg = when {
+                sCode == 404 || rawErr.contains("not_found", true) -> "Аккаунт «$u» не найден. Нажмите «Регистрация»."
+                sCode == 401 -> "Сервер отклонил запрос (HTTP 401). Попробуйте позже."
+                else -> "Не удалось связаться с сервером ($rawErr)"
+            }
+            DebugLogStore.log("ERR", "ACCOUNT", "Salt failed ($sCode): $rawErr")
+            throw IllegalStateException(msg)
         }
         val saltHex = sRes.getString("kdf_salt")
         val iter = sRes.optInt("kdf_iter", 210_000)
@@ -322,11 +329,26 @@ class AtriAccountClient(
         }
         val (code, res) = httpJson("POST", "/login", req)
         if (code != 200 || !res.optBoolean("ok", false)) {
-            throw IllegalStateException(res.optString("error", "login_failed_$code"))
+            val rawErr = res.optString("error", "login_failed_$code")
+            val msg = when {
+                code == 401 || rawErr.contains("invalid", true) || rawErr.contains("unauthorized", true) ->
+                    "Неверный логин или мастер-пароль (проверьте раскладку и пробелы)"
+                code == 404 || rawErr.contains("not_found", true) ->
+                    "Аккаунт «$u» не найден. Нажмите «Регистрация»."
+                code == 429 -> "Слишком много попыток входа. Подождите минуту."
+                else -> "Ошибка входа ($code: $rawErr)"
+            }
+            DebugLogStore.log("ERR", "ACCOUNT", "Login failed ($code): $rawErr")
+            throw IllegalStateException(msg)
         }
         val sessionTok = res.getString("session_token")
         val ver = res.optInt("vault_version", 1)
-        val vault = decryptVault(res.optString("vault_blob", ""), vaultKey)
+        val vault = try {
+            decryptVault(res.optString("vault_blob", ""), vaultKey)
+        } catch (e: Exception) {
+            DebugLogStore.log("ERR", "ACCOUNT", "Vault decrypt failed: ${e.javaClass.simpleName}")
+            throw IllegalStateException("Не удалось расшифровать хранилище — проверьте мастер-пароль")
+        }
         val devs = parseDevices(res.optJSONArray("devices"))
         saveLocalSession(u, sessionTok, vaultKey, ver, vault)
         DebugLogStore.log("OK", "ACCOUNT", "Signed in (vault v$ver, ${devs.size} devices)")

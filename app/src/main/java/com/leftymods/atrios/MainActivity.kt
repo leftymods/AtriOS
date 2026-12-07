@@ -1442,7 +1442,7 @@ fun AtriOSApp(
                                                 withContext(Dispatchers.IO) { accountClient.bindDevice(currentDeviceId, currentSpeakerName) }
                                                     .onSuccess { devs -> accountState = accountState.copy(devices = devs) }
                                             }
-                                        }.onFailure { accountError = it.message }
+                                        }.onFailure { accountError = it.message?.takeIf { m -> m.isNotBlank() } ?: "Ошибка: ${it.javaClass.simpleName}" }
                                         accountBusy = false
                                     }
                                 },
@@ -1464,7 +1464,7 @@ fun AtriOSApp(
                                                 client.setDirectYMusicAuth(tok)
                                                 client.ymusicLogin(tok)
                                             }
-                                        }.onFailure { accountError = it.message }
+                                        }.onFailure { accountError = it.message?.takeIf { m -> m.isNotBlank() } ?: "Ошибка: ${it.javaClass.simpleName}" }
                                         accountBusy = false
                                     }
                                 },
@@ -1480,7 +1480,7 @@ fun AtriOSApp(
                                                 client.setDirectYMusicAuth(tok)
                                                 client.ymusicLogin(tok)
                                             }
-                                        }.onFailure { accountError = it.message }
+                                        }.onFailure { accountError = it.message?.takeIf { m -> m.isNotBlank() } ?: "Ошибка: ${it.javaClass.simpleName}" }
                                         accountBusy = false
                                     }
                                 },
@@ -1499,7 +1499,7 @@ fun AtriOSApp(
                                         scope.launch {
                                             withContext(Dispatchers.IO) { accountClient.bindDevice(currentDeviceId, currentSpeakerName) }
                                                 .onSuccess { devs -> accountState = accountState.copy(devices = devs) }
-                                                .onFailure { accountError = it.message }
+                                                .onFailure { accountError = it.message?.takeIf { m -> m.isNotBlank() } ?: "Ошибка: ${it.javaClass.simpleName}" }
                                             accountBusy = false
                                         }
                                     }
@@ -1509,7 +1509,7 @@ fun AtriOSApp(
                                     scope.launch {
                                         withContext(Dispatchers.IO) { accountClient.unbindDevice(did) }
                                             .onSuccess { devs -> accountState = accountState.copy(devices = devs) }
-                                            .onFailure { accountError = it.message }
+                                            .onFailure { accountError = it.message?.takeIf { m -> m.isNotBlank() } ?: "Ошибка: ${it.javaClass.simpleName}" }
                                         accountBusy = false
                                     }
                                 },

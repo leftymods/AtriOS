@@ -12,8 +12,8 @@ android {
         applicationId = "com.leftymods.atrios"
         minSdk = 26
         targetSdk = 34
-        versionCode = 77
-        versionName = "2.8.0-beta.20"
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 20902
+        versionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "2.9.2"
     }
 
     signingConfigs {

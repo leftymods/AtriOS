@@ -31,7 +31,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -162,14 +165,35 @@ fun IntegrationsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    var showPassword by remember { mutableStateOf(false) }
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("Мастер-пароль") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false
+                        ),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showPassword) "Скрыть пароль" else "Показать пароль",
+                                    tint = TypeUI.TextSecondary
+                                )
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().focusRequester(passwordFocusRequester)
                     )
+                    if (username.isNotEmpty() && (username.trim().length < 3 || password.length < 6)) {
+                        Text(
+                            "Логин — от 3 символов, мастер-пароль — от 6 символов",
+                            color = TypeUI.TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
                     if (!accountError.isNullOrBlank()) {
                         Text(accountError, color = TypeUI.Destructive, fontSize = 12.sp)
                     }
