@@ -1071,6 +1071,24 @@ fun AtriOSApp(
         }
     }
 
+    // Automatically restore relayConfig from encrypted AtriOS Vault on startup after reinstall
+    LaunchedEffect(accountState.loggedIn, accountState.vault.relayDeviceId, accountState.vault.relayToken) {
+        val v = accountState.vault
+        if (accountState.loggedIn && relayConfig.deviceId.isBlank() && v.relayDeviceId.isNotBlank() && v.relayToken.isNotBlank()) {
+            val restored = RelayConfig(
+                gatewayUrl = v.relayUrl.ifBlank { "https://ai.leftymods.tech" },
+                deviceId = v.relayDeviceId,
+                token = v.relayToken
+            )
+            relayConfig = restored
+            storage.saveRelayConfig(restored)
+            if (!connected && !client.isRelayActive()) {
+                autoConnectState = "trying"
+                client.connectRelay(restored.gatewayUrl, restored.deviceId, restored.token)
+            }
+        }
+    }
+
     // Automatically persist relayConfig into encrypted AtriOS Vault whenever logged in and configured
     LaunchedEffect(accountState.loggedIn, relayConfig.deviceId, relayConfig.token, relayConfig.gatewayUrl) {
         if (accountState.loggedIn && relayConfig.deviceId.isNotBlank() && relayConfig.token.isNotBlank()) {
@@ -1458,7 +1476,21 @@ fun AtriOSApp(
                                                 relayConfig = storage.loadRelayConfig()
                                             }
                                             accountState = st
-                                            val tok = st.vault.yandexMusicToken
+                                            val v = st.vault
+                                            if (v.relayDeviceId.isNotBlank() && v.relayToken.isNotBlank()) {
+                                                val restored = RelayConfig(
+                                                    gatewayUrl = v.relayUrl.ifBlank { "https://ai.leftymods.tech" },
+                                                    deviceId = v.relayDeviceId,
+                                                    token = v.relayToken
+                                                )
+                                                relayConfig = restored
+                                                storage.saveRelayConfig(restored)
+                                                if (!connected && !client.isRelayActive()) {
+                                                    autoConnectState = "trying"
+                                                    client.connectRelay(restored.gatewayUrl, restored.deviceId, restored.token)
+                                                }
+                                            }
+                                            val tok = v.yandexMusicToken
                                             if (tok.isNotBlank() && !status.ymusic.loggedIn) {
                                                 storage.saveYMusicToken(tok)
                                                 client.setDirectYMusicAuth(tok)
@@ -1474,7 +1506,21 @@ fun AtriOSApp(
                                         val res = withContext(Dispatchers.IO) { accountClient.syncVault() }
                                         res.onSuccess { st ->
                                             accountState = st
-                                            val tok = st.vault.yandexMusicToken
+                                            val v = st.vault
+                                            if (v.relayDeviceId.isNotBlank() && v.relayToken.isNotBlank()) {
+                                                val restored = RelayConfig(
+                                                    gatewayUrl = v.relayUrl.ifBlank { "https://ai.leftymods.tech" },
+                                                    deviceId = v.relayDeviceId,
+                                                    token = v.relayToken
+                                                )
+                                                relayConfig = restored
+                                                storage.saveRelayConfig(restored)
+                                                if (!connected && !client.isRelayActive()) {
+                                                    autoConnectState = "trying"
+                                                    client.connectRelay(restored.gatewayUrl, restored.deviceId, restored.token)
+                                                }
+                                            }
+                                            val tok = v.yandexMusicToken
                                             if (tok.isNotBlank() && !status.ymusic.loggedIn) {
                                                 storage.saveYMusicToken(tok)
                                                 client.setDirectYMusicAuth(tok)
