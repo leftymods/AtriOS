@@ -101,7 +101,7 @@
     {
       "key": "speed",
       "label": "Скорость локального голоса",
-      "description": "Скорость резервного голоса espeak-ng.",
+      "description": "Скорость локального голоса (Piper Irina и резервный espeak-ng).",
       "kind": "integer",
       "default": 155,
       "min": 100,

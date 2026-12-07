@@ -14,7 +14,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 const CONFIG_FILE: &str = "/var/lib/atrios/ai.json";
-const PLUGIN_SETTINGS_FILE: &str = "/var/lib/atrios/ovos/plugin-settings.json";
+const PLUGIN_SETTINGS_FILE: &str = "/var/lib/atrios/atri/plugin-settings.json";
+const LEGACY_PLUGIN_SETTINGS_FILE: &str = "/var/lib/atrios/ovos/plugin-settings.json";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_AUDIO_BYTES: usize = 8 * 1024 * 1024;
@@ -113,11 +114,11 @@ impl AiClient {
             .and_then(|root| root.get("plugins").cloned())
             .unwrap_or_else(|| obj(vec![]));
         let persona = all_plugins
-            .get("ovos-persona")
+            .get("atri-persona").or_else(|| all_plugins.get("ovos-persona"))
             .cloned()
             .unwrap_or_else(|| obj(vec![]));
         let tts = all_plugins
-            .get("ovos-tts-audio")
+            .get("atri-tts").or_else(|| all_plugins.get("ovos-tts-audio"))
             .cloned()
             .unwrap_or_else(|| obj(vec![]));
 
@@ -317,7 +318,7 @@ impl AiClient {
         cancel: &dyn Fn() -> bool,
     ) -> Result<(String, String), String> {
         let context = obj(vec![
-            ("source", Json::Str("ovos-persona".into())),
+            ("source", Json::Str("atri-persona".into())),
             ("device", obj(vec![("model", Json::Str("YNDX-0053 MAX".into()))])),
         ]);
         let payload = obj(vec![
