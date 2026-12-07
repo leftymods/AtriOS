@@ -659,9 +659,9 @@ async fn supervise_plugin(
         let mut command = Command::new(&plugin.binary);
         command.env_clear()
             .env("ATRI_PLUGIN_ID", &plugin.manifest.id)
-            .env("OVOS_BUS_HOST", BUS_HOST)
-            .env("OVOS_BUS_PORT", BUS_PORT.to_string())
-            .env("OVOS_BUS_ROUTE", "/core")
+            .env("ATRI_BUS_HOST", BUS_HOST)
+            .env("ATRI_BUS_PORT", BUS_PORT.to_string())
+            .env("ATRI_BUS_ROUTE", "/core")
             .env("OVOS_PLUGIN_CAPABILITIES", plugin.manifest.capabilities.join(","))
             .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
             .current_dir("/")

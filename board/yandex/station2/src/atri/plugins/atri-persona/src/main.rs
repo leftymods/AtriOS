@@ -111,7 +111,7 @@ fn start_timer(secs: u64, tx: BusSender) {
                 "lang": "ru-ru",
                 "whisper": false,
                 "emotion": "happy",
-                "source": "ovos-persona-timer",
+                "source": "atri-persona-timer",
             }),
         ));
     });

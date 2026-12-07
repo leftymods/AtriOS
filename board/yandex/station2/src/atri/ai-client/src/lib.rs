@@ -15,7 +15,6 @@ use std::path::Path;
 
 const CONFIG_FILE: &str = "/var/lib/atrios/ai.json";
 const PLUGIN_SETTINGS_FILE: &str = "/var/lib/atrios/atri/plugin-settings.json";
-const LEGACY_PLUGIN_SETTINGS_FILE: &str = "/var/lib/atrios/ovos/plugin-settings.json";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_AUDIO_BYTES: usize = 8 * 1024 * 1024;

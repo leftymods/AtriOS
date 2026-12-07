@@ -138,15 +138,15 @@ pub fn load_plugin_settings(plugin_id: &str) -> Map<String, Value> {
 }
 
 pub fn bus_url() -> Result<String, String> {
-    let host = std::env::var("OVOS_BUS_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let host = std::env::var("ATRI_BUS_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     bus_url_from_parts(
         &host,
-        std::env::var("OVOS_BUS_PORT")
+        std::env::var("ATRI_BUS_PORT")
             .ok()
             .and_then(|value| value.parse::<u16>().ok())
             .filter(|port| *port != 0)
             .unwrap_or(8181),
-        &std::env::var("OVOS_BUS_ROUTE").unwrap_or_else(|_| "/core".into()),
+        &std::env::var("ATRI_BUS_ROUTE").unwrap_or_else(|_| "/core".into()),
     )
 }
 
@@ -197,7 +197,7 @@ fn validate_plugin_id(id: &str) -> Result<(), String> {
     {
         return Err("invalid plugin id".into());
     }
-    if let Ok(host_id) = std::env::var("OVOS_PLUGIN_ID") {
+    if let Ok(host_id) = std::env::var("ATRI_PLUGIN_ID") {
         if host_id != id {
             return Err("plugin id does not match the supervisor manifest".into());
         }
@@ -213,8 +213,22 @@ async fn connect_and_run_duplex<P: AtriPlugin>(
     let (mut socket, _) = connect_async(url)
         .await
         .map_err(|error| error.to_string())?;
+    let ready_msg = serialize_outgoing(plugin.id(), AtriMessage::plugin_status(plugin.id(), true, ""), None)?;
+    socket
+        .send(Message::Text(ready_msg.into()))
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(8));
+    heartbeat.tick().await;
     loop {
         tokio::select! {
+            _ = heartbeat.tick() => {
+                let hb = serialize_outgoing(plugin.id(), AtriMessage::plugin_status(plugin.id(), true, ""), None)?;
+                socket
+                    .send(Message::Text(hb.into()))
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
             maybe_out = out_rx.recv() => {
                 let Some(output) = maybe_out else {
                     return Ok(());
