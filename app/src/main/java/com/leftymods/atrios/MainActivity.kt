@@ -82,7 +82,7 @@ import com.leftymods.atrios.model.YMusicAlbum
 import com.leftymods.atrios.model.YMusicCollection
 import com.leftymods.atrios.model.YMusicOrb
 import com.leftymods.atrios.model.YMusicTrack
-import com.leftymods.atrios.model.OvosPluginInfo
+import com.leftymods.atrios.model.AtriPluginInfo
 import com.leftymods.atrios.model.PluginSettingInfo
 import com.leftymods.atrios.ui.MusicQualityCard
 import com.leftymods.atrios.ui.RoomCard
@@ -187,7 +187,7 @@ private enum class AppSettingsPage(val title: String, val subtitle: String, val 
 
 @Composable
 private fun AtriPluginSetting(
-    plugin: OvosPluginInfo,
+    plugin: AtriPluginInfo,
     setting: PluginSettingInfo,
     enabled: Boolean,
     onChange: (String) -> Unit
@@ -419,8 +419,8 @@ fun AtriOSApp(
     var showAddSpeakerSheet by remember { mutableStateOf(false) }
     var connectingMac by remember { mutableStateOf<String?>(null) }
     var bondedRefreshSeq by remember { mutableIntStateOf(0) }
-    var ovosPluginSupport by remember { mutableStateOf(false) }
-    var ovosPlugins by remember { mutableStateOf<List<OvosPluginInfo>>(emptyList()) }
+    var atriPluginSupport by remember { mutableStateOf(false) }
+    var atriPlugins by remember { mutableStateOf<List<AtriPluginInfo>>(emptyList()) }
     var showBigPlayer by remember { mutableStateOf(false) }
     val lastUserActionRef = remember { java.util.concurrent.atomic.AtomicLong(0L) }
     val rejectedOldTitleRef = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
@@ -616,9 +616,9 @@ fun AtriOSApp(
                 timerSound = t
                 if (list.isNotEmpty()) alertSounds = list
             },
-            onOvosPluginsUpdate = { available, plugins ->
-                ovosPluginSupport = available
-                ovosPlugins = plugins
+            onAtriPluginsUpdate = { available, plugins ->
+                atriPluginSupport = available
+                atriPlugins = plugins
             },
             onRelayInfo = { did, gw, tok ->
                 val updated = relayConfig.copy(
@@ -2084,11 +2084,11 @@ fun AtriOSApp(
                                                                 AtriSettingsRow(
                                                                     icon = Icons.Rounded.AutoAwesome,
                                                                     title = "Ассистент и плагины",
-                                                                    subtitle = if (ovosPluginSupport) "Активация и ${ovosPlugins.size} модулей" else "Слово активации и службы",
+                                                                    subtitle = if (atriPluginSupport) "Активация и ${atriPlugins.size} модулей" else "Слово активации и службы",
                                                                     accentColor = palette.accent,
                                                                     onClick = {
                                                                         speakerSettingsPage = SpeakerSettingsPage.PLUGINS
-                                                                        client.requestOvosPlugins()
+                                                                        client.requestAtriPlugins()
                                                                     }
                                                                 )
                                                                 HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
@@ -2256,14 +2256,14 @@ fun AtriOSApp(
                                                     SpeakerSettingsPage.PLUGINS -> {
                                                         guardedItem {
                                                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                                val readyCount = ovosPlugins.count { it.enabled && it.running && it.ready && it.lastError.isEmpty() }
+                                                                val readyCount = atriPlugins.count { it.enabled && it.running && it.ready && it.lastError.isEmpty() }
                                                                 AtriActionBannerCard(
                                                                     icon = Icons.Rounded.Extension,
                                                                     title = "Службы Atri",
-                                                                    subtitle = if (ovosPluginSupport) "Готовы $readyCount из ${ovosPlugins.size}" else "Нет соединения с менеджером",
+                                                                    subtitle = if (atriPluginSupport) "Готовы $readyCount из ${atriPlugins.size}" else "Нет соединения с менеджером",
                                                                     accentColor = palette.accent,
                                                                     trailingIcon = Icons.Rounded.Refresh,
-                                                                    onClick = { client.requestOvosPlugins() }
+                                                                    onClick = { client.requestAtriPlugins() }
                                                                 )
                                                                 if (client.isRelayActive()) {
                                                                     AtriSurfaceCard(
@@ -2279,7 +2279,7 @@ fun AtriOSApp(
                                                                     }
                                                                 }
                                                                 when {
-                                                                    !ovosPluginSupport -> {
+                                                                    !atriPluginSupport -> {
                                                                         AtriSurfaceCard(containerColor = palette.cardBg) {
                                                                             AtriSectionTitle(
                                                                                 text = "Atri Runtime не найден",
@@ -2287,7 +2287,7 @@ fun AtriOSApp(
                                                                             )
                                                                         }
                                                                     }
-                                                                    ovosPlugins.isEmpty() -> {
+                                                                    atriPlugins.isEmpty() -> {
                                                                         AtriSurfaceCard(containerColor = palette.cardBg) {
                                                                             AtriSectionTitle(
                                                                                 text = "Плагины пока не установлены",
@@ -2295,7 +2295,7 @@ fun AtriOSApp(
                                                                             )
                                                                         }
                                                                     }
-                                                                    else -> ovosPlugins.forEach { plugin ->
+                                                                    else -> atriPlugins.forEach { plugin ->
                                                                         AtriSurfaceCard(
                                                                             containerColor = palette.cardBg,
                                                                             contentPadding = PaddingValues(16.dp)
@@ -2319,7 +2319,7 @@ fun AtriOSApp(
                                                                                     }
                                                                                     AtriSwitch(
                                                                                         checked = plugin.enabled,
-                                                                                        onCheckedChange = { client.setOvosPlugin(plugin.id, it) },
+                                                                                        onCheckedChange = { client.setAtriPlugin(plugin.id, it) },
                                                                                         enabled = true,
                                                                                         accentColor = palette.accent
                                                                                     )
@@ -2370,7 +2370,7 @@ fun AtriOSApp(
                                                                                         plugin = plugin,
                                                                                         setting = setting,
                                                                                         enabled = plugin.enabled,
-                                                                                        onChange = { value -> client.setOvosPluginSetting(plugin.id, setting.key, value) }
+                                                                                        onChange = { value -> client.setAtriPluginSetting(plugin.id, setting.key, value) }
                                                                                     )
                                                                                 }
                                                                             }

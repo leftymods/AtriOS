@@ -12,7 +12,7 @@ import com.leftymods.atrios.model.DeviceCapabilities
 import com.leftymods.atrios.model.EqStatus
 import com.leftymods.atrios.model.MusicQuality
 import com.leftymods.atrios.model.OtaStatus
-import com.leftymods.atrios.model.OvosPluginInfo
+import com.leftymods.atrios.model.AtriPluginInfo
 import com.leftymods.atrios.model.SpeakerStatus
 import com.leftymods.atrios.model.TimerItem
 import com.leftymods.atrios.model.VqeStatus
@@ -129,7 +129,7 @@ class BtControlClient(
     private val onTimersUpdate: (List<TimerItem>) -> Unit = {},
     private val onAlarmsUpdate: (List<AlarmItem>) -> Unit = {},
     private val onAlertSoundsUpdate: (String, String, List<Pair<String, String>>) -> Unit = { _, _, _ -> },
-    private val onOvosPluginsUpdate: (Boolean, List<OvosPluginInfo>) -> Unit = { _, _ -> },
+    private val onAtriPluginsUpdate: (Boolean, List<AtriPluginInfo>) -> Unit = { _, _ -> },
     private val onBtSpeakerPush: (Boolean) -> Unit = {},
     private val onRelayInfo: (String, String, String) -> Unit = { _, _, _ -> },
     private val onTermE2eeState: (Boolean, String) -> Unit = { _, _ -> },
@@ -741,7 +741,7 @@ class BtControlClient(
         val isCoalesceable = cmdName == "set_volume" || cmdName == "set_eq" || cmdName == "ota_status" || cmdName == "ymusic_status"
         val isSilentPoll = cmdName in setOf(
             "get_status", "ymusic_status", "get_timers", "get_alarms", "ota_status",
-            "get_relay_info", "ovos_plugins", "ovos_plugins_list", "get_ovos_plugins",
+            "get_relay_info", "atri_plugins", "get_atri_plugins", "ovos_plugins", "ovos_plugins_list", "get_ovos_plugins",
             "get_weather", "get_eq"
         )
         // A timeout leaves the first request's outcome unknown. Repeating these can trigger the action twice.
@@ -872,15 +872,15 @@ class BtControlClient(
 
     fun requestStatus() = sendCommand(JSONObject().put("cmd", "get_status"))
 
-    fun requestOvosPlugins() = sendCommand(JSONObject().put("cmd", "get_ovos_plugins"))
+    fun requestAtriPlugins() = sendCommand(JSONObject().put("cmd", "get_atri_plugins"))
 
-    fun setOvosPlugin(id: String, enabled: Boolean) = sendCommand(
-        JSONObject().put("cmd", "set_ovos_plugin").put("id", id).put("enabled", enabled)
+    fun setAtriPlugin(id: String, enabled: Boolean) = sendCommand(
+        JSONObject().put("cmd", "set_atri_plugin").put("id", id).put("enabled", enabled)
     )
 
-    fun setOvosPluginSetting(id: String, key: String, value: String) = sendCommand(
+    fun setAtriPluginSetting(id: String, key: String, value: String) = sendCommand(
         JSONObject()
-            .put("cmd", "set_ovos_plugin_setting")
+            .put("cmd", "set_atri_plugin_setting")
             .put("id", id)
             .put("key", key)
             .put("value", value)
@@ -1188,10 +1188,10 @@ class BtControlClient(
 
     private suspend fun handlePacket(json: JSONObject) {
         when (json.optString("type")) {
-            "ovos_plugins" -> {
+            "atri_plugins", "ovos_plugins" -> {
                 val available = json.optBoolean("available", false)
-                val plugins = OvosPluginInfo.fromJsonArray(json.optJSONArray("plugins"))
-                withContext(Dispatchers.Main) { onOvosPluginsUpdate(available, plugins) }
+                val plugins = AtriPluginInfo.fromJsonArray(json.optJSONArray("plugins"))
+                withContext(Dispatchers.Main) { onAtriPluginsUpdate(available, plugins) }
             }
             "status" -> {
                 val dev = json.optJSONObject("device") ?: JSONObject()

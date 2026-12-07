@@ -3,7 +3,7 @@ package com.leftymods.atrios.model
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class OvosPluginInfo(
+data class AtriPluginInfo(
     val id: String,
     val name: String,
     val version: String,
@@ -17,7 +17,7 @@ data class OvosPluginInfo(
     val settingSchema: List<PluginSettingInfo> = emptyList()
 ) {
     companion object {
-        fun fromJsonArray(array: JSONArray?): List<OvosPluginInfo> {
+        fun fromJsonArray(array: JSONArray?): List<AtriPluginInfo> {
             if (array == null) return emptyList()
             return buildList {
                 for (index in 0 until array.length()) {
@@ -36,7 +36,7 @@ data class OvosPluginInfo(
                             }
                         }
                     }
-                    add(OvosPluginInfo(
+                    add(AtriPluginInfo(
                         id = id,
                         name = item.optString("name", id),
                         version = item.optString("version"),
