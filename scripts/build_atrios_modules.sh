@@ -101,14 +101,14 @@ if [ "$SKIP_RUNTIME" -eq 0 ] && command -v rustc >/dev/null 2>&1; then
     echo "[modules] built atrios-runtime ($(stat -c %s "$STAGE_DIR/usr/lib/atrios/atrios-runtime") bytes)"
 fi
 
-# 4. Build the OVOS Rust MessageBus and isolated Rust plugin supervisor.
-if [ "${MOD_OVOS:-false}" = "true" ]; then
-    OVOS_ARGS=(--stage-dir "$STAGE_DIR")
-    [ "$NATIVE_BUILD" -eq 1 ] && OVOS_ARGS+=(--native)
-    [ "$BOARD" = "yndxsttion53" ] && OVOS_ARGS+=(--station-spotter)
-    bash "$PROJECT_ROOT/scripts/build_ovos_runtime.sh" "${OVOS_ARGS[@]}"
+# 4. Build the unified Atri Modular Runtime (atri-bus, atri-plugin-manager, modules, OWW).
+if [ "${MOD_ATRI:-${MOD_OVOS:-false}}" = "true" ]; then
+    ATRI_ARGS=(--stage-dir "$STAGE_DIR")
+    [ "$NATIVE_BUILD" -eq 1 ] && ATRI_ARGS+=(--native)
+    [ "$BOARD" = "yndxsttion53" ] && ATRI_ARGS+=(--station-spotter)
+    bash "$PROJECT_ROOT/scripts/build_atri_runtime.sh" "${ATRI_ARGS[@]}"
 else
-    echo "[modules] skipped OVOS Rust services (MOD_OVOS=${MOD_OVOS:-false})"
+    echo "[modules] skipped Atri Modular Runtime (MOD_ATRI=${MOD_ATRI:-${MOD_OVOS:-false}})"
 fi
 
 # 5. Prune disabled modules and write manifests

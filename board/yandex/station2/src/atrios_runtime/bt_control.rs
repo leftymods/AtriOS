@@ -680,10 +680,10 @@ fn truncate_utf8(text: &mut String, max_bytes: usize) {
     text.truncate(end);
 }
 
-const OVOS_PLUGIN_MANAGER: &str = "/usr/lib/atrios/atrios-ovos-plugin-manager";
+const ATRI_PLUGIN_MANAGER: &str = "/usr/lib/atrios/atri-plugin-manager";
 
-fn ovos_plugin_manager_ready() -> bool {
-    let path = Path::new(OVOS_PLUGIN_MANAGER);
+fn atri_plugin_manager_ready() -> bool {
+    let path = Path::new(ATRI_PLUGIN_MANAGER);
     let Ok(metadata) = fs::symlink_metadata(path) else { return false; };
     metadata.file_type().is_file()
         && metadata.uid() == 0
@@ -783,31 +783,31 @@ fn preview_alert_sound_cmd(map: &BTreeMap<String, Json>) -> Result<Json, String>
     ]))
 }
 
-fn get_ovos_plugins() -> Result<Json, String> {
-    if !ovos_plugin_manager_ready() {
+fn get_atri_plugins() -> Result<Json, String> {
+    if !atri_plugin_manager_ready() {
         return Ok(obj(vec![
-            ("type", Json::Str("ovos_plugins".into())),
+            ("type", Json::Str("atri_plugins".into())),
             ("available", Json::Bool(false)),
             ("plugins", Json::Arr(Vec::new())),
         ]));
     }
-    let output = Command::new(OVOS_PLUGIN_MANAGER)
+    let output = Command::new(ATRI_PLUGIN_MANAGER)
         .args(["--list", "--json"])
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| format!("Could not read the OVOS plugin registry: {error}"))?;
+        .map_err(|error| format!("Could not read the Atri module registry: {error}"))?;
     if !output.status.success() {
-        return Err("The OVOS plugin registry is invalid".into());
+        return Err("The Atri module registry is invalid".into());
     }
     if output.stdout.len() > 32 * 1024 {
-        return Err("The OVOS plugin list exceeds the response size limit".into());
+        return Err("The Atri module list exceeds the response size limit".into());
     }
     let text = std::str::from_utf8(&output.stdout)
-        .map_err(|_| "The OVOS plugin list is not valid UTF-8")?;
+        .map_err(|_| "The Atri module list is not valid UTF-8")?;
     Json::parse(text.trim())
 }
 
-fn set_ovos_plugin(
+fn set_atri_plugin(
     command: &BTreeMap<String, Json>,
     connection_id: Option<&str>,
 ) -> Result<Json, String> {
@@ -816,29 +816,30 @@ fn set_ovos_plugin(
     if id.is_empty() || id.len() > 64
         || !id.as_bytes()[0].is_ascii_alphanumeric()
         || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')) {
-        return Err("Invalid OVOS plugin id".into());
+        return Err("Invalid Atri module id".into());
     }
     let enabled = match command.get("enabled") {
         Some(Json::Bool(value)) => *value,
         _ => return Err("Missing plugin enabled state".into()),
     };
-    if !ovos_plugin_manager_ready() {
-        return Err("OVOS plugin support is not installed on this firmware".into());
+    if !atri_plugin_manager_ready() {
+        return Err("Atri module support is not installed on this firmware".into());
     }
+    let mapped_id = match id { "ovos-dinkum-listener" => "atri-listener", "ovos-intent-router" => "atri-router", "ovos-persona" => "atri-persona", "ovos-tts-audio" => "atri-tts", other => other };
     let action = if enabled { "--enable" } else { "--disable" };
-    let output = Command::new(OVOS_PLUGIN_MANAGER)
+    let output = Command::new(ATRI_PLUGIN_MANAGER)
         .arg(action)
-        .arg(id)
+        .arg(mapped_id)
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| format!("Could not update the OVOS plugin: {error}"))?;
+        .map_err(|error| format!("Could not update the Atri module: {error}"))?;
     if !output.status.success() {
-        return Err("The OVOS plugin could not be changed; it may not be installed".into());
+        return Err("The Atri module could not be changed; it may not be installed".into());
     }
-    get_ovos_plugins()
+    get_atri_plugins()
 }
 
-fn set_ovos_plugin_setting(
+fn set_atri_plugin_setting(
     command: &BTreeMap<String, Json>,
     connection_id: Option<&str>,
 ) -> Result<Json, String> {
@@ -853,32 +854,32 @@ fn set_ovos_plugin_setting(
             && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
     };
     if !valid_tok(id, 64) || !valid_tok(key, 64) || val.len() > 4096 {
-        return Err("Invalid OVOS plugin setting parameters".into());
+        return Err("Invalid Atri module setting parameters".into());
     }
     // Keep secret settings out of argv, where they would be visible through
     // /proc while the short-lived root manager process is running.
-    let mut child = Command::new(OVOS_PLUGIN_MANAGER)
-        .args(["--set-setting-stdin", id, key])
+    let mut child = Command::new(ATRI_PLUGIN_MANAGER)
+        .args(["--set-setting-stdin", match id { "ovos-dinkum-listener" => "atri-listener", "ovos-intent-router" => "atri-router", "ovos-persona" => "atri-persona", "ovos-tts-audio" => "atri-tts", other => other }, key])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("Could not update OVOS plugin setting: {error}"))?;
+        .map_err(|error| format!("Could not update Atri module setting: {error}"))?;
     let mut input = child.stdin.take().ok_or("Could not open plugin setting input")?;
     input.write_all(val.as_bytes())
         .map_err(|error| format!("Could not send plugin setting: {error}"))?;
     drop(input);
     let output = child.wait_with_output()
-        .map_err(|error| format!("Could not update OVOS plugin setting: {error}"))?;
+        .map_err(|error| format!("Could not update Atri module setting: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            "Could not update OVOS plugin setting".into()
+            "Could not update Atri module setting".into()
         } else {
             stderr
         });
     }
-    get_ovos_plugins()
+    get_atri_plugins()
 }
 
 fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -> Result<Json, String> {
@@ -892,12 +893,12 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
         .unwrap_or("");
     match cmd {
         "get_status" | "status" => Ok(build_status_payload()),
-        "get_ovos_plugins" => get_ovos_plugins(),
+        "get_atri_plugins" | "get_ovos_plugins" => get_atri_plugins(),
         "get_alert_sounds" => Ok(alert_sounds_payload()),
         "set_alert_sound" => set_alert_sound_cmd(map),
         "preview_alert_sound" => preview_alert_sound_cmd(map),
-        "set_ovos_plugin" => set_ovos_plugin(map, connection_id),
-        "set_ovos_plugin_setting" => set_ovos_plugin_setting(map, connection_id),
+        "set_atri_plugin" | "set_ovos_plugin" => set_atri_plugin(map, connection_id),
+        "set_atri_plugin_setting" | "set_ovos_plugin_setting" => set_atri_plugin_setting(map, connection_id),
         "get_relay_info" => {
             let cfg = crate::relay_config::load_config();
             let id_pub = crate::e2ee::ensure_station_identity_pub_b64().unwrap_or_default();

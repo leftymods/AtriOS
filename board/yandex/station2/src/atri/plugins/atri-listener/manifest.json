@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "id": "atri-listener",
+  "name": "Атри Голосовой движок (openWakeWord ONNX + VQE)",
+  "version": "0.3.0",
+  "api_version": 1,
+  "binary": "atri-listener",
+  "capabilities": [
+    "audio.capture",
+    "vad",
+    "wake_word",
+    "command_spotter",
+    "stt"
+  ],
+  "default_enabled": true,
+  "settings": [
+    {
+      "key": "wake_word",
+      "label": "Слово активации",
+      "description": "Нейросетевая модель openWakeWord ONNX «Атри» (с поддержкой шёпота) или оригинальная «Алиса».",
+      "kind": "choice",
+      "default": "атри",
+      "choices": [
+        {
+          "value": "атри",
+          "label": "Атри (openWakeWord ONNX)"
+        },
+        {
+          "value": "алиса",
+          "label": "Алиса (OEM)"
+        }
+      ]
+    },
+    {
+      "key": "oww_threshold",
+      "label": "Порог активации Атри (%)",
+      "description": "Меньше = чувствительнее (тихая речь/шёпот), больше = строже (меньше ложных). По умолчанию 50.",
+      "kind": "integer",
+      "default": 50,
+      "min": 35,
+      "max": 75
+    },
+    {
+      "key": "whisper_enabled",
+      "label": "Распознавать шёпот",
+      "description": "Повышенная чувствительность к тихой и шёпотной речи через Яндекс VQE и AGC.",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "station_command_spotter_enabled",
+      "label": "Быстрые команды без задержки",
+      "description": "Мгновенное распознавание коротких команд (громче, тише, стоп, пауза, дальше).",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "wake_diagnostic_only",
+      "label": "Режим отладки активации",
+      "description": "Только зелёное кольцо при срабатывании споттера без запуска диалога Atri.",
+      "kind": "boolean",
+      "default": false
+    }
+  ]
+}

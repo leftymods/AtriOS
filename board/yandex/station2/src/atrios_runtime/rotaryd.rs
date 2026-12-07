@@ -688,7 +688,7 @@ fn run_daemon() -> i32 {
                         };
                         write_buttons_state(false, mm);
                         if (now_unix - top_press_time) < 2.5 {
-                            // Signal OVOS assistant: summon if idle, emergency shut-up if speaking/listening
+                            // Signal Atri assistant: summon if idle, emergency shut-up if speaking/listening
                             let _ = fs::create_dir_all("/var/run/atrios");
                             let _ = fs::write("/var/run/atrios/assistant_button", b"toggle\n");
                         }

@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "messagebus",
+    "plugin-manager",
+    "plugin-sdk",
+    "ai-client",
+    "plugins/atri-listener",
+    "plugins/atri-router",
+    "plugins/atri-persona",
+    "plugins/atri-tts",
+]

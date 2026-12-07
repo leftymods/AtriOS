@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "id": "atri-persona",
+  "name": "Atri Персона (ИИ-диалог)",
+  "version": "0.3.1",
+  "api_version": 1,
+  "binary": "atri-persona",
+  "capabilities": [
+    "persona",
+    "transformer"
+  ],
+  "default_enabled": true,
+  "settings": [
+    {
+      "key": "provider",
+      "label": "Провайдер ИИ",
+      "description": "Pollinations работает бесплатно и без ключа прямо из коробки. SiliconFlow и DashScope дают бесплатные квоты Qwen3/DeepSeek.",
+      "kind": "choice",
+      "default": "pollinations",
+      "choices": [
+        {
+          "value": "pollinations",
+          "label": "Pollinations.AI (бесплатно, без ключа)"
+        },
+        {
+          "value": "siliconflow",
+          "label": "SiliconFlow (бесплатные модели Qwen3 / DeepSeek)"
+        },
+        {
+          "value": "dashscope",
+          "label": "Alibaba DashScope (Qwen3 + Qwen3-TTS)"
+        },
+        {
+          "value": "mistral",
+          "label": "Mistral AI (бесплатный тариф)"
+        },
+        {
+          "value": "deepseek",
+          "label": "DeepSeek API"
+        },
+        {
+          "value": "atri",
+          "label": "Atri AI"
+        },
+        {
+          "value": "openai_compat",
+          "label": "Свой OpenAI-совместимый API"
+        }
+      ]
+    },
+    {
+      "key": "model",
+      "label": "Модель (опционально)",
+      "description": "Пусто = лучшая модель провайдера (openai / Qwen/Qwen2.5-7B-Instruct / qwen-plus / mistral-small-latest / deepseek-chat).",
+      "kind": "text",
+      "default": "",
+      "max_length": 128
+    },
+    {
+      "key": "api_token",
+      "label": "API-ключ (для Pollinations не нужен)",
+      "description": "Нужен для SiliconFlow, DashScope, Mistral, DeepSeek или Atri AI. Хранится на колонке и скрыт.",
+      "kind": "text",
+      "default": "",
+      "secret": true,
+      "max_length": 4096
+    },
+    {
+      "key": "endpoint",
+      "label": "Свой HTTPS API (опционально)",
+      "description": "Только для режима «Свой OpenAI-совместимый API» (например, свой vLLM/Ollama).",
+      "kind": "text",
+      "default": "",
+      "max_length": 256
+    }
+  ]
+}

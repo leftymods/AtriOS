@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "atri-router",
+  "name": "Atri Маршрутизатор команд (RU)",
+  "version": "0.2.0",
+  "api_version": 1,
+  "binary": "atri-router",
+  "capabilities": [
+    "intent"
+  ],
+  "default_enabled": true
+}
