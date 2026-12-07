@@ -2384,19 +2384,6 @@ fun AtriOSApp(
                                                                     trailingIcon = Icons.Rounded.Refresh,
                                                                     onClick = { client.requestAtriPlugins() }
                                                                 )
-                                                                if (client.isRelayActive()) {
-                                                                    AtriSurfaceCard(
-                                                                        containerColor = palette.cardBg,
-                                                                        contentPadding = PaddingValues(14.dp)
-                                                                    ) {
-                                                                        Text(
-                                                                            "Список можно просматривать через интернет, а включать плагины — только при прямом подключении по Bluetooth.",
-                                                                            color = TypeUI.TextSecondary,
-                                                                            fontSize = 13.sp,
-                                                                            lineHeight = 18.sp
-                                                                        )
-                                                                    }
-                                                                }
                                                                 when {
                                                                     !atriPluginSupport -> {
                                                                         AtriSurfaceCard(containerColor = palette.cardBg) {
@@ -2810,7 +2797,7 @@ fun AtriOSApp(
                                                                                 val mode = if (vqe.sampleAgeMs != null && vqe.sampleAgeMs > 5000) {
                                                                                     "Нет свежих данных"
                                                                                 } else if (ns.active) "Активен" else ns.mode
-                                                                                InfoRow("Шумодав GTCRN", mode)
+                                                                                InfoRow("Шумодав (VQE / DSP)", mode)
                                                                                 InfoRow("Обработка", "%.1f мс в среднем · %.1f мс макс.".format(ns.averageMs, ns.peakMs))
                                                                                 InfoRow("Блоки с превышением 16 мс", "${ns.deadlineMisses} из ${ns.hops}")
                                                                             }
