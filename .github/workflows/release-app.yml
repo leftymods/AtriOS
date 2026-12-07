@@ -32,16 +32,7 @@ jobs:
         run: |
           VER="${TAG#app-v}"
           [ -n "$VER" ] || VER="2.9.2"
-          VC=$(python3 -c '
-import re, sys
-m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(?:beta|rc)\.(\d+))?", sys.argv[1])
-if m:
-    maj, min_, pat = int(m.group(1)), int(m.group(2)), int(m.group(3))
-    beta = int(m.group(4)) if m.group(4) else 99
-    print(maj * 1000000 + min_ * 10000 + pat * 100 + beta)
-else:
-    print(2090299)
-' "$VER")
+          VC=$(python3 -c 'import re,sys; m=re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(?:beta|rc)\.(\d+))?",sys.argv[1]); print(int(m[1])*1000000+int(m[2])*10000+int(m[3])*100+(int(m[4]) if m[4] else 99) if m else 2090299)' "$VER")
           echo "Building APK versionName=$VER versionCode=$VC"
           gradle assembleDebug -PappVersionName="$VER" -PappVersionCode="$VC" --no-daemon
       - name: Cross-compile aarch64 atrios-runtime
