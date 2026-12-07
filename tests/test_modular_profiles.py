@@ -34,7 +34,7 @@ def test_full_and_lite_profiles_resolve_distinct_os_flavor_and_modules():
         """
     )
     assert res_full.returncode == 0, res_full.stderr
-    assert res_full.stdout.strip().splitlines()[-1] == "full|debian|full|pbfdaf|gtcrn|true|true"
+    assert res_full.stdout.strip().splitlines()[-1] == "full|debian|full|pbfdaf|bnr|false|true"
 
     # Override profile to lite (Alpine + lite app + no PipeWire/display)
     res_lite = _run_bash(
@@ -89,11 +89,11 @@ def test_pruner_strips_disabled_modules_and_writes_manifests(tmp_path):
     assert not (stage / "etc/init.d/S50pipewire").exists()
     assert not (stage / "usr/lib/atrios/screend").exists()
     assert not (stage / "usr/lib/atrios/rotaryd").exists()
-    assert not (stage / "usr/lib/atrios/libonnxruntime.so").exists()
+    assert (stage / "usr/lib/atrios/libonnxruntime.so").exists()
     assert not (stage / "usr/share/atrios/models/gtcrn").exists()
 
-    # Enabled in lite profile -> must remain
-    assert (stage / "etc/init.d/S80atriai").exists()
+    # S80atriai is disabled in lite profile (replaced by modular stack); core services remain
+    assert not (stage / "etc/init.d/S80atriai").exists()
     assert (stage / "etc/init.d/S71atrios-bt-control").exists()
     assert (stage / "etc/init.d/S85atrios-update").exists()
     assert (stage / "usr/lib/atrios/light").exists()
@@ -135,4 +135,4 @@ def test_compile_list_and_info_show_modular_profiles():
     assert "System Profile:  full" in res_info.stdout
     assert "RootFS Distro:   debian" in res_info.stdout
     assert "AtriOS Flavor:   full" in res_info.stdout
-    assert "aec=pbfdaf, ns=gtcrn" in res_info.stdout
+    assert "aec=pbfdaf, ns=bnr" in res_info.stdout

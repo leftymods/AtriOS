@@ -1137,6 +1137,10 @@ fn install_bundle_tar(
     let mut rolled_back = false;
 
     let install_res: Result<(), String> = (|| {
+        let pkg_sz = fs::metadata(pkg_path).map(|m| m.len()).unwrap_or(0);
+        if free_bytes(Path::new("/tmp")).map_err(|e| e.to_string())? < pkg_sz.saturating_mul(2) + 16 * 1024 * 1024 {
+            return Err("ENOSPC: Insufficient temporary storage in /tmp for OTA extraction".into());
+        }
         extract_safe(pkg_path, &work)?;
         let (manifest, payloads) = verify_bundle(&work, &cfg)?;
         validate_boot_payloads(&payloads)?;
@@ -1222,18 +1226,23 @@ fn install_bundle_tar(
         if free_bytes(bparent).map_err(|e| e.to_string())? < required_bak + 16 * 1024 * 1024 {
             return Err("ENOSPC: Insufficient rollback storage".into());
         }
+        let mut total_boot_add: u64 = 0;
+        let mut total_root_add: u64 = 0;
         for (src, dst) in &plan {
-            let mut par = dst.parent();
-            while let Some(p) = par {
-                if p.exists() {
-                    let src_sz = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
-                    if free_bytes(p).map_err(|e| e.to_string())? < src_sz + 1024 * 1024 {
-                        return Err(format!("ENOSPC: Insufficient space for {}", dst.display()));
-                    }
-                    break;
-                }
-                par = p.parent();
+            let src_sz = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+            let old_sz = fs::metadata(dst).map(|m| m.len()).unwrap_or(0);
+            let delta = src_sz.saturating_sub(old_sz);
+            if dst.starts_with(BOOT_DIR) {
+                total_boot_add = total_boot_add.saturating_add(delta.max(src_sz));
+            } else {
+                total_root_add = total_root_add.saturating_add(delta);
             }
+        }
+        if has_boot && free_bytes(Path::new(BOOT_DIR)).map_err(|e| e.to_string())? < total_boot_add + 4 * 1024 * 1024 {
+            return Err("ENOSPC: Insufficient aggregate space on /boot for OTA update".into());
+        }
+        if free_bytes(Path::new(ROOT_DIR)).map_err(|e| e.to_string())? < total_root_add + 16 * 1024 * 1024 {
+            return Err("ENOSPC: Insufficient aggregate space on / for OTA update".into());
         }
 
         let ver_src = tmp_dir.join("new-version");
@@ -1286,6 +1295,10 @@ fn install_bundle_tar(
             };
             write_ota_status(&mut st, true);
             if do_reboot {
+                unsafe { sync(); }
+                // Prefer graceful init/rcK reboot so /boot (FAT32) and / unmount cleanly
+                let _ = Command::new("/sbin/reboot").status();
+                thread::sleep(Duration::from_secs(15));
                 unsafe {
                     sync();
                     reboot(RB_AUTOBOOT);

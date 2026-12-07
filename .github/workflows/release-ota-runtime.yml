@@ -211,5 +211,5 @@ jobs:
           case "$RELEASE_TAG" in *-beta*|*-rc*) PRE_FLAG="--prerelease" ;; esac
           gh release create "$RELEASE_TAG" "$OTA" "$SHA" $PRE_FLAG \
             --title "AtriOS $RELEASE_TAG" \
-            --notes "Signed runtime OTA for yndxsttion53: PBFDAF + BNR DSP, 8-microphone VQE, OVOS Rust listener with OEM wake and command spotters." \
+            --notes "Signed runtime OTA for yndxsttion53: PBFDAF + BNR DSP, 8-microphone VQE, unified Atri modular runtime (atri-bus, atri-plugin-manager, atri-{listener,router,persona,tts}) with openWakeWord ONNX + whisper support." \
             || gh release upload "$RELEASE_TAG" "$OTA" "$SHA" --clobber

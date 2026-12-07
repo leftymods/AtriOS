@@ -49,17 +49,22 @@ prune_disabled_rootfs_modules() {
         _mod_rm "$stage_dir/usr/lib/atrios/atriai"
     fi
 
-    if _mod_is_false "${MOD_OVOS:-false}"; then
+    local mod_atri_eff="${MOD_ATRI:-${MOD_OVOS:-false}}"
+    if _mod_is_false "$mod_atri_eff"; then
+        _mod_rm "$stage_dir/etc/init.d/S58atri-bus"
+        _mod_rm "$stage_dir/etc/init.d/S59atri-plugin-manager"
         _mod_rm "$stage_dir/etc/init.d/S58ovos-messagebus"
         _mod_rm "$stage_dir/etc/init.d/S59ovos-plugin-manager"
-        _mod_rm "$stage_dir/usr/lib/atrios/ovos-messagebus"
-        _mod_rm "$stage_dir/usr/lib/atrios/atrios-ovos-plugin-manager"
-        _mod_rm "$stage_dir/usr/lib/atrios/ovos"
-        _mod_rm "$stage_dir/usr/share/atrios/ovos"
-        _mod_rm "$stage_dir/usr/share/doc/atrios/ovos"
-        _mod_rm "$stage_dir/usr/share/licenses/atrios/ovos-messagebus"
+        _mod_rm "$stage_dir/usr/lib/atrios/atri-bus"
+        _mod_rm "$stage_dir/usr/lib/atrios/atri-plugin-manager"
+        _mod_rm "$stage_dir/usr/lib/atrios/atri-oww-host"
+        _mod_rm "$stage_dir/usr/lib/atrios/atri"
+        _mod_rm "$stage_dir/usr/share/atrios/atri"
+        _mod_rm "$stage_dir/usr/share/atrios/models/oww"
+        _mod_rm "$stage_dir/usr/share/doc/atrios/atri"
+        _mod_rm "$stage_dir/usr/share/licenses/atrios/atri-bus"
     fi
-    if _mod_is_false "${MOD_OVOS:-false}" || [ "${BOARD:-}" != "yndxsttion53" ]; then
+    if _mod_is_false "$mod_atri_eff" || [ "${BOARD:-}" != "yndxsttion53" ]; then
         _mod_rm "$stage_dir/usr/lib/atrios/atri-spotter-host"
         _mod_rm "$stage_dir/usr/lib/atrios/android-runtime"
         _mod_rm "$stage_dir/usr/share/atrios/models/spotter/command"
@@ -101,11 +106,13 @@ prune_disabled_rootfs_modules() {
         _mod_rm "$stage_dir/usr/lib/atrios/ota"
     fi
 
-    # Strip heavy ONNX Runtime + GTCRN neural model when board does not use gtcrn
+    # Strip GTCRN neural model when board does not use gtcrn; keep libonnxruntime.so if Atri OWW is enabled
     if [ "${AUDIO_NS_ENGINE:-gtcrn}" != "gtcrn" ]; then
-        _mod_rm "$stage_dir/usr/lib/atrios/libonnxruntime.so"
-        _mod_rm "$stage_dir/usr/lib/atrios/LICENSE.onnxruntime"
         _mod_rm "$stage_dir/usr/share/atrios/models/gtcrn"
+        if _mod_is_false "$mod_atri_eff"; then
+            _mod_rm "$stage_dir/usr/lib/atrios/libonnxruntime.so"
+            _mod_rm "$stage_dir/usr/lib/atrios/LICENSE.onnxruntime"
+        fi
     fi
 }
 
@@ -174,7 +181,7 @@ write_modules_manifest() {
   },
   "modules": {
     "atriai": ${MOD_ATRIAI:-true},
-      "ovos": ${MOD_OVOS:-false},
+    "atri": ${MOD_ATRI:-${MOD_OVOS:-false}},
     "ymusic": ${MOD_YMUSIC:-true},
     "bluetooth": ${MOD_BLUETOOTH:-true},
     "pipewire": ${MOD_PIPEWIRE:-true},

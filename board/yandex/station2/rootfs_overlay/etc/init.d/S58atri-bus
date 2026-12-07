@@ -9,6 +9,13 @@ case "$1" in
   start)
     [ -x "$BIN" ] || exit 0
     mkdir -p /var/run/atrios /var/log
+    # One-time OTA upgrade cleanup: stop and remove legacy OVOS init scripts so they never fight for port 8181
+    if [ -e /etc/init.d/S58ovos-messagebus ] || [ -e /etc/init.d/S59ovos-plugin-manager ]; then
+      [ -x /etc/init.d/S59ovos-plugin-manager ] && /etc/init.d/S59ovos-plugin-manager stop 2>/dev/null || true
+      [ -x /etc/init.d/S58ovos-messagebus ] && /etc/init.d/S58ovos-messagebus stop 2>/dev/null || true
+      killall atrios-ovos-plugin-manager ovos-messagebus ovos-dinkum-listener ovos-intent-router ovos-persona ovos-tts-audio 2>/dev/null || true
+      rm -f /etc/init.d/S58ovos-messagebus /etc/init.d/S59ovos-plugin-manager
+    fi
     if [ -s "$PID" ]; then
       old_pid=$(cat "$PID" 2>/dev/null)
       case "$old_pid" in ''|*[!0-9]*|1) rm -f "$PID" ;; *)

@@ -158,9 +158,10 @@ int main(void) {
     int cooldown = 0;
 
     /* Streaming speech-gated AGC so quiet/far-field speech reaches optimal mel level (~4500 RMS)
-     * without amplifying room noise during silence. */
+     * without amplifying room noise during silence, plus idle silence gate to save CPU. */
     float noise_floor = 80.0f;
     float cur_gain = 2.5f;
+    int silence_frames = 0;
 
     while (1) {
         ssize_t n = read_full(STDIN_FILENO, raw_step, sizeof(raw_step));
@@ -187,12 +188,14 @@ int main(void) {
         float prev_gain = cur_gain;
         float target_gain;
         if (raw_rms > speech_gate) {
+            silence_frames = 0;
             target_gain = 4500.0f / raw_rms;
             if (target_gain < 1.0f) target_gain = 1.0f;
             if (target_gain > 20.0f) target_gain = 20.0f;
             float alpha = (target_gain > cur_gain) ? 0.68f : 0.50f;
             cur_gain = cur_gain + alpha * (target_gain - cur_gain);
         } else {
+            if (silence_frames < 1000) silence_frames++;
             target_gain = 2.5f;
             cur_gain = cur_gain + 0.12f * (target_gain - cur_gain);
         }
@@ -224,6 +227,12 @@ int main(void) {
 
         mel_filled += OWW_MEL_STEP;
         if (mel_filled < OWW_MEL_FRAMES) continue;
+
+        /* Idle CPU saver: after >2.0s of pure room silence, skip heavy embedding+classifier ONNX runs */
+        if (silence_frames >= 25) {
+            if (cooldown > 0) cooldown--;
+            continue;
+        }
 
         /* 2. Speech embedding: [1, 76, 32, 1] -> [1, 1, 1, 96] */
         OrtValue *t_emb_out = NULL;
