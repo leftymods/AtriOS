@@ -804,7 +804,13 @@ fn get_atri_plugins() -> Result<Json, String> {
     }
     let text = std::str::from_utf8(&output.stdout)
         .map_err(|_| "The Atri module list is not valid UTF-8")?;
-    Json::parse(text.trim())
+    let json_line = text
+        .lines()
+        .rev()
+        .map(|l| l.trim())
+        .find(|l| l.starts_with('{'))
+        .unwrap_or_else(|| text.trim());
+    Json::parse(json_line)
 }
 
 fn set_atri_plugin(
