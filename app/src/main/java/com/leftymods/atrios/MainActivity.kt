@@ -3546,7 +3546,7 @@ fun AtriOSApp(
                                                                 )
                                                                 HorizontalDivider(
                                                                     color = TypeUI.Hairline,
-                                                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                                                    modifier = Modifier.padding(start = 68.dp)
                                                                 )
                                                                 AtriSettingsRow(
                                                                     icon = Icons.Rounded.Code,
@@ -3776,7 +3776,7 @@ private fun AtriIdOfflineLoginCard(
                 onClick = { onLogin(username, password) },
                 enabled = !busy && username.trim().length >= 3 && password.length >= 6,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(99.dp),
+                shape = RoundedCornerShape(TypeUI.RadiusPill),
                 colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
             ) {
                 if (busy) {
