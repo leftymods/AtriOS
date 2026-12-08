@@ -593,7 +593,7 @@ private fun relayDiagnostic(error: Exception): String {
                             sendCommand(JSONObject().put("cmd", "get_timers"))
                             sendCommand(JSONObject().put("cmd", "get_alarms"))
                         }
-                        delay(1500)
+                        delay(600)
                     } else {
                         offlineStreak++
                         if (st != null && st.length() > 0) {
