@@ -678,20 +678,25 @@ private fun relayDiagnostic(error: Exception): String {
 
     private val cachedHostIps = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    private fun openRelayConnection(urlStr: String): HttpsURLConnection {
+    private fun openRelayConnection(urlStr: String, forceFreshSocket: Boolean = false): HttpsURLConnection {
         val orig = URL(urlStr)
         val host = orig.host
-        try {
-            val addr = java.net.InetAddress.getByName(host)
-            addr.hostAddress?.let { cachedHostIps[host] = it }
-            return orig.openConnection() as HttpsURLConnection
+        // Prefer IPv4: VPN tunnels frequently expose broken IPv6 routes to IPv4-only home relays.
+        val targetIp: String = try {
+            val addrs = java.net.InetAddress.getAllByName(host)
+            val v4 = addrs.firstOrNull { it is java.net.Inet4Address }?.hostAddress
+            val picked = v4 ?: addrs.firstOrNull()?.hostAddress
+            if (picked != null) cachedHostIps[host] = picked
+            picked ?: ""
         } catch (dnsErr: java.net.UnknownHostException) {
-            val fallbackIp = cachedHostIps[host] ?: throw dnsErr
-            val ipUrl = URL(orig.protocol, fallbackIp, orig.port, orig.file)
-            val conn = ipUrl.openConnection() as HttpsURLConnection
-            conn.setRequestProperty("Host", if (orig.port > 0) "$host:${orig.port}" else host)
+            cachedHostIps[host] ?: throw dnsErr
+        }
+        val conn = if (targetIp.isNotEmpty()) {
+            val ipUrl = URL(orig.protocol, targetIp, orig.port, orig.file)
+            val c = ipUrl.openConnection() as HttpsURLConnection
+            c.setRequestProperty("Host", if (orig.port > 0) "$host:${orig.port}" else host)
             val baseFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
-            conn.sslSocketFactory = object : javax.net.ssl.SSLSocketFactory() {
+            c.sslSocketFactory = object : javax.net.ssl.SSLSocketFactory() {
                 private fun withSni(s: java.net.Socket): java.net.Socket {
                     if (s is javax.net.ssl.SSLSocket) {
                         val params = s.sslParameters
@@ -711,32 +716,45 @@ private fun relayDiagnostic(error: Exception): String {
                 override fun createSocket(a: java.net.InetAddress, p: Int, la: java.net.InetAddress, lp: Int) =
                     withSni(baseFactory.createSocket(a, p, la, lp))
             }
-            conn.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, session ->
+            c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, session ->
                 HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session)
             }
-            return conn
+            c
+        } else {
+            orig.openConnection() as HttpsURLConnection
         }
+        if (forceFreshSocket) {
+            conn.setRequestProperty("Connection", "close")
+        }
+        return conn
     }
 
     private fun relayHttpGet(urlStr: String, token: String): JSONObject {
-        val conn = openRelayConnection(urlStr).apply {
-            requestMethod = "GET"
-            connectTimeout = 8000
-            readTimeout = 10000
-            setRequestProperty("Authorization", "Bearer $token")
-            setRequestProperty("Accept", "application/json")
-        }
-        try {
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
-            if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code")
+        var lastErr: Exception? = null
+        for (attempt in 0..1) {
+            val conn = openRelayConnection(urlStr, forceFreshSocket = attempt > 0).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/json")
             }
-            return JSONObject(body)
-        } finally {
-            conn.disconnect()
+            try {
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
+                if (code !in 200..299) {
+                    throw IllegalStateException("HTTP $code")
+                }
+                return JSONObject(body)
+            } catch (e: java.io.IOException) {
+                lastErr = e
+                if (attempt == 1) throw e
+            } finally {
+                conn.disconnect()
+            }
         }
+        throw lastErr ?: IllegalStateException("relayHttpGet failed")
     }
 
     private fun relayHttpPost(urlStr: String, token: String, payload: JSONObject): JSONObject {
@@ -745,8 +763,8 @@ private fun relayDiagnostic(error: Exception): String {
         val conn = openRelayConnection(urlStr).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 8000
-            readTimeout = 20000
+            connectTimeout = 15_000
+            readTimeout = 25_000
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
