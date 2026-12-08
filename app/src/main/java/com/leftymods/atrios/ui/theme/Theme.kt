@@ -2,7 +2,6 @@ package com.leftymods.atrios.ui.theme
 
 import android.app.Activity
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -143,6 +142,7 @@ data class AppPalette(
 
         val entries: List<AppPalette> = listOf(
             STATION_SLATE,
+            OLED_PURE,
             YANDEX_ORIGINAL,
             YANDEX,
             CYAN,
@@ -174,7 +174,7 @@ data class AppPalette(
 
         fun fromId(id: String?, customAccentArgb: Int = 0xFF00E5FF.toInt(), customSecondaryArgb: Int = 0xFFFF2E7A.toInt()): AppPalette {
             if (id == "custom") return custom(customAccentArgb, customSecondaryArgb)
-            if (id == "oled_pure") return STATION_SLATE
+            if (id == OLED_PURE.id) return OLED_PURE
             return entries.firstOrNull { it.id == id } ?: YANDEX_ORIGINAL
         }
     }
@@ -283,7 +283,6 @@ fun AtriOSTheme(
         colorScheme = colors
     ) {
         CompositionLocalProvider(
-            LocalRippleConfiguration provides null,
             LocalSurfaceMode provides surfaceMode,
             content = content
         )

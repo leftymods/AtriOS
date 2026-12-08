@@ -1,5 +1,8 @@
 package com.leftymods.atrios.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,6 +66,7 @@ fun AtriHomeScreen(
     val hasTrack = ym.title.isNotBlank()
     val accountDisplay = if (accountState.username.contains("@")) accountState.username else "@${accountState.username}"
     var showWaveSheet by remember { mutableStateOf(false) }
+    val reducedMotion = rememberReducedMotion()
 
     val bgColor = MaterialTheme.colorScheme.background
     val onSurface = MaterialTheme.colorScheme.onSurface
@@ -121,7 +125,7 @@ fun AtriHomeScreen(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (isSpeakerConnected) Color(0xFF4ADE80) else TypeUI.Destructive)
+                                .background(if (isSpeakerConnected) TypeUI.Success else TypeUI.Destructive)
                         )
                         Text(
                             text = buildString {
@@ -257,7 +261,7 @@ fun AtriHomeScreen(
                                 onClick = onPrev,
                                 enabled = ym.canPrev,
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                             ) {
                                 Icon(
@@ -271,23 +275,29 @@ fun AtriHomeScreen(
                             IconButton(
                                 onClick = onPlayPause,
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .background(palette.accent)
                             ) {
+                            Crossfade(
+                                targetState = isPlaying,
+                                animationSpec = if (reducedMotion) snap() else tween(160),
+                                label = "playPauseIcon",
+                                modifier = Modifier.size(24.dp)
+                            ) { playing ->
                                 Icon(
-                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = "Пуск/Пауза",
-                                    tint = palette.onAccent,
-                                    modifier = Modifier.size(24.dp)
+                                    tint = palette.onAccent
                                 )
+                            }
                             }
 
                             IconButton(
                                 onClick = onNext,
                                 enabled = ym.canNext && !isLoading,
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                             ) {
                                 Icon(
@@ -371,7 +381,7 @@ fun AtriHomeScreen(
                     DockControlPill(
                         icon = if (ym.loggedIn) Icons.Rounded.Tune else Icons.Rounded.MusicNote,
                         label = if (ym.loggedIn) "Волна" else "Музыка",
-                        iconTint = if (ym.loggedIn) Color(0xFF4ADE80) else palette.accent,
+                        iconTint = if (ym.loggedIn) TypeUI.Success else palette.accent,
                         modifier = Modifier.weight(1f),
                         onClick = {
                             if (ym.loggedIn) showWaveSheet = true else onOpenIntegrations()

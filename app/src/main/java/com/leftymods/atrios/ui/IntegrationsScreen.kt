@@ -69,6 +69,8 @@ fun IntegrationsScreen(
 ) {
     var showYmWebView by remember { mutableStateOf(false) }
     var isRegisterMode by remember { mutableStateOf(false) }
+    var confirmAccountLogout by remember { mutableStateOf(false) }
+    var confirmYandexLogout by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val passwordFocusRequester = remember { FocusRequester() }
@@ -258,7 +260,7 @@ fun IntegrationsScreen(
                                     )
                                     Text(
                                         text = if (isBound) "Привязана к аккаунту AtriOS" else "Не привязана к аккаунту",
-                                        color = if (isBound) Color(0xFF4ADE80) else TypeUI.TextSecondary,
+                                        color = if (isBound) TypeUI.Success else TypeUI.TextSecondary,
                                         fontSize = 12.sp
                                     )
                                 }
@@ -279,7 +281,7 @@ fun IntegrationsScreen(
                         Text(accountError, color = TypeUI.Destructive, fontSize = 12.sp)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val syncSpin = if (accountBusy) {
+                        val syncSpin = if (accountBusy && !rememberReducedMotion()) {
                             val inf = rememberInfiniteTransition(label = "syncSpin")
                             val rot by inf.animateFloat(
                                 initialValue = 0f,
@@ -315,7 +317,7 @@ fun IntegrationsScreen(
                             )
                         }
                         OutlinedButton(
-                            onClick = onAccountLogout,
+                            onClick = { confirmAccountLogout = true },
                             enabled = !accountBusy,
                             shape = RoundedCornerShape(TypeUI.RadiusPill),
                             border = BorderStroke(1.dp, TypeUI.Destructive.copy(alpha = 0.35f))
@@ -367,7 +369,7 @@ fun IntegrationsScreen(
                             } else {
                                 "После входа колонка появится в приложении ЯМ"
                             },
-                            color = if (ymStatus.loggedIn) Color(0xFF4ADE80) else TypeUI.TextSecondary,
+                            color = if (ymStatus.loggedIn) TypeUI.Success else TypeUI.TextSecondary,
                             fontSize = 13.sp
                         )
                     }
@@ -421,7 +423,7 @@ fun IntegrationsScreen(
                         }
                     }
                     OutlinedButton(
-                        onClick = onYandexLogout,
+                        onClick = { confirmYandexLogout = true },
                         shape = RoundedCornerShape(TypeUI.RadiusPill),
                         border = BorderStroke(1.dp, TypeUI.Destructive.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth(),
@@ -490,6 +492,32 @@ fun IntegrationsScreen(
                 onYandexLoginToken(tok)
             },
             onDismiss = { showYmWebView = false }
+        )
+    }
+
+    if (confirmAccountLogout) {
+        ConfirmDestructiveDialog(
+            title = "Выйти из аккаунта?",
+            message = "Будут очищены данные аккаунта на этом устройстве.",
+            confirmText = "Выйти",
+            onConfirm = {
+                confirmAccountLogout = false
+                onAccountLogout()
+            },
+            onDismiss = { confirmAccountLogout = false }
+        )
+    }
+
+    if (confirmYandexLogout) {
+        ConfirmDestructiveDialog(
+            title = "Отключить Яндекс Музыку?",
+            message = "Сохранённый токен Яндекс Музыки будет удалён.",
+            confirmText = "Отключить",
+            onConfirm = {
+                confirmYandexLogout = false
+                onYandexLogout()
+            },
+            onDismiss = { confirmYandexLogout = false }
         )
     }
 }

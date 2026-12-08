@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -105,6 +106,19 @@ fun AtriHomeHubScreen(
     val showActiveVirtual = dedupedSpeakers.isEmpty() && connectedMac != null
     val cleanActiveRoom = activeSpeakerRoom.trim()
 
+    // Remember the last known room per speaker so offline cards don't lose it.
+    val rememberedRoomsState = remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(cleanActiveRoom, connectedMac) {
+        val mac = connectedMac.orEmpty()
+        if (cleanActiveRoom.isNotBlank() && mac.isNotBlank() && mac != "__active__") {
+            val k = mac.trim().uppercase()
+            if (rememberedRoomsState.value[k] != cleanActiveRoom) {
+                rememberedRoomsState.value = rememberedRoomsState.value + (k to cleanActiveRoom)
+            }
+        }
+    }
+    val rememberedRooms = rememberedRoomsState.value
+
     val deviceItems = remember(
         dedupedSpeakers,
         showActiveVirtual,
@@ -114,7 +128,8 @@ fun AtriHomeHubScreen(
         activeSpeakerName,
         cleanActiveRoom,
         activeSpeakerVolume,
-        activeSpeakerPlaying
+        activeSpeakerPlaying,
+        rememberedRooms
     ) {
         when {
             showActiveVirtual -> {
@@ -152,10 +167,12 @@ fun AtriHomeHubScreen(
                     isConnectingThis -> "Подключение…"
                     else -> "Не в сети"
                 }
-                val room = if (isOnline && cleanActiveRoom.isNotBlank()) {
-                    cleanActiveRoom
-                } else {
-                    UNASSIGNED_ROOM
+                val roomKey = speaker.mac.trim().uppercase()
+                val rememberedRoom = rememberedRooms[roomKey].orEmpty()
+                val room = when {
+                    isOnline && cleanActiveRoom.isNotBlank() -> cleanActiveRoom
+                    rememberedRoom.isNotBlank() -> rememberedRoom
+                    else -> UNASSIGNED_ROOM
                 }
                 HomeDeviceItem(
                     key = "saved_${speaker.mac.trim().uppercase()}",
@@ -292,7 +309,7 @@ fun AtriHomeHubScreen(
                             onlineCount > 0 -> {
                                 HomeStatusChip(
                                     icon = Icons.Rounded.Wifi,
-                                    iconTint = Color(0xFF4ADE80),
+                                    iconTint = TypeUI.Success,
                                     title = "В сети • $onlineCount",
                                     subtitle = if (activeSpeakerPlaying) "Играет" else "${onlineCount} ${pluralizeDevice(onlineCount)}",
                                     palette = palette
@@ -518,7 +535,7 @@ private fun HomeHeroStrip(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF4ADE80))
+                            .background(TypeUI.Success)
                     )
                 }
                 Text(
@@ -596,7 +613,7 @@ private fun HomeHeaderIconButton(
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.size(40.dp),
+        modifier = Modifier.size(48.dp),
         shape = CircleShape,
         color = palette.cardBg,
         border = BorderStroke(1.dp, TypeUI.Hairline)
@@ -626,9 +643,13 @@ private fun HomeSpeakerCard(
     onActionClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Surface(
         onClick = onCardClick,
-        modifier = modifier.height(148.dp),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .heightIn(min = 148.dp)
+            .animatePressScale(interactionSource, pressedScale = 0.985f),
         shape = RoundedCornerShape(TypeUI.RadiusCard),
         color = if (isOnline) palette.cardHighBg else palette.cardBg,
         border = BorderStroke(
@@ -676,9 +697,9 @@ private fun HomeSpeakerCard(
                     isOnline -> {
                         Surface(
                             onClick = onActionClick,
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(48.dp),
                             shape = CircleShape,
-                            color = Color(0xFF4ADE80).copy(alpha = 0.16f)
+                            color = TypeUI.Success.copy(alpha = 0.16f)
                         ) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -687,7 +708,7 @@ private fun HomeSpeakerCard(
                                 Icon(
                                     imageVector = Icons.Rounded.PowerSettingsNew,
                                     contentDescription = "Отключить колонку",
-                                    tint = Color(0xFF4ADE80),
+                                    tint = TypeUI.Success,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -697,7 +718,7 @@ private fun HomeSpeakerCard(
                     else -> {
                         Surface(
                             onClick = onActionClick,
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(48.dp),
                             shape = CircleShape,
                             color = TypeUI.Destructive.copy(alpha = 0.12f)
                         ) {
@@ -736,7 +757,7 @@ private fun HomeSpeakerCard(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF4ADE80))
+                                .background(TypeUI.Success)
                         )
                     }
                     Text(
@@ -757,13 +778,23 @@ private fun HomeSpeakerCard(
     }
 }
 
-private fun pluralizeDevice(count: Int): String = "устр"
+private fun pluralizeDevice(count: Int): String {
+    val hundreds = count % 100
+    val units = count % 10
+    return when {
+        hundreds in 11..14 -> "устройств"
+        units == 1 -> "устройство"
+        units in 2..4 -> "устройства"
+        else -> "устройств"
+    }
+}
 
 @Composable
 private fun HomeHeroVideoBackdrop(
     palette: AppPalette,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = rememberReducedMotion()
     val mediaPlayerRef = remember { mutableStateOf<MediaPlayer?>(null) }
     val surfaceRef = remember { mutableStateOf<android.view.Surface?>(null) }
 
@@ -787,6 +818,10 @@ private fun HomeHeroVideoBackdrop(
         onDispose { releasePlayer() }
     }
 
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) releasePlayer()
+    }
+
     Box(modifier = modifier) {
         // Fallback gradient shown before the first video frame or on headless emulators
         Box(
@@ -803,6 +838,7 @@ private fun HomeHeroVideoBackdrop(
                 )
         )
 
+        if (!reducedMotion) {
         AndroidView(
             factory = { ctx ->
                 TextureView(ctx).apply {
@@ -857,6 +893,8 @@ private fun HomeHeroVideoBackdrop(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        }
 
         // Smooth dark vertical scrim so hero text stays crisp and blends into the sheet below
         Box(

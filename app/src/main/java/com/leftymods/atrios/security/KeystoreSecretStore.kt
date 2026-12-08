@@ -3,9 +3,11 @@ package com.leftymods.atrios.security
 import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -203,10 +205,26 @@ class KeystoreSecretStore(
             val pt = backend.decrypt(blob, aadFor(logicalKey))
             SecretReadResult.Found(String(pt, Charsets.UTF_8))
         } catch (e: Exception) {
-            // Fail closed: purge corrupted/unreadable ciphertext; NEVER fall back to plaintext
-            encryptedBacking.remove(sk)
+            // Purge only when the ciphertext itself is unreadable. Transient Keystore/provider
+            // failures must NOT destroy the user's tokens: report them and retry later.
+            if (isCiphertextCorruption(e)) {
+                encryptedBacking.remove(sk)
+            }
             SecretReadResult.Corrupted(e.javaClass.simpleName + ": " + (e.message ?: "decrypt_failed"))
         }
+    }
+
+    private fun isCiphertextCorruption(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is AEADBadTagException ||
+                current is KeyPermanentlyInvalidatedException
+            ) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
     }
 
     fun removeSecret(logicalKey: String): Boolean {

@@ -41,12 +41,16 @@ import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLHandshakeException
 
 data class DebugLogEntry(
     val time: String,
@@ -515,6 +519,34 @@ class BtControlClient(
         return true
     }
 
+private fun relayDiagnostic(error: Exception): String {
+    val message = error.message.orEmpty()
+    return when {
+        error is UnknownHostException ->
+            "DNS cannot resolve relay host. Check VPN DNS, split-tunnel/allowlist, and gateway URL. ${error.message.orEmpty()}"
+        error is SocketTimeoutException ->
+            "TIMEOUT waiting for relay. Check VPN route, relay reachability, and whether VPN is blocking this app. ${error.message.orEmpty()}"
+        error is ConnectException ->
+            "CONNECT failed. Check VPN route/server, port, and app VPN exclusion. ${error.message.orEmpty()}"
+        error is SSLHandshakeException ->
+            "TLS handshake failed. Check VPN MITM/certificates and relay certificate. ${error.message.orEmpty()}"
+        error is SecurityException ->
+            "PERMISSION/security error. Check app VPN policy and Android permissions. ${error.message.orEmpty()}"
+        message.startsWith("HTTP 401") ->
+            "AUTH rejected (HTTP 401). Check relay Bearer token; VPN/network is not the proven cause. $message"
+        message.startsWith("HTTP 403") ->
+            "ACCESS forbidden (HTTP 403). Check relay token, device id, and VPN/IP allowlist. $message"
+        message.startsWith("HTTP 404") ->
+            "RELAY route/device not found (HTTP 404). Check gateway URL, device id, and relay registration. $message"
+        message.startsWith("HTTP 504") || message.startsWith("HTTP 503") || message.startsWith("HTTP 502") ->
+            "RELAY upstream unavailable. Check relay server, speaker relay connection, and VPN route. $message"
+        message.startsWith("HTTP ") ->
+            "RELAY HTTP error. Check relay logs, device id, token, and route. $message"
+        else ->
+            "UNCLASSIFIED relay error ${error.javaClass.simpleName}: ${message.ifBlank { "no details" }}"
+    }
+}
+
     private fun startRelayLoop(
         session: Long,
         cleanUrl: String,
@@ -592,7 +624,7 @@ class BtControlClient(
                     if (!isCurrentSession(session) || !relayActive) return@launch
                     failStreak++
                     val waitMs = (2000L * failStreak).coerceAtMost(12000L)
-                    DebugLogStore.log("WARN", "RELAY", "Poll hiccup #$failStreak (${e.message}); retry in ${waitMs}ms")
+                    DebugLogStore.log("WARN", "RELAY", "Poll hiccup #$failStreak [${relayDiagnostic(e)}]; retry in ${waitMs}ms")
                     if (failStreak >= 4 && lastEmittedOnline != false) {
                         relaySpeakerOnline = false
                         lastEmittedOnline = false

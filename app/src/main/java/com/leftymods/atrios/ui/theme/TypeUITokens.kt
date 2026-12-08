@@ -86,6 +86,8 @@ object TypeUI {
         }
 
     val Destructive = Color(0xFFEF6565)
+    val Success = Color(0xFF4ADE80)
+    val Warning = Color(0xFFFBBF24)
 
     const val MotionFastMs = 180
     const val MotionMediumMs = 260

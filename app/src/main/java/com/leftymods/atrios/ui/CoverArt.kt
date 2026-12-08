@@ -3,6 +3,9 @@ package com.leftymods.atrios.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -25,9 +28,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 data class ExtractedAuraColors(val c1: Color, val c2: Color, val c3: Color)
 
@@ -35,8 +41,14 @@ object CoverArtCache {
     private val cache = LruCache<String, ImageBitmap>(160)
     private val colorCache = LruCache<String, ExtractedAuraColors>(160)
 
-    fun get(url: String): ImageBitmap? = if (url.isBlank()) null else cache.get(url)
-    fun getColors(url: String): ExtractedAuraColors? = if (url.isBlank()) null else colorCache.get(url)
+    fun get(url: String): ImageBitmap? {
+        val key = url.trim()
+        return if (key.isBlank()) null else cache.get(key)
+    }
+    fun getColors(url: String): ExtractedAuraColors? {
+        val key = url.trim()
+        return if (key.isBlank()) null else colorCache.get(key)
+    }
 
     private fun extractColors(bmp: Bitmap): ExtractedAuraColors {
         val w = bmp.width
@@ -90,26 +102,77 @@ object CoverArtCache {
     }
 
     suspend fun load(url: String): ImageBitmap? {
-        if (url.isBlank()) return null
-        cache.get(url)?.let { return it }
-        return withContext(Dispatchers.IO) {
-            try {
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3500
-                    readTimeout = 3500
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "AtriOS-Control/1.19")
+        val key = url.trim()
+        if (key.isBlank()) return null
+        cache.get(key)?.let { return it }
+
+        val mutex = inFlight.computeIfAbsent(key) { Mutex() }
+        return mutex.withLock {
+            cache.get(key)?.let { return it }
+
+            val loaded = withContext(Dispatchers.IO) {
+                loadOnce(key) ?: run {
+                    kotlinx.coroutines.delay(150L)
+                    loadOnce(key)
                 }
-                val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                conn.disconnect()
-                if (bmp != null) {
-                    colorCache.put(url, extractColors(bmp))
-                    bmp.asImageBitmap().also { cache.put(url, it) }
-                } else null
-            } catch (_: Exception) {
-                null
-            }
+            } ?: return@withLock null
+
+            val imageBitmap = loaded.asImageBitmap()
+            runCatching { colorCache.put(key, extractColors(loaded)) }
+            cache.put(key, imageBitmap)
+            imageBitmap
         }
+    }
+
+    private val inFlight = ConcurrentHashMap<String, Mutex>()
+
+    private fun loadOnce(url: String): Bitmap? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2500
+                readTimeout = 4000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "AtriOS-Control/1.19")
+                setRequestProperty("Accept", "image/*")
+                setRequestProperty("Connection", "close")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val bytes = conn.inputStream.use { it.readBytes() }
+            if (bytes.isEmpty()) return null
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val sampleSize = calculateInSampleSize(bounds, reqWidth = 512, reqHeight = 512)
+            BitmapFactory.decodeByteArray(
+                bytes,
+                0,
+                bytes.size,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
+        val width = options.outWidth
+        val height = options.outHeight
+        if (width <= 0 || height <= 0 || reqWidth <= 0 || reqHeight <= 0) return 1
+        if (width <= reqWidth && height <= reqHeight) return 1
+
+        val halfWidth = width / 2
+        val halfHeight = height / 2
+        var inSampleSize = 1
+        while (halfWidth / inSampleSize >= reqWidth && halfHeight / inSampleSize >= reqHeight) {
+            inSampleSize *= 2
+        }
+        return inSampleSize.coerceAtLeast(1)
     }
 }
 
@@ -121,11 +184,9 @@ fun AsyncCoverArt(
     fallbackIcon: ImageVector = Icons.Rounded.MusicNote,
     monochromeIcon: Boolean = false
 ) {
-    var bitmap by remember(url) { mutableStateOf(CoverArtCache.get(url)) }
+    var bitmap by remember(url) { mutableStateOf(CoverArtCache.get(url.trim())) }
     LaunchedEffect(url) {
-        if (url.isNotBlank() && bitmap == null) {
-            bitmap = CoverArtCache.load(url)
-        }
+        bitmap = if (url.isNotBlank()) CoverArtCache.load(url) else null
     }
     Box(
         modifier = modifier
@@ -137,20 +198,27 @@ fun AsyncCoverArt(
         contentAlignment = Alignment.Center
     ) {
         val img = bitmap
-        if (img != null && !monochromeIcon) {
-            Image(
-                bitmap = img,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Icon(
-                fallbackIcon,
-                contentDescription = null,
-                tint = if (monochromeIcon) Color.White else MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                modifier = Modifier.size(if (monochromeIcon) 28.dp else 22.dp)
-            )
+        val reducedMotion = rememberReducedMotion()
+        Crossfade(
+            targetState = img,
+            animationSpec = if (reducedMotion) snap() else tween(240),
+            label = "coverArt"
+        ) { currentImage ->
+            if (currentImage != null && !monochromeIcon) {
+                Image(
+                    bitmap = currentImage,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    fallbackIcon,
+                    contentDescription = null,
+                    tint = if (monochromeIcon) Color.White else MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(if (monochromeIcon) 28.dp else 22.dp)
+                )
+            }
         }
     }
 }

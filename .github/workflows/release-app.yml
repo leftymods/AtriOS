@@ -14,27 +14,46 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-app
+  cancel-in-progress: false
+
 jobs:
   build-and-release:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK platform
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11'
-      - name: Build Debug APK
+      - name: Build Release APK
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           VER="${TAG#app-v}"
-          [ -n "$VER" ] || VER="2.9.2"
-          VC=$(python3 -c 'import re,sys; m=re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(?:beta|rc)\.(\d+))?",sys.argv[1]); print(int(m[1])*1000000+int(m[2])*10000+int(m[3])*100+(int(m[4]) if m[4] else 99) if m else 2090299)' "$VER")
+          [ -n "$VER" ] || VER="2.9.4"
+          VC=$(python3 -c 'import re,sys; m=re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(?:beta|rc)\.(\d+))?",sys.argv[1]); print(int(m[1])*1000000+int(m[2])*10000+int(m[3])*100+(int(m[4]) if m[4] else 99) if m else 2090499)' "$VER")
           echo "Building APK versionName=$VER versionCode=$VC"
-          gradle assembleDebug -PappVersionName="$VER" -PappVersionCode="$VC" --no-daemon
+          ./gradlew assembleRelease -PappVersionName="$VER" -PappVersionCode="$VC" --no-daemon
+      - name: Verify APK
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if "$BUILD_TOOLS/aapt2" dump badging "$APK" | grep -qi 'application-debuggable'; then
+            echo "ERROR: release APK is debuggable" >&2
+            exit 1
+          fi
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
       - name: Cross-compile aarch64 atrios-runtime
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
@@ -61,10 +80,14 @@ jobs:
         run: |
           VER="${TAG#app-v}"
           APK_OUT="AtriOS-Control-v${VER}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
+          sha256sum "$APK_OUT" > "$APK_OUT.sha256"
+          sha256sum atrios-runtime-aarch64 > atrios-runtime-aarch64.sha256
+          sha256sum atri-mp3dec-aarch64 > atri-mp3dec-aarch64.sha256
           PRE_FLAG=""
           case "$TAG" in *-beta*|*-rc*) PRE_FLAG="--prerelease" ;; esac
-          gh release create "$TAG" "$APK_OUT" atrios-runtime-aarch64 atri-mp3dec-aarch64 $PRE_FLAG \
+          gh release create "$TAG" "$APK_OUT" "$APK_OUT.sha256" \
+            atrios-runtime-aarch64 atrios-runtime-aarch64.sha256 \
+            atri-mp3dec-aarch64 atri-mp3dec-aarch64.sha256 $PRE_FLAG \
             --title "AtriOS Control v${VER}" \
-            --notes "AtriOS Control v${VER}: unified Atri modules UI, openWakeWord threshold control, polished OTA card, and improved AtriOS ID login." \
-            || gh release upload "$TAG" "$APK_OUT" atrios-runtime-aarch64 atri-mp3dec-aarch64 --clobber
+            --notes "AtriOS Control v${VER}"

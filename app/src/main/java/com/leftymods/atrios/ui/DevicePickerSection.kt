@@ -1,4 +1,4 @@
-package com.leftymods.atrios.ui
+﻿package com.leftymods.atrios.ui
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
@@ -11,6 +11,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +34,7 @@ fun DevicePickerSection(
     onConnect: (BluetoothDevice) -> Unit,
     onForgetSaved: (String) -> Unit
 ) {
+    var confirmRemoveSavedMac by remember { mutableStateOf<String?>(null) }
     val uniqueSaved = savedSpeakers.distinctBy { it.mac.trim().uppercase() }
     val savedMacs = uniqueSaved.map { it.mac.trim().uppercase() }.toSet()
     val uniqueBonded = bondedDevices.distinctBy { it.address.trim().uppercase() }
@@ -82,7 +87,7 @@ fun DevicePickerSection(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(if (bonded != null) Color(0xFF4ADE80) else TypeUI.TextSecondary.copy(alpha = 0.45f))
+                                    .background(if (bonded != null) TypeUI.Success else TypeUI.TextSecondary.copy(alpha = 0.45f))
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -125,8 +130,8 @@ fun DevicePickerSection(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onForgetSaved(saved.mac) },
-                                    modifier = Modifier.size(36.dp)
+                                    onClick = { confirmRemoveSavedMac = saved.mac },
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
@@ -225,5 +230,19 @@ fun DevicePickerSection(
                 }
             }
         }
+    }
+
+    val pendingRemoveSavedMac = confirmRemoveSavedMac
+    if (pendingRemoveSavedMac != null) {
+        ConfirmDestructiveDialog(
+            title = "Удалить колонку?",
+            message = "Колонка будет удалена из списка. Подключить её можно будет заново.",
+            confirmText = "Удалить",
+            onConfirm = {
+                onForgetSaved(pendingRemoveSavedMac)
+                confirmRemoveSavedMac = null
+            },
+            onDismiss = { confirmRemoveSavedMac = null }
+        )
     }
 }

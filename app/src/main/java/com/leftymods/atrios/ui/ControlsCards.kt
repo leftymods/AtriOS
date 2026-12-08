@@ -1,5 +1,6 @@
 package com.leftymods.atrios.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +12,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -373,7 +375,12 @@ fun TimersAndAlarmsCard(
     onPreviewSound: (String) -> Unit = {},
     showHeader: Boolean = true
 ) {
-    var selectedSection by remember { mutableIntStateOf(0) } // 0 = Будильники, 1 = Таймеры
+    var confirmCancelTimerId by remember { mutableStateOf<Int?>(null) }
+    var confirmCancelTimerAll by remember { mutableStateOf(false) }
+    var confirmCancelAlarmId by remember { mutableStateOf<Int?>(null) }
+    var confirmCancelAlarmAll by remember { mutableStateOf(false) }
+    var selectedSection by rememberSaveable { mutableIntStateOf(0) } // 0 = Будильники, 1 = Таймеры
+    val reducedMotion = rememberReducedMotion()
     var showAddAlarm by remember { mutableStateOf(false) }
     var pickHour by remember { mutableIntStateOf(7) }
     var pickMinute by remember { mutableIntStateOf(30) }
@@ -415,7 +422,7 @@ fun TimersAndAlarmsCard(
                         onClick = { selectedSection = idx },
                         shape = RoundedCornerShape(TypeUI.RadiusPill),
                         color = if (active) accent else Color.Transparent,
-                        modifier = Modifier.weight(1f).height(42.dp)
+                        modifier = Modifier.weight(1f).height(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
@@ -430,7 +437,11 @@ fun TimersAndAlarmsCard(
             }
         }
 
-        if (selectedSection == 0) {
+        AnimatedVisibility(
+    visible = selectedSection == 0,
+    enter = atriExpandIn(reducedMotion),
+    exit = atriExpandOut(reducedMotion)
+) {
             // ===== ALARMS VIEW =====
             AtriSurfaceCard(
                 shape = RoundedCornerShape(TypeUI.RadiusCard),
@@ -585,7 +596,10 @@ fun TimersAndAlarmsCard(
                                             onCheckedChange = { enabled -> onToggleAlarm(a.hour, a.minute, enabled) },
                                             accentColor = accent
                                         )
-                                        IconButton(onClick = { onCancelAlarm(a.id) }) {
+                                        IconButton(
+                                            onClick = { confirmCancelAlarmId = a.id },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
                                             Icon(
                                                 Icons.Rounded.DeleteOutline,
                                                 contentDescription = "Удалить",
@@ -597,7 +611,7 @@ fun TimersAndAlarmsCard(
                             }
                         }
                         if (alarms.size > 1) {
-                            TextButton(onClick = { onCancelAlarm(null) }) {
+                            TextButton(onClick = { confirmCancelAlarmAll = true }) {
                                 Text("Удалить все будильники", color = TypeUI.Destructive)
                             }
                         }
@@ -614,7 +628,12 @@ fun TimersAndAlarmsCard(
                 onSelect = onSelectAlarmSound,
                 onPreview = onPreviewSound
             )
-        } else {
+        }
+AnimatedVisibility(
+    visible = selectedSection == 1,
+    enter = atriExpandIn(reducedMotion),
+    exit = atriExpandOut(reducedMotion)
+) {
             // ===== TIMERS VIEW =====
             AtriSurfaceCard(
                 shape = RoundedCornerShape(TypeUI.RadiusCard),
@@ -665,7 +684,7 @@ fun TimersAndAlarmsCard(
                                             fontSize = 12.sp
                                         )
                                     }
-                                    TextButton(onClick = { onCancelTimer(t.id) }) {
+                                    TextButton(onClick = { confirmCancelTimerId = t.id }) {
                                         Text("Отменить", color = TypeUI.Destructive)
                                     }
                                 }
@@ -703,7 +722,7 @@ fun TimersAndAlarmsCard(
                             shape = RoundedCornerShape(TypeUI.RadiusPill)
                         ) { Text("Запустить") }
                         if (timers.isNotEmpty()) {
-                            TextButton(onClick = { onCancelTimer(null) }) {
+                            TextButton(onClick = { confirmCancelTimerAll = true }) {
                                 Text("Сброс", color = TypeUI.Destructive)
                             }
                         }
@@ -721,6 +740,49 @@ fun TimersAndAlarmsCard(
                 onPreview = onPreviewSound
             )
         }
+    }
+
+    // ---- Destructive confirmations (applied to per-item and clear-all paths) ----
+    if (confirmCancelTimerId != null || confirmCancelTimerAll) {
+        ConfirmDestructiveDialog(
+            title = if (confirmCancelTimerAll) "Отменить все таймеры?" else "Отменить таймер?",
+            message = if (confirmCancelTimerAll) {
+                "Все активные таймеры будут отменены."
+            } else {
+                "Таймер будет отменён."
+            },
+            confirmText = if (confirmCancelTimerAll) "Отменить все" else "Отменить",
+            onConfirm = {
+                if (confirmCancelTimerAll) onCancelTimer(null) else onCancelTimer(confirmCancelTimerId)
+                confirmCancelTimerId = null
+                confirmCancelTimerAll = false
+            },
+            onDismiss = {
+                confirmCancelTimerId = null
+                confirmCancelTimerAll = false
+            }
+        )
+    }
+
+    if (confirmCancelAlarmId != null || confirmCancelAlarmAll) {
+        ConfirmDestructiveDialog(
+            title = if (confirmCancelAlarmAll) "Удалить все будильники?" else "Удалить будильник?",
+            message = if (confirmCancelAlarmAll) {
+                "Все будильники будут удалены."
+            } else {
+                "Будильник будет удалён."
+            },
+            confirmText = if (confirmCancelAlarmAll) "Удалить все" else "Удалить",
+            onConfirm = {
+                if (confirmCancelAlarmAll) onCancelAlarm(null) else onCancelAlarm(confirmCancelAlarmId)
+                confirmCancelAlarmId = null
+                confirmCancelAlarmAll = false
+            },
+            onDismiss = {
+                confirmCancelAlarmId = null
+                confirmCancelAlarmAll = false
+            }
+        )
     }
 }
 

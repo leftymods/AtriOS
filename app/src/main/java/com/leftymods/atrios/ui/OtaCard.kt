@@ -1,5 +1,10 @@
 package com.leftymods.atrios.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +40,13 @@ fun FirmwareOtaCard(
     var autoReboot by remember { mutableStateOf(true) }
     var showChangelog by remember { mutableStateOf(false) }
     var localCheckingOta by remember { mutableStateOf(false) }
+
+    val reducedMotion = rememberReducedMotion()
+    val animatedOtaProgress by animateFloatAsState(
+        targetValue = (ota.progress / 100f).coerceIn(0f, 1f),
+        animationSpec = if (reducedMotion) snap() else tween(320, easing = FastOutSlowInEasing),
+        label = "otaProgress"
+    )
 
     LaunchedEffect(ota.state, ota.updateAvailable, ota.lastCheckTs) {
         if (ota.state != "checking" && (ota.updateAvailable || ota.state in setOf("up_to_date", "available", "error", "installed", "rolled_back"))) {
@@ -121,9 +133,9 @@ fun FirmwareOtaCard(
                 val (badgeText, badgeColor) = when {
                     !ota.error.isNullOrBlank() -> "Ошибка" to TypeUI.Destructive
                     ota.isBusy && ota.state != "checking" -> "${ota.progress}%" to palette.accent
-                    ota.rebootRequired -> "Ребут" to androidx.compose.ui.graphics.Color(0xFFFBBF24)
+                    ota.rebootRequired -> "Ребут" to TypeUI.Warning
                     ota.updateAvailable && !ota.latestVersion.isNullOrBlank() -> "v${ota.latestVersion}" to palette.accent
-                    ota.state == "up_to_date" || ota.state == "installed" -> "Актуально" to androidx.compose.ui.graphics.Color(0xFF4ADE80)
+                    ota.state == "up_to_date" || ota.state == "installed" -> "Актуально" to TypeUI.Success
                     else -> null to TypeUI.TextSecondary
                 }
                 if (badgeText != null) {
@@ -163,7 +175,11 @@ fun FirmwareOtaCard(
                         fontWeight = FontWeight.Medium
                     )
                 }
-                if (showChangelog) {
+                AnimatedVisibility(
+                    visible = showChangelog,
+                    enter = atriExpandIn(reducedMotion),
+                    exit = atriExpandOut(reducedMotion)
+                ) {
                     Text(
                         text = ota.changelog.trim(),
                         color = TypeUI.TextSecondary,
@@ -187,7 +203,7 @@ fun FirmwareOtaCard(
                         )
                     } else {
                         LinearProgressIndicator(
-                            progress = { (ota.progress / 100f).coerceIn(0f, 1f) },
+                            progress = { animatedOtaProgress },
                             modifier = barMod,
                             color = palette.accent,
                             trackColor = TypeUI.SwitchTrackOff

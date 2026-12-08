@@ -16,9 +16,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import com.leftymods.atrios.ui.theme.TypeUI
+import com.leftymods.atrios.ui.atriExpandIn
+import com.leftymods.atrios.ui.atriExpandOut
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.slideOutHorizontally
+import com.leftymods.atrios.ui.theme.TypeUI
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -50,6 +56,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -98,6 +105,8 @@ import com.leftymods.atrios.ui.AtriPillButton
 import com.leftymods.atrios.ui.AtriSectionTitle
 import com.leftymods.atrios.ui.AtriSettingsRow
 import com.leftymods.atrios.ui.AtriSheetHeader
+import com.leftymods.atrios.ui.atriSharedAxisX
+import com.leftymods.atrios.ui.rememberReducedMotion
 import com.leftymods.atrios.ui.AtriSurfaceCard
 import com.leftymods.atrios.ui.AtriSwitch
 import com.leftymods.atrios.ui.AudioCard
@@ -166,7 +175,7 @@ private enum class SpeakerSettingsPage(val title: String, val subtitle: String, 
     ROOM("Комната и имя", "Расположение колонки в доме", Icons.Rounded.Home),
     TIME("Регион, время и погода", "Часовой пояс, NTP и город погоды", Icons.Rounded.Schedule),
     FIRMWARE_OTA("Обновление прошивки (OTA)", "Прошивка колонки", Icons.Rounded.SystemUpdate),
-    ABOUT("Об устройстве", "Модель, ревизия, серийный номер", Icons.Rounded.Info),
+    ABOUT("Об устройстве", "Модель, ревизия, прошивка", Icons.Rounded.Info),
     DEBUG("Диагностика", "Логи, VQE, Relay, терминал, тест звука", Icons.Rounded.BugReport);
 
     val parent: SpeakerSettingsPage?
@@ -406,6 +415,7 @@ fun AtriOSApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val reducedMotion = rememberReducedMotion()
     var connected by remember { mutableStateOf(false) }
     var activeDevice by remember { mutableStateOf<BluetoothDevice?>(null) }
     var connText by remember { mutableStateOf("Ищем колонку…") }
@@ -484,17 +494,16 @@ fun AtriOSApp(
         }
     }
 
-    var selectedTab by remember { mutableStateOf(AppTab.HOME) }
-    var openedSpeakerMac by remember { mutableStateOf<String?>(null) }
-    var speakerTab by remember { mutableStateOf(SpeakerTab.CONTROL) }
-    var speakerSettingsPage by remember { mutableStateOf(SpeakerSettingsPage.ROOT) }
-    var appSettingsPage by remember { mutableStateOf(AppSettingsPage.ROOT) }
-    var showAddSpeakerSheet by remember { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
+    var openedSpeakerMac by rememberSaveable { mutableStateOf<String?>(null) }
+    var speakerTab by rememberSaveable { mutableStateOf(SpeakerTab.CONTROL) }
+    var speakerSettingsPage by rememberSaveable { mutableStateOf(SpeakerSettingsPage.ROOT) }
+    var appSettingsPage by rememberSaveable { mutableStateOf(AppSettingsPage.ROOT) }
+    var showAddSpeakerSheet by rememberSaveable { mutableStateOf(false) }
     var connectingMac by remember { mutableStateOf<String?>(null) }
     var bondedRefreshSeq by remember { mutableIntStateOf(0) }
     var atriPluginSupport by remember { mutableStateOf(false) }
     var atriPlugins by remember { mutableStateOf<List<AtriPluginInfo>>(emptyList()) }
-    var showBigPlayer by remember { mutableStateOf(false) }
     val lastUserActionRef = remember { java.util.concurrent.atomic.AtomicLong(0L) }
     val rejectedOldTitleRef = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val rejectedOldTrackIdRef = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
@@ -514,8 +523,8 @@ fun AtriOSApp(
     val trackTransitionJobRef = remember { java.util.concurrent.atomic.AtomicReference<Job?>(null) }
     val lastSavedSpeakerKeyRef = remember { java.util.concurrent.atomic.AtomicReference<String>("") }
     var isTrackTransitioning by remember { mutableStateOf(false) }
-    var showVolumeSheet by remember { mutableStateOf(false) }
-    var showEqSheet by remember { mutableStateOf(false) }
+    var showVolumeSheet by rememberSaveable { mutableStateOf(false) }
+    var showEqSheet by rememberSaveable { mutableStateOf(false) }
     var pendingSeek by remember { mutableStateOf<PendingMusicSeek?>(null) }
     var playbackClock by remember { mutableStateOf(PlaybackClock(status.ymusic, android.os.SystemClock.elapsedRealtime())) }
     var liveElapsedMs by remember { mutableLongStateOf(0L) }
@@ -1191,7 +1200,7 @@ fun AtriOSApp(
                                     )
                                     IconButton(
                                         onClick = { data.dismiss() },
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
@@ -1237,18 +1246,23 @@ fun AtriOSApp(
                         AnimatedContent(
                             targetState = inSpeakerView,
                             transitionSpec = {
+    if (reducedMotion) {
+        EnterTransition.None togetherWith ExitTransition.None
+    } else {
                                 val enterOffset = if (targetState) 1 else -1
                                 (slideInVertically(
-                                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f)
+                                    animationSpec = spring(dampingRatio = 1f, stiffness = 380f)
                                 ) { (it * 0.55f).toInt() * enterOffset } +
                                     fadeIn(tween(200)))
                                     .togetherWith(
                                         slideOutVertically(
-                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
+                                            animationSpec = spring(dampingRatio = 1f, stiffness = 420f)
                                         ) { -(it * 0.45f).toInt() * enterOffset } +
                                             fadeOut(tween(150))
                                     )
-                            },
+
+    }
+                },
                             label = "bottomDockSwap"
                         ) { speakerDock ->
                             Row(
@@ -1271,11 +1285,7 @@ fun AtriOSApp(
                                             tween(TypeUI.MotionFastMs),
                                             label = "speakerNavTint"
                                         )
-                                        val iconScale by animateFloatAsState(
-                                            if (sel) 1.12f else 1.0f,
-                                            spring(dampingRatio = 0.62f, stiffness = 440f),
-                                            label = "speakerNavScale"
-                                        )
+                                        // Selection uses color + background only; scaling icons makes navigation feel unstable.
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
@@ -1310,19 +1320,14 @@ fun AtriOSApp(
                                                 imageVector = tab.icon,
                                                 contentDescription = tab.label,
                                                 tint = itemTint,
-                                                modifier = Modifier
-                                                    .size(22.dp)
-                                                    .graphicsLayer {
-                                                        scaleX = iconScale
-                                                        scaleY = iconScale
-                                                    }
+                                                modifier = Modifier.size(22.dp)
                                             )
                                             Spacer(Modifier.height(2.dp))
                                             Text(
                                                 text = tab.label,
                                                 color = itemTint,
                                                 fontSize = 11.sp,
-                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                                fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -1341,11 +1346,7 @@ fun AtriOSApp(
                                             tween(TypeUI.MotionFastMs),
                                             label = "navTint"
                                         )
-                                        val iconScale by animateFloatAsState(
-                                            if (sel) 1.12f else 1.0f,
-                                            spring(dampingRatio = 0.62f, stiffness = 440f),
-                                            label = "navScale"
-                                        )
+                                        // Selection uses color + background only; scaling icons makes navigation feel unstable.
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
@@ -1382,19 +1383,14 @@ fun AtriOSApp(
                                                 imageVector = tab.icon,
                                                 contentDescription = tab.label,
                                                 tint = itemTint,
-                                                modifier = Modifier
-                                                    .size(22.dp)
-                                                    .graphicsLayer {
-                                                        scaleX = iconScale
-                                                        scaleY = iconScale
-                                                    }
+                                                modifier = Modifier.size(22.dp)
                                             )
                                             Spacer(Modifier.height(2.dp))
                                             Text(
                                                 text = tab.label,
                                                 color = itemTint,
                                                 fontSize = 11.sp,
-                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                                fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -1412,19 +1408,8 @@ fun AtriOSApp(
                     modifier = Modifier.fillMaxSize().padding(pad),
                     transitionSpec = {
                         val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                        (slideInHorizontally(
-                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f)
-                        ) { (it * 0.28f).toInt() * dir } +
-                            scaleIn(initialScale = 0.95f, animationSpec = tween(240, easing = FastOutSlowInEasing)) +
-                            fadeIn(tween(220)))
-                            .togetherWith(
-                                slideOutHorizontally(
-                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f)
-                                ) { -(it * 0.22f).toInt() * dir } +
-                                    scaleOut(targetScale = 0.96f, animationSpec = tween(180)) +
-                                    fadeOut(tween(160))
-                            )
-                    },
+                        atriSharedAxisX(dir, reducedMotion)
+},
                     label = "tabTransition"
                 ) { currentTab ->
                     val currentDeviceId = relayConfig.deviceId
@@ -1620,21 +1605,10 @@ fun AtriOSApp(
                             AnimatedContent(
                                 targetState = openedSpeakerMac,
                                 transitionSpec = {
-                                    val enteringSpeaker = targetState != null && initialState == null
-                                    val dir = if (enteringSpeaker) 1 else -1
-                                    (slideInHorizontally(
-                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 330f)
-                                    ) { (it * 0.24f).toInt() * dir } +
-                                        scaleIn(initialScale = if (enteringSpeaker) 0.94f else 0.97f, animationSpec = tween(240, easing = FastOutSlowInEasing)) +
-                                        fadeIn(tween(220)))
-                                        .togetherWith(
-                                            slideOutHorizontally(
-                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 330f)
-                                            ) { -(it * 0.18f).toInt() * dir } +
-                                                scaleOut(targetScale = 0.96f, animationSpec = tween(180)) +
-                                                fadeOut(tween(160))
-                                        )
-                                },
+                                val enteringSpeaker = targetState != null && initialState == null
+                                val dir = if (enteringSpeaker) 1 else -1
+                                atriSharedAxisX(dir, reducedMotion)
+},
                                 label = "hubSpeakerTransition"
                             ) { activeSpeakerMac ->
                             if (activeSpeakerMac == null) {
@@ -1713,7 +1687,7 @@ fun AtriOSApp(
                                 val openedSavedSpeaker = uniqueSavedSpeakers.firstOrNull { it.mac.equals(targetMac, ignoreCase = true) }
                                 val isOpenedSpeakerConnected = connected && (
                                     targetMac == "__active__" ||
-                                        (activeDevice != null && activeDevice!!.address.equals(targetMac, ignoreCase = true)) ||
+                                        (activeDevice?.address.equals(targetMac, ignoreCase = true)) ||
                                         (activeDevice == null && client.isRelayActive())
                                     )
                                 val isOpenedSpeakerConnecting = isConnecting && (
@@ -1729,19 +1703,8 @@ fun AtriOSApp(
                                     targetState = speakerTab,
                                     transitionSpec = {
                                         val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                                        (slideInHorizontally(
-                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
-                                        ) { (it * 0.24f).toInt() * dir } +
-                                            scaleIn(initialScale = 0.96f, animationSpec = tween(220, easing = FastOutSlowInEasing)) +
-                                            fadeIn(tween(200)))
-                                            .togetherWith(
-                                                slideOutHorizontally(
-                                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
-                                                ) { -(it * 0.18f).toInt() * dir } +
-                                                    scaleOut(targetScale = 0.96f, animationSpec = tween(170)) +
-                                                    fadeOut(tween(150))
-                                            )
-                                    },
+                                        atriSharedAxisX(dir, reducedMotion, slideFraction = 0.14f)
+},
                                     label = "speakerTabTransition"
                                 ) { curSpeakerTab ->
                                 when (curSpeakerTab) {
@@ -1849,10 +1812,7 @@ fun AtriOSApp(
                                                         .size(54.dp)
                                                         .align(Alignment.CenterStart)
                                                         .clip(CircleShape)
-                                                        .clickable(
-                                                            interactionSource = remember { MutableInteractionSource() },
-                                                            indication = null
-                                                        ) {
+                                                        .clickable {
                                                             openedSpeakerMac = null
                                                             speakerTab = SpeakerTab.CONTROL
                                                             speakerSettingsPage = SpeakerSettingsPage.ROOT
@@ -1906,7 +1866,7 @@ fun AtriOSApp(
                                                                     .size(6.dp)
                                                                     .clip(CircleShape)
                                                                     .background(
-                                                                        if (isOpenedSpeakerConnected) Color(0xFF4ADE80)
+                                                                        if (isOpenedSpeakerConnected) TypeUI.Success
                                                                         else TypeUI.Destructive.copy(alpha = 0.80f)
                                                                     )
                                                             )
@@ -2076,17 +2036,10 @@ fun AtriOSApp(
                                         AnimatedContent(
                                             targetState = speakerSettingsPage,
                                         transitionSpec = {
-                                            val forward = targetState != initialState.parent
-                                            val dir = if (forward) 1 else -1
-                                            (slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 340f)) { (it * 0.32f).toInt() * dir } +
-                                                scaleIn(initialScale = 0.96f, animationSpec = tween(220)) +
-                                                fadeIn(tween(200)))
-                                                .togetherWith(
-                                                    slideOutHorizontally(spring(dampingRatio = 0.86f, stiffness = 340f)) { -(it * 0.25f).toInt() * dir } +
-                                                        scaleOut(targetScale = 0.96f, animationSpec = tween(170)) +
-                                                        fadeOut(tween(150))
-                                                )
-                                        },
+                                                val forward = targetState != initialState.parent
+                                                val dir = if (forward) 1 else -1
+                                                atriSharedAxisX(dir, reducedMotion, slideFraction = 0.14f)
+},
                                         label = "speakerSettingsTransition"
                                     ) { curPage ->
                                         if (curPage == SpeakerSettingsPage.INTEGRATIONS) {
@@ -2142,7 +2095,7 @@ fun AtriOSApp(
                                                                     onClick = { speakerSettingsPage = SpeakerSettingsPage.NETWORK }
                                                                 )
                                                             }
-                                                            HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                            HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                             AtriSettingsRow(
                                                                 icon = Icons.Rounded.Extension,
                                                                 title = "Интеграции и сервисы",
@@ -2191,7 +2144,7 @@ fun AtriOSApp(
                                                                     accentColor = palette.accent,
                                                                     onClick = { speakerSettingsPage = SpeakerSettingsPage.SOUND }
                                                                 )
-                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                                 AtriSettingsRow(
                                                                     icon = Icons.Rounded.LightMode,
                                                                     title = "Экран и кольцо",
@@ -2199,7 +2152,7 @@ fun AtriOSApp(
                                                                     accentColor = palette.accent,
                                                                     onClick = { speakerSettingsPage = SpeakerSettingsPage.LIGHTING }
                                                                 )
-                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                                 AtriSettingsRow(
                                                                     icon = Icons.Rounded.AutoAwesome,
                                                                     title = "Ассистент и плагины",
@@ -2210,7 +2163,7 @@ fun AtriOSApp(
                                                                         client.requestAtriPlugins()
                                                                     }
                                                                 )
-                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                                 AtriSettingsRow(
                                                                     icon = Icons.Rounded.Home,
                                                                     title = "Комната и имя",
@@ -2250,7 +2203,7 @@ fun AtriOSApp(
                                                                     accentColor = palette.accent,
                                                                     onClick = { speakerSettingsPage = SpeakerSettingsPage.TIME }
                                                                 )
-                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                                 AtriSettingsRow(
                                                                     icon = Icons.Rounded.SystemUpdate,
                                                                     title = "Обновление прошивки (OTA)",
@@ -2261,11 +2214,15 @@ fun AtriOSApp(
                                                                         client.otaStatus()
                                                                     }
                                                                 )
-                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                                 AtriSettingsRow(
-                                                                    icon = Icons.Rounded.Info,
-                                                                    title = "Об устройстве",
-                                                                    subtitle = status.model.ifBlank { "Модель, ревизия, диагностика" },
+                                                                    icon = SpeakerSettingsPage.ABOUT.icon,
+                                                                    title = SpeakerSettingsPage.ABOUT.title,
+                                                                    subtitle = listOfNotNull(
+                                                                        status.model.takeIf { it.isNotBlank() },
+                                                                        status.rev.takeIf { it.isNotBlank() },
+                                                                        status.fwVersion.takeIf { it.isNotBlank() }?.let { "v$it" }
+                                                                    ).joinToString(" · ").ifBlank { "Модель, ревизия, прошивка" },
                                                                     accentColor = palette.accent,
                                                                     onClick = { speakerSettingsPage = SpeakerSettingsPage.ABOUT }
                                                                 )
@@ -2293,7 +2250,7 @@ fun AtriOSApp(
                                                                 onClick = { showRebootDialog = true }
                                                             )
                                                         }
-                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                        HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                         AtriSettingsRow(
                                                             icon = Icons.Rounded.LinkOff,
                                                             title = "Удалить колонку из списка",
@@ -2421,9 +2378,9 @@ fun AtriOSApp(
                                                                             else -> "Работает"
                                                                         }
                                                                         val statusPillColor = when {
-                                                                            isHealthy -> Color(0xFF4ADE80)
+                                                                            isHealthy -> TypeUI.Success
                                                                             plugin.lastError.isNotEmpty() -> TypeUI.Destructive
-                                                                            plugin.enabled -> Color(0xFFFBBF24)
+                                                                            plugin.enabled -> TypeUI.Warning
                                                                             else -> TypeUI.TextSecondary
                                                                         }
                                                                         val hasSettings = plugin.settingSchema.isNotEmpty()
@@ -2528,7 +2485,11 @@ fun AtriOSApp(
                                                                                         )
                                                                                     }
 
-                                                                                    AnimatedVisibility(visible = expanded) {
+                                                                                    AnimatedVisibility(
+                                                                                        visible = expanded,
+                                                                                        enter = atriExpandIn(reducedMotion),
+                                                                                        exit = atriExpandOut(reducedMotion)
+                                                                                    ) {
                                                                                         Column(
                                                                                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                                                                                             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -2569,7 +2530,7 @@ fun AtriOSApp(
                                                                     accentColor = palette.accent,
                                                                     onClick = { showVolumeSheet = true }
                                                                 )
-                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                                 AtriSettingsRow(
                                                                     icon = Icons.Rounded.Equalizer,
                                                                     title = "Эквалайзер",
@@ -2577,7 +2538,7 @@ fun AtriOSApp(
                                                                     accentColor = palette.accent,
                                                                     onClick = { showEqSheet = true }
                                                                 )
-                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                                 AtriSettingsRow(
                                                                     icon = SpeakerSettingsPage.QUALITY.icon,
                                                                     title = SpeakerSettingsPage.QUALITY.title,
@@ -2638,16 +2599,123 @@ fun AtriOSApp(
                                                     }
                                                     SpeakerSettingsPage.ABOUT -> {
                                                         guardedItem {
-                                                            AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                                    AtriSectionTitle(text = "Сведения об устройстве")
-                                                                    InfoRow("Модель", status.model.ifBlank { "—" })
-                                                                    InfoRow("Кодовое имя", status.codename.ifBlank { "—" })
-                                                                    InfoRow("Ревизия", status.rev.ifBlank { "—" })
-                                                                    InfoRow("Платформа (SoC)", status.soc.substringBefore("(").trim().ifBlank { "—" })
-                                                                    InfoRow("Прошивка", if (status.fwVersion.isNotBlank()) "v${status.fwVersion}" else "—")
-                                                                    if (relayConfig.deviceId.isNotBlank()) {
-                                                                        InfoRow("Device ID", relayConfig.deviceId)
+                                                            AtriSurfaceCard(
+                                                                containerColor = palette.cardBg,
+                                                                contentPadding = PaddingValues(16.dp)
+                                                            ) {
+                                                                Column(
+                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                                ) {
+                                                                    Surface(
+                                                                        modifier = Modifier.fillMaxWidth(),
+                                                                        shape = RoundedCornerShape(20.dp),
+                                                                        color = palette.accent.copy(alpha = 0.10f),
+                                                                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.24f))
+                                                                    ) {
+                                                                        Row(
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .padding(16.dp),
+                                                                            verticalAlignment = Alignment.CenterVertically,
+                                                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                                        ) {
+                                                                            Surface(
+                                                                                modifier = Modifier.size(60.dp),
+                                                                                shape = RoundedCornerShape(18.dp),
+                                                                                color = palette.accent.copy(alpha = 0.16f),
+                                                                                border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.28f))
+                                                                            ) {
+                                                                                Box(contentAlignment = Alignment.Center) {
+                                                                                    Icon(
+                                                                                        imageVector = SpeakerSettingsPage.ABOUT.icon,
+                                                                                        contentDescription = null,
+                                                                                        tint = palette.accent,
+                                                                                        modifier = Modifier.size(29.dp)
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                            Column(
+                                                                                modifier = Modifier.weight(1f),
+                                                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                                            ) {
+                                                                                Text(
+                                                                                    text = status.model.ifBlank { "AtriOS Speaker" },
+                                                                                    color = TypeUI.TextPrimary,
+                                                                                    fontWeight = FontWeight.Bold,
+                                                                                    fontSize = 20.sp,
+                                                                                    letterSpacing = (-0.25).sp,
+                                                                                    maxLines = 1,
+                                                                                    overflow = TextOverflow.Ellipsis
+                                                                                )
+                                                                                Text(
+                                                                                    text = listOfNotNull(
+                                                                                        status.codename.takeIf { it.isNotBlank() },
+                                                                                        status.rev.takeIf { it.isNotBlank() },
+                                                                                        status.soc.substringBefore("(").trim().takeIf { it.isNotBlank() }
+                                                                                    ).joinToString(" · ").ifBlank { "Подробные сведения о колонке" },
+                                                                                    color = TypeUI.TextSecondary,
+                                                                                    fontSize = 12.sp,
+                                                                                    maxLines = 2,
+                                                                                    overflow = TextOverflow.Ellipsis
+                                                                                )
+                                                                            }
+                                                                            Surface(
+                                                                                shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                                                                color = if (isOpenedSpeakerConnected) {
+                                                                                    TypeUI.Success.copy(alpha = 0.15f)
+                                                                                } else {
+                                                                                    TypeUI.TextSecondary.copy(alpha = 0.12f)
+                                                                                },
+                                                                                border = BorderStroke(
+                                                                                    1.dp,
+                                                                                    if (isOpenedSpeakerConnected) TypeUI.Success.copy(alpha = 0.24f) else TypeUI.Hairline
+                                                                                )
+                                                                            ) {
+                                                                                Text(
+                                                                                    text = if (isOpenedSpeakerConnected) "В сети" else "Не в сети",
+                                                                                    color = if (isOpenedSpeakerConnected) TypeUI.Success else TypeUI.TextSecondary,
+                                                                                    fontSize = 11.sp,
+                                                                                    fontWeight = FontWeight.SemiBold,
+                                                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+
+                                                                    Row(
+                                                                        modifier = Modifier.fillMaxWidth(),
+                                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                                    ) {
+                                                                        DeviceFactTile(
+                                                                            label = "Модель",
+                                                                            value = status.model.ifBlank { "—" },
+                                                                            icon = Icons.Rounded.Speaker,
+                                                                            accentColor = palette.accent,
+                                                                            modifier = Modifier.weight(1f)
+                                                                        )
+                                                                        DeviceFactTile(
+                                                                            label = "Ревизия",
+                                                                            value = status.rev.ifBlank { "—" },
+                                                                            icon = Icons.Rounded.Memory,
+                                                                            accentColor = palette.accent,
+                                                                            modifier = Modifier.weight(1f)
+                                                                        )
+                                                                    }
+
+                                                                    AtriSurfaceCard(
+                                                                        containerColor = palette.cardHighBg,
+                                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                                                                    ) {
+                                                                        DeviceInfoRow("Кодовое имя", status.codename.ifBlank { "—" })
+                                                                        HorizontalDivider(color = TypeUI.Hairline)
+                                                                        DeviceInfoRow("Платформа (SoC)", status.soc.substringBefore("(").trim().ifBlank { "—" })
+                                                                        HorizontalDivider(color = TypeUI.Hairline)
+                                                                        DeviceInfoRow("Прошивка", if (status.fwVersion.isNotBlank()) "v${status.fwVersion}" else "—")
+                                                                        if (relayConfig.deviceId.isNotBlank()) {
+                                                                            HorizontalDivider(color = TypeUI.Hairline)
+                                                                            DeviceInfoRow("Device ID", relayConfig.deviceId)
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -2667,13 +2735,20 @@ fun AtriOSApp(
                                                             var gwInput by remember(relayConfig.gatewayUrl) { mutableStateOf(relayConfig.gatewayUrl) }
                                                             var didInput by remember(relayConfig.deviceId) { mutableStateOf(relayConfig.deviceId) }
                                                             var tokInput by remember(relayConfig.token) { mutableStateOf(relayConfig.token) }
-                                                            AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                                    AtriSectionTitle(text = "Удалённый Relay (отладка)")
-                                                                    Text(
-                                                                        "Настраивается автоматически при подключении по Bluetooth. Ручной ввод нужен только для диагностики.",
-                                                                        color = TypeUI.TextSecondary,
-                                                                        fontSize = 12.sp
+                                                            AtriSurfaceCard(
+                                                                containerColor = palette.cardBg,
+                                                                contentPadding = PaddingValues(16.dp)
+                                                            ) {
+                                                                Column(
+                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                                ) {
+                                                                    DiagnosticCardHeader(
+                                                                        icon = Icons.Rounded.CloudSync,
+                                                                        title = "Удалённый Relay",
+                                                                        subtitle = "Настраивается автоматически. Ручной ввод — только для диагностики.",
+                                                                        accentColor = palette.accent,
+                                                                        badge = if (client.isRelayActive()) "TLS" else "BT"
                                                                     )
                                                                     OutlinedTextField(
                                                                         value = gwInput,
@@ -2681,7 +2756,7 @@ fun AtriOSApp(
                                                                         label = { Text("HTTPS шлюз") },
                                                                         placeholder = { Text("https://ai.leftymods.tech") },
                                                                         singleLine = true,
-                                                                        modifier = Modifier.fillMaxWidth(),
+                                                                        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                                                                         shape = RoundedCornerShape(14.dp)
                                                                     )
                                                                     OutlinedTextField(
@@ -2689,7 +2764,7 @@ fun AtriOSApp(
                                                                         onValueChange = { didInput = it },
                                                                         label = { Text("Device ID") },
                                                                         singleLine = true,
-                                                                        modifier = Modifier.fillMaxWidth(),
+                                                                        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                                                                         shape = RoundedCornerShape(14.dp)
                                                                     )
                                                                     OutlinedTextField(
@@ -2698,21 +2773,26 @@ fun AtriOSApp(
                                                                         label = { Text("Bearer токен") },
                                                                         singleLine = true,
                                                                         visualTransformation = PasswordVisualTransformation(),
-                                                                        modifier = Modifier.fillMaxWidth(),
+                                                                        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                                                                         shape = RoundedCornerShape(14.dp)
                                                                     )
                                                                     Button(
                                                                         onClick = {
                                                                             val cfg = RelayConfig(gwInput.trim(), didInput.trim(), tokInput.trim())
                                                                             relayConfig = cfg
-                                                                            storage.saveRelayConfig(cfg)
+                                                                            val persisted = storage.saveRelayConfig(cfg)
                                                                             connectingMac = null
                                                                             autoConnectState = "trying"
                                                                             client.connectRelay(cfg.gatewayUrl, cfg.deviceId, cfg.token)
-                                                                            scope.launch { snackbarHostState.showSnackbar("Relay сохранён, подключаемся...") }
+                                                                            scope.launch {
+                                                                                snackbarHostState.showSnackbar(
+                                                                                    if (persisted) "Relay сохранён, подключаемся..."
+                                                                                    else "Relay применён, но токен не сохранился в Keystore — после перезапуска потребуется ввести заново"
+                                                                                )
+                                                                            }
                                                                         },
                                                                         enabled = gwInput.trim().startsWith("https://") && didInput.isNotBlank() && tokInput.isNotBlank(),
-                                                                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                                                                        modifier = Modifier.fillMaxWidth().height(52.dp),
                                                                         shape = RoundedCornerShape(TypeUI.RadiusPill),
                                                                         colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
                                                                     ) {
@@ -2723,8 +2803,8 @@ fun AtriOSApp(
                                                         }
                                                         guardedItem {
                                                             val canUseTerminal = activeDevice != null && !client.isRelayActive()
-                                                            var debugSection by remember { mutableStateOf("ALL") }
-                                                            var logFilter by remember { mutableStateOf("ALL") }
+                                                            var debugSection by rememberSaveable { mutableStateOf("ALL") }
+                                                            var logFilter by rememberSaveable { mutableStateOf("ALL") }
                                                             val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
                                                             var logRev by remember { mutableIntStateOf(DebugLogStore.version) }
                                                             DisposableEffect(Unit) {
@@ -2741,18 +2821,21 @@ fun AtriOSApp(
                                                                         "E2EE" -> entry.tag == "E2EE"
                                                                         else -> true
                                                                     }
-                                                                }.take(80)
+                                                                }.take(120)
                                                             }
+                                                            val errorsCount = remember(logRev) { DebugLogStore.errorCount.get() }
+                                                            val requestsCount = remember(logRev) { DebugLogStore.totalRequests.get() }
+                                                            val retriesCount = remember(logRev) { DebugLogStore.retryCount.get() }
 
-                                                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                                val secChips = listOf(
+                                                                    "ALL" to "Все",
+                                                                    "DIAG" to "Диагностика",
+                                                                    "LOGS" to "Логи (${DebugLogStore.entries.size})",
+                                                                    "E2EE" to "Терминал",
+                                                                    "HW" to "Тест звука"
+                                                                ).filter { (id, _) -> id != "E2EE" || canUseTerminal }
                                                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                                    val secChips = listOf(
-                                                                        "ALL" to "Все",
-                                                                        "DIAG" to "Диагностика",
-                                                                        "LOGS" to "Логи (${DebugLogStore.entries.size})",
-                                                                        "E2EE" to "Терминал",
-                                                                        "HW" to "Тест звука"
-                                                                    ).filter { (id, _) -> id != "E2EE" || canUseTerminal }
                                                                     items(secChips.size) { i ->
                                                                         val (id, label) = secChips[i]
                                                                         FilterChip(
@@ -2763,84 +2846,121 @@ fun AtriOSApp(
                                                                     }
                                                                 }
 
-                                                                if (debugSection == "ALL" || debugSection == "DIAG") {
-                                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                                AnimatedVisibility(
+    visible = debugSection == "ALL" || debugSection == "DIAG",
+    enter = atriExpandIn(reducedMotion),
+    exit = atriExpandOut(reducedMotion)
+) {
+                                                                    AtriSurfaceCard(containerColor = palette.cardBg, contentPadding = PaddingValues(16.dp)) {
                                                                         Column(
                                                                             modifier = Modifier.fillMaxWidth(),
-                                                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                                            verticalArrangement = Arrangement.spacedBy(12.dp)
                                                                         ) {
                                                                             Row(
                                                                                 modifier = Modifier.fillMaxWidth(),
                                                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                                                 verticalAlignment = Alignment.CenterVertically
                                                                             ) {
-                                                                                Text("Соединение и телеметрия", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                                                                                Surface(
-                                                                                    shape = RoundedCornerShape(TypeUI.RadiusPill),
-                                                                                    color = palette.accent.copy(alpha = 0.16f)
-                                                                                ) {
-                                                                                    Text(
-                                                                                        if (client.isRelayActive()) "TLS Relay" else "BT RFCOMM",
-                                                                                        color = palette.accent,
-                                                                                        fontSize = 11.sp,
-                                                                                        fontWeight = FontWeight.SemiBold,
-                                                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                                                    )
+                                                                                DiagnosticCardHeader(
+                                                                                    icon = Icons.Rounded.Insights,
+                                                                                    title = "Соединение и телеметрия",
+                                                                                    subtitle = if (client.isRelayActive()) "Защищённый удалённый транспорт" else "Bluetooth RFCOMM",
+                                                                                    accentColor = palette.accent,
+                                                                                    badge = if (client.isRelayActive()) "TLS Relay" else "BT RFCOMM",
+                                                                                    modifier = Modifier.weight(1f)
+                                                                                )
+                                                                            }
+                                                                            Row(
+                                                                                modifier = Modifier.fillMaxWidth(),
+                                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                                            ) {
+                                                                                DeviceFactTile(
+                                                                                    label = "Задержка",
+                                                                                    value = "${DebugLogStore.lastLatencyMs} мс",
+                                                                                    icon = Icons.Rounded.Timer,
+                                                                                    accentColor = palette.accent,
+                                                                                    modifier = Modifier.weight(1f)
+                                                                                )
+                                                                                DeviceFactTile(
+                                                                                    label = "Средняя",
+                                                                                    value = "${DebugLogStore.avgLatencyMs} мс",
+                                                                                    icon = Icons.Rounded.Speed,
+                                                                                    accentColor = palette.accent,
+                                                                                    modifier = Modifier.weight(1f)
+                                                                                )
+                                                                            }
+                                                                            AtriSurfaceCard(
+                                                                                containerColor = palette.cardHighBg,
+                                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                                                            ) {
+                                                                                DeviceInfoRow("Средняя задержка", "${DebugLogStore.avgLatencyMs} мс")
+                                                                                HorizontalDivider(color = TypeUI.Hairline)
+                                                                                DeviceInfoRow("Запросы", requestsCount.toString())
+                                                                                HorizontalDivider(color = TypeUI.Hairline)
+                                                                                DeviceInfoRow("Повторы", retriesCount.toString())
+                                                                                HorizontalDivider(color = TypeUI.Hairline)
+                                                                                DeviceInfoRow("Ошибки", errorsCount.toString())
+                                                                                HorizontalDivider(color = TypeUI.Hairline)
+                                                                                DeviceInfoRow("Кэш Яндекс Музыки", "Сфер: ${ymOrbs.size} · ${if (ymCollection.loaded) "${ymCollection.likesCount} л." else "—"}")
+                                                                                HorizontalDivider(color = TypeUI.Hairline)
+                                                                                DeviceInfoRow("VQE / AEC", if (status.vqe.refActive) "ERLE %.1f дБ · SNR %.1f дБ · MIC #%d".format(status.vqe.erleDb, status.vqe.snrDb, status.vqe.bestMic) else "Ожидание опорного сигнала")
+                                                                                val vqe = status.vqe
+                                                                                vqe.noiseSuppression?.let { ns ->
+                                                                                    val mode = if (vqe.sampleAgeMs != null && vqe.sampleAgeMs > 5000) {
+                                                                                        "Нет свежих данных"
+                                                                                    } else if (ns.active) "Активен" else ns.mode
+                                                                                    HorizontalDivider(color = TypeUI.Hairline)
+                                                                                    DeviceInfoRow("Шумодав (VQE / DSP)", mode)
+                                                                                    HorizontalDivider(color = TypeUI.Hairline)
+                                                                                    DeviceInfoRow("Обработка", "%.1f мс в среднем · %.1f мс макс.".format(ns.averageMs, ns.peakMs))
+                                                                                    HorizontalDivider(color = TypeUI.Hairline)
+                                                                                    DeviceInfoRow("Блоки с превышением 16 мс", "${ns.deadlineMisses} из ${ns.hops}")
                                                                                 }
+                                                                                HorizontalDivider(color = TypeUI.Hairline)
+                                                                                DeviceInfoRow("Задержка VQE / Barge-In", "${status.vqe.lagMs} мс · ${if (status.vqe.bargeIn) "Речь" else "Готово"}")
                                                                             }
-                                                                            InfoRow("Задержка (RTT)", "${DebugLogStore.lastLatencyMs} мс (ср. ${DebugLogStore.avgLatencyMs} мс)")
-                                                                            InfoRow("Запросы / Повторы / Ош.", "${DebugLogStore.totalRequests.get()} / ${DebugLogStore.retryCount.get()} / ${DebugLogStore.errorCount.get()}")
-                                                                            InfoRow("Кэш Яндекс Музыки", "Сфер: ${ymOrbs.size} · Коллекция: ${if (ymCollection.loaded) "${ymCollection.likesCount} л." else "—"}")
-                                                                            InfoRow("VQE / AEC", if (status.vqe.refActive) "ERLE %.1f дБ · SNR %.1f дБ · MIC #%d".format(status.vqe.erleDb, status.vqe.snrDb, status.vqe.bestMic) else "Ожидание опорного сигнала")
-                                                                            val vqe = status.vqe
-                                                                            vqe.noiseSuppression?.let { ns ->
-                                                                                val mode = if (vqe.sampleAgeMs != null && vqe.sampleAgeMs > 5000) {
-                                                                                    "Нет свежих данных"
-                                                                                } else if (ns.active) "Активен" else ns.mode
-                                                                                InfoRow("Шумодав (VQE / DSP)", mode)
-                                                                                InfoRow("Обработка", "%.1f мс в среднем · %.1f мс макс.".format(ns.averageMs, ns.peakMs))
-                                                                                InfoRow("Блоки с превышением 16 мс", "${ns.deadlineMisses} из ${ns.hops}")
-                                                                            }
-                                                                            InfoRow("Задержка VQE / Barge-In", "${status.vqe.lagMs} мс · ${if (status.vqe.bargeIn) "Речь" else "Готово"}")
                                                                         }
                                                                     }
                                                                     TelemetryCard(status = status)
                                                                 }
 
-                                                                if (debugSection == "ALL" || debugSection == "LOGS") {
-                                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                                AnimatedVisibility(
+    visible = debugSection == "ALL" || debugSection == "LOGS",
+    enter = atriExpandIn(reducedMotion),
+    exit = atriExpandOut(reducedMotion)
+) {
+                                                                    AtriSurfaceCard(containerColor = palette.cardBg, contentPadding = PaddingValues(16.dp)) {
                                                                         Column(
                                                                             modifier = Modifier.fillMaxWidth(),
-                                                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                                            verticalArrangement = Arrangement.spacedBy(12.dp)
                                                                         ) {
                                                                             Row(
                                                                                 modifier = Modifier.fillMaxWidth(),
                                                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                                                 verticalAlignment = Alignment.CenterVertically
                                                                             ) {
-                                                                                Column {
-                                                                                    Text("Логи диагностики", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                                                                                    Text(
-                                                                                        "Показано: ${filteredLogs.size} из ${DebugLogStore.entries.size}",
-                                                                                        color = TypeUI.TextSecondary,
-                                                                                        fontSize = 12.sp
-                                                                                    )
-                                                                                }
-                                                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                                DiagnosticCardHeader(
+                                                                                    icon = Icons.Rounded.ReceiptLong,
+                                                                                    title = "Логи диагностики",
+                                                                                    subtitle = "Показано: ${filteredLogs.size} из ${DebugLogStore.entries.size}",
+                                                                                    accentColor = palette.accent,
+                                                                                    modifier = Modifier.weight(1f)
+                                                                                )
+                                                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                                                     IconButton(
                                                                                         onClick = {
                                                                                             clipboard.setText(androidx.compose.ui.text.AnnotatedString(DebugLogStore.dumpText()))
                                                                                             scope.launch { snackbarHostState.showSnackbar("Логи скопированы") }
                                                                                         },
-                                                                                        modifier = Modifier.size(34.dp).clip(CircleShape).background(palette.cardHighBg)
+                                                                                        modifier = Modifier.size(48.dp).clip(CircleShape).background(palette.cardHighBg)
                                                                                     ) {
-                                                                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать", tint = TypeUI.TextPrimary, modifier = Modifier.size(16.dp))
+                                                                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать", tint = TypeUI.TextPrimary, modifier = Modifier.size(19.dp))
                                                                                     }
                                                                                     IconButton(
                                                                                         onClick = { DebugLogStore.clear() },
-                                                                                        modifier = Modifier.size(34.dp).clip(CircleShape).background(palette.cardHighBg)
+                                                                                        modifier = Modifier.size(48.dp).clip(CircleShape).background(palette.cardHighBg)
                                                                                     ) {
-                                                                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Очистить", tint = TypeUI.Destructive, modifier = Modifier.size(16.dp))
+                                                                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Очистить", tint = TypeUI.Destructive, modifier = Modifier.size(19.dp))
                                                                                     }
                                                                                 }
                                                                             }
@@ -2856,20 +2976,27 @@ fun AtriOSApp(
                                                                                 }
                                                                             }
                                                                             if (filteredLogs.isEmpty()) {
-                                                                                Text(
-                                                                                    "Нет записей для фильтра «$logFilter».",
-                                                                                    color = TypeUI.TextSecondary,
-                                                                                    fontSize = 12.sp
-                                                                                )
+                                                                                Surface(
+                                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                                    shape = RoundedCornerShape(14.dp),
+                                                                                    color = palette.cardHighBg
+                                                                                ) {
+                                                                                    Text(
+                                                                                        text = "Нет записей для фильтра «$logFilter».",
+                                                                                        color = TypeUI.TextSecondary,
+                                                                                        fontSize = 12.sp,
+                                                                                        modifier = Modifier.padding(14.dp)
+                                                                                    )
+                                                                                }
                                                                             } else {
                                                                                 Column(
                                                                                     modifier = Modifier
                                                                                         .fillMaxWidth()
-                                                                                        .heightIn(max = 240.dp)
-                                                                                        .clip(RoundedCornerShape(12.dp))
+                                                                                        .heightIn(max = 280.dp)
+                                                                                        .clip(RoundedCornerShape(14.dp))
                                                                                         .background(Color(0xFF0A0A0E))
                                                                                         .verticalScroll(rememberScrollState())
-                                                                                        .padding(10.dp),
+                                                                                        .padding(12.dp),
                                                                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                                                                 ) {
                                                                                     filteredLogs.forEach { entry ->
@@ -2879,13 +3006,20 @@ fun AtriOSApp(
                                                                                             "OK" -> if (entry.tag == "OFFLOAD") Color(0xFF4DD0E1) else Color(0xFF69F0AE)
                                                                                             else -> Color(0xFFB8B8C4)
                                                                                         }
-                                                                                        Text(
-                                                                                            "${entry.time} [${entry.level}/${entry.tag}] ${entry.message}",
-                                                                                            color = col,
-                                                                                            fontSize = 11.sp,
-                                                                                            lineHeight = 14.sp,
-                                                                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                                                                                        )
+                                                                                        Surface(
+                                                                                            modifier = Modifier.fillMaxWidth(),
+                                                                                            shape = RoundedCornerShape(8.dp),
+                                                                                            color = Color.White.copy(alpha = 0.025f)
+                                                                                        ) {
+                                                                                            Text(
+                                                                                                text = "${entry.time} [${entry.level}/${entry.tag}] ${entry.message}",
+                                                                                                color = col,
+                                                                                                fontSize = 11.sp,
+                                                                                                lineHeight = 15.sp,
+                                                                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                                                                            )
+                                                                                        }
                                                                                     }
                                                                                 }
                                                                             }
@@ -2893,34 +3027,36 @@ fun AtriOSApp(
                                                                     }
                                                                 }
 
-                                                                if (canUseTerminal && (debugSection == "ALL" || debugSection == "E2EE")) {
-                                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
+                                                                AnimatedVisibility(
+    visible = canUseTerminal && (debugSection == "ALL" || debugSection == "E2EE"),
+    enter = atriExpandIn(reducedMotion),
+    exit = atriExpandOut(reducedMotion)
+) {
+                                                                    AtriSurfaceCard(containerColor = palette.cardBg, contentPadding = PaddingValues(16.dp)) {
                                                                         Column(
                                                                             modifier = Modifier.fillMaxWidth(),
-                                                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                                            verticalArrangement = Arrangement.spacedBy(12.dp)
                                                                         ) {
                                                                             Row(
                                                                                 modifier = Modifier.fillMaxWidth(),
                                                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                                                 verticalAlignment = Alignment.CenterVertically
                                                                             ) {
-                                                                                Column(modifier = Modifier.weight(1f)) {
-                                                                                    Text("Терминал станции (E2EE)", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                                                                                    Text(
-                                                                                        termE2eeStatus,
-                                                                                        color = if (termE2eeReady) Color(0xFF69F0AE) else TypeUI.TextSecondary,
-                                                                                        fontSize = 12.sp,
-                                                                                        maxLines = 1,
-                                                                                        overflow = TextOverflow.Ellipsis
-                                                                                    )
-                                                                                }
+                                                                                DiagnosticCardHeader(
+                                                                                    icon = Icons.Rounded.Terminal,
+                                                                                    title = "Терминал станции (E2EE)",
+                                                                                    subtitle = termE2eeStatus,
+                                                                                    accentColor = if (termE2eeReady) TypeUI.Success else palette.accent,
+                                                                                    badge = if (termE2eeReady) "Готов" else "Подключить",
+                                                                                    modifier = Modifier.weight(1f)
+                                                                                )
                                                                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                                                                     if (termOutputLog.isNotBlank()) {
                                                                                         IconButton(
                                                                                             onClick = { termOutputLog = "" },
-                                                                                            modifier = Modifier.size(32.dp).clip(CircleShape).background(palette.cardHighBg)
+                                                                                            modifier = Modifier.size(48.dp).clip(CircleShape).background(palette.cardHighBg)
                                                                                         ) {
-                                                                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Очистить вывод", tint = TypeUI.Destructive, modifier = Modifier.size(16.dp))
+                                                                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Очистить вывод", tint = TypeUI.Destructive, modifier = Modifier.size(18.dp))
                                                                                         }
                                                                                     }
                                                                                     AtriPillButton(
@@ -2930,19 +3066,23 @@ fun AtriOSApp(
                                                                                     )
                                                                                 }
                                                                             }
-                                                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                                                                listOf("uptime", "free -m", "uname -a", "ps | head -n 12").forEach { qc ->
+                                                                            LazyRow(
+                                                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                                                modifier = Modifier.fillMaxWidth()
+                                                                            ) {
+                                                                                val quickCommands = listOf("uptime", "free -m", "uname -a", "ps | head -n 12")
+                                                                                items(quickCommands.size) { index ->
+                                                                                    val qc = quickCommands[index]
                                                                                     Surface(
                                                                                         shape = RoundedCornerShape(TypeUI.RadiusPill),
                                                                                         color = palette.cardHighBg,
                                                                                         border = BorderStroke(1.dp, TypeUI.Hairline),
-                                                                                        modifier = Modifier
-                                                                                            .clickable {
-                                                                                                termOutputLog = (termOutputLog + "\n$ $qc").trim()
-                                                                                                client.termE2eeExec(qc)
-                                                                                            }
+                                                                                        modifier = Modifier.clickable {
+                                                                                            termOutputLog = (termOutputLog + "\n$ $qc").trim()
+                                                                                            client.termE2eeExec(qc)
+                                                                                        }
                                                                                     ) {
-                                                                                        Text(qc.substringBefore(" "), color = TypeUI.TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                                                                        Text(qc.substringBefore(" "), color = TypeUI.TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                                                                                     }
                                                                                 }
                                                                             }
@@ -2956,7 +3096,7 @@ fun AtriOSApp(
                                                                                     onValueChange = { termCmdInput = it },
                                                                                     placeholder = { Text("sh команда (шифруется E2EE)...", fontSize = 12.sp) },
                                                                                     singleLine = true,
-                                                                                    modifier = Modifier.weight(1f),
+                                                                                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
                                                                                     shape = RoundedCornerShape(12.dp)
                                                                                 )
                                                                                 IconButton(
@@ -2968,7 +3108,7 @@ fun AtriOSApp(
                                                                                             termCmdInput = ""
                                                                                         }
                                                                                     },
-                                                                                    modifier = Modifier.size(44.dp).clip(CircleShape).background(palette.accent)
+                                                                                    modifier = Modifier.size(48.dp).clip(CircleShape).background(palette.accent)
                                                                                 ) {
                                                                                     Icon(Icons.Rounded.PlayArrow, contentDescription = "Выполнить", tint = palette.onAccent)
                                                                                 }
@@ -2977,17 +3117,17 @@ fun AtriOSApp(
                                                                                 Column(
                                                                                     modifier = Modifier
                                                                                         .fillMaxWidth()
-                                                                                        .heightIn(max = 200.dp)
-                                                                                        .clip(RoundedCornerShape(10.dp))
+                                                                                        .heightIn(max = 220.dp)
+                                                                                        .clip(RoundedCornerShape(12.dp))
                                                                                         .background(Color(0xFF070A08))
                                                                                         .verticalScroll(rememberScrollState())
-                                                                                        .padding(10.dp)
+                                                                                        .padding(12.dp)
                                                                                 ) {
                                                                                     Text(
                                                                                         termOutputLog,
                                                                                         color = Color(0xFF7CFF9E),
                                                                                         fontSize = 11.sp,
-                                                                                        lineHeight = 14.sp,
+                                                                                        lineHeight = 15.sp,
                                                                                         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                                                                                     )
                                                                                 }
@@ -2996,7 +3136,11 @@ fun AtriOSApp(
                                                                     }
                                                                 }
 
-                                                                if (debugSection == "ALL" || debugSection == "HW") {
+                                                                AnimatedVisibility(
+    visible = debugSection == "ALL" || debugSection == "HW",
+    enter = atriExpandIn(reducedMotion),
+    exit = atriExpandOut(reducedMotion)
+) {
                                                                     AtriActionBannerCard(
                                                                         icon = Icons.Rounded.GraphicEq,
                                                                         title = "Тест динамиков",
@@ -3032,15 +3176,8 @@ fun AtriOSApp(
                                 transitionSpec = {
                                     val forward = targetState != AppSettingsPage.ROOT
                                     val dir = if (forward) 1 else -1
-                                    (slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 340f)) { (it * 0.32f).toInt() * dir } +
-                                        scaleIn(initialScale = 0.96f, animationSpec = tween(220)) +
-                                        fadeIn(tween(200)))
-                                        .togetherWith(
-                                            slideOutHorizontally(spring(dampingRatio = 0.86f, stiffness = 340f)) { -(it * 0.25f).toInt() * dir } +
-                                                scaleOut(targetScale = 0.96f, animationSpec = tween(170)) +
-                                                fadeOut(tween(150))
-                                        )
-                                },
+                                    atriSharedAxisX(dir, reducedMotion, slideFraction = 0.14f)
+},
                                 label = "appSettingsTransition"
                             ) { curPage ->
                                 LazyColumn(
@@ -3082,7 +3219,7 @@ fun AtriOSApp(
                                                     accentColor = palette.accent,
                                                     onClick = { appSettingsPage = AppSettingsPage.APP_UPDATES }
                                                 )
-                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 56.dp))
+                                                HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                 AtriSettingsRow(
                                                     icon = Icons.Rounded.Info,
                                                     title = "О приложении",
@@ -3561,6 +3698,144 @@ private fun AtriIdOfflineLoginCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DiagnosticCardHeader(
+    title: String,
+    subtitle: String? = null,
+    icon: ImageVector,
+    accentColor: Color,
+    badge: String? = null,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AtriIconBadge(
+            icon = icon,
+            tint = accentColor,
+            containerColor = accentColor.copy(alpha = 0.14f),
+            size = 42.dp,
+            iconSize = 21.dp
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                color = TypeUI.TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = TypeUI.TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (badge != null) {
+            Surface(
+                shape = RoundedCornerShape(TypeUI.RadiusPill),
+                color = accentColor.copy(alpha = 0.13f)
+            ) {
+                Text(
+                    text = badge,
+                    color = accentColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceFactTile(
+    label: String,
+    value: String,
+    icon: ImageVector,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = accentColor.copy(alpha = 0.07f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.16f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            AtriIconBadge(
+                icon = icon,
+                tint = accentColor,
+                containerColor = accentColor.copy(alpha = 0.13f),
+                size = 34.dp,
+                iconSize = 17.dp
+            )
+            Text(
+                text = label,
+                color = TypeUI.TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                color = TypeUI.TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = TypeUI.TextSecondary,
+            fontSize = 14.sp,
+            modifier = Modifier.weight(0.45f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            color = TypeUI.TextPrimary,
+            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(0.55f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

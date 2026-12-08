@@ -226,6 +226,7 @@ fun SingleLiquidBlobShaderAura(
     audioBeat: Float = 0f,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = rememberReducedMotion()
     var extracted by remember(coverUrl) { mutableStateOf(CoverArtCache.getColors(coverUrl)) }
     LaunchedEffect(coverUrl) {
         if (coverUrl.isNotBlank()) {
@@ -235,36 +236,39 @@ fun SingleLiquidBlobShaderAura(
             extracted = null
         }
     }
-    val col1 by animateColorAsState(extracted?.c1 ?: palette.aura1, tween(800), label = "bc1")
-    val col2 by animateColorAsState(extracted?.c2 ?: palette.aura2, tween(800), label = "bc2")
-    val col3 by animateColorAsState(extracted?.c3 ?: palette.aura3, tween(800), label = "bc3")
+    val col1 by animateColorAsState(extracted?.c1 ?: palette.aura1, if (reducedMotion) snap() else tween(800), label = "bc1")
+    val col2 by animateColorAsState(extracted?.c2 ?: palette.aura2, if (reducedMotion) snap() else tween(800), label = "bc2")
+    val col3 by animateColorAsState(extracted?.c3 ?: palette.aura3, if (reducedMotion) snap() else tween(800), label = "bc3")
 
     val bassSmooth by animateFloatAsState(
         if (isPlaying) (audioBass + audioEnergy * 0.25f).coerceIn(0f, 1f) else 0.08f,
-        spring(dampingRatio = 0.72f, stiffness = 240f),
+        if (reducedMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 240f),
         label = "bbs"
     )
     val midSmooth by animateFloatAsState(
         if (isPlaying) audioMid.coerceIn(0f, 1f) else 0.06f,
-        spring(dampingRatio = 0.72f, stiffness = 240f),
+        if (reducedMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 240f),
         label = "bms"
     )
     val highSmooth by animateFloatAsState(
         if (isPlaying) audioHigh.coerceIn(0f, 1f) else 0.04f,
-        spring(dampingRatio = 0.68f, stiffness = 280f),
+        if (reducedMotion) snap() else spring(dampingRatio = 0.68f, stiffness = 280f),
         label = "bhs"
     )
     val beatSmooth by animateFloatAsState(
         if (isPlaying) audioBeat.coerceIn(0f, 1f) else 0f,
-        spring(dampingRatio = 0.60f, stiffness = 340f),
+        if (reducedMotion) snap() else spring(dampingRatio = 0.60f, stiffness = 340f),
         label = "bbt"
     )
 
     // Continuous smooth time counter (no jump at 2*PI so snoise3 & triNoise3D flow seamlessly forever)
     var shaderTime by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, reducedMotion) {
+        if (reducedMotion) return@LaunchedEffect
         var lastNs = withFrameNanos { it }
         while (true) {
+            // Idle frames don't need 60 fps; cap to ~15 fps when nothing is playing.
+            if (!isPlaying) kotlinx.coroutines.delay(50)
             val nowNs = withFrameNanos { it }
             val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
             lastNs = nowNs
@@ -283,7 +287,7 @@ fun SingleLiquidBlobShaderAura(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && agslShader != null) {
             agslShader.setFloatUniform("vScreenSize", size.width, size.height)
             agslShader.setFloatUniform("vTime", shaderTime)
-            agslShader.setFloatUniform("vScale", 1.12f + bassSmooth * 0.18f)
+            agslShader.setFloatUniform("vScale", 1.30f + bassSmooth * 0.18f)
             agslShader.setFloatUniform("vCol0", col1.red, col1.green, col1.blue)
             agslShader.setFloatUniform("vCol1", col2.red, col2.green, col2.blue)
             agslShader.setFloatUniform("vCol2", col3.red, col3.green, col3.blue)
@@ -299,7 +303,7 @@ fun SingleLiquidBlobShaderAura(
             // Smooth 3-layer Yandex Vibe fallback for Android <13
             val cx = size.width * 0.5f
             val cy = size.height * 0.44f
-            val baseR = size.minDimension * 0.86f * (1f + bassSmooth * 0.20f + beatSmooth * 0.12f)
+            val baseR = size.minDimension * 0.98f * (1f + bassSmooth * 0.20f + beatSmooth * 0.12f)
             val t = shaderTime
 
             val p0 = Offset(cx + cos(t * 0.7f) * baseR * 0.16f, cy + sin(t * 0.9f) * baseR * 0.14f)

@@ -40,6 +40,10 @@ class SpeakerStorage(
                 }
             }.sortedByDescending { it.lastSeenTs }
         } catch (_: Exception) {
+            // Keep the unreadable payload for manual recovery instead of silently losing it.
+            if (!prefs.contains(KEY_SPEAKERS_BACKUP)) {
+                prefs.edit().putString(KEY_SPEAKERS_BACKUP, raw).apply()
+            }
             emptyList()
         }
     }
@@ -78,14 +82,14 @@ class SpeakerStorage(
         token = readSecretFailClosed(KEY_RELAY_TOKEN)
     )
 
-    fun saveRelayConfig(cfg: RelayConfig) {
+    fun saveRelayConfig(cfg: RelayConfig): Boolean {
         prefs.edit()
             .putString(KEY_RELAY_URL, cfg.gatewayUrl.trim())
             .putString(KEY_RELAY_DID, cfg.deviceId.trim())
             .remove(KEY_RELAY_TOKEN) // Ensure legacy plaintext token is never written back
             .apply()
         val tok = cfg.token.trim()
-        if (tok.isEmpty()) {
+        return if (tok.isEmpty()) {
             secretStore.removeSecret(KEY_RELAY_TOKEN)
         } else {
             secretStore.putSecret(KEY_RELAY_TOKEN, tok)
@@ -95,6 +99,7 @@ class SpeakerStorage(
     companion object {
         private const val PREFS_NAME = "atrios_speakers"
         private const val KEY_SPEAKERS = "saved_speakers_v1"
+        private const val KEY_SPEAKERS_BACKUP = "saved_speakers_v1_corrupt_backup"
         private const val KEY_RELAY_URL = "relay_gateway_url_v1"
         private const val KEY_RELAY_DID = "relay_device_id_v1"
         private const val KEY_RELAY_TOKEN = "relay_token_v1"
@@ -128,10 +133,10 @@ class SpeakerStorage(
 
     fun loadYMusicToken(): String = readSecretFailClosed(KEY_YMUSIC_TOKEN)
 
-    fun saveYMusicToken(token: String) {
+    fun saveYMusicToken(token: String): Boolean {
         prefs.edit().remove(KEY_YMUSIC_TOKEN).apply()
         val clean = token.trim()
-        if (clean.isEmpty()) {
+        return if (clean.isEmpty()) {
             secretStore.removeSecret(KEY_YMUSIC_TOKEN)
         } else {
             secretStore.putSecret(KEY_YMUSIC_TOKEN, clean)

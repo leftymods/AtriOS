@@ -1,5 +1,8 @@
 ﻿package com.leftymods.atrios.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,7 +32,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +48,35 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.leftymods.atrios.ui.theme.TypeUI
 
+/** Confirmation dialog for actions that remove data and cannot be undone. */
+@Composable
+fun ConfirmDestructiveDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    cancelText: String = "Отмена",
+    modifier: Modifier = Modifier
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = modifier,
+        title = { Text(text = title, fontWeight = FontWeight.Bold) },
+        text = { Text(text = message) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(text = confirmText, color = TypeUI.Destructive, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = cancelText)
+            }
+        }
+    )
+}
+
 /** Circular soft-tinted icon badge used in settings rows and action cards. */
 @Composable
 fun AtriIconBadge(
@@ -50,10 +87,22 @@ fun AtriIconBadge(
     iconSize: Dp = 20.dp,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = rememberReducedMotion()
+    val animatedTint by animateColorAsState(
+        targetValue = tint,
+        animationSpec = if (reducedMotion) snap() else tween(TypeUI.MotionFastMs),
+        label = "iconTint"
+    )
+    val animatedContainerColor by animateColorAsState(
+        targetValue = containerColor,
+        animationSpec = if (reducedMotion) snap() else tween(TypeUI.MotionFastMs),
+        label = "iconContainerColor"
+    )
+
     Surface(
         modifier = modifier.size(size),
         shape = CircleShape,
-        color = containerColor
+        color = animatedContainerColor
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -62,7 +111,7 @@ fun AtriIconBadge(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = tint,
+                tint = animatedTint,
                 modifier = Modifier.size(iconSize)
             )
         }
@@ -86,12 +135,12 @@ fun AtriSheetHeader(
                 if (onBack != null) {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Назад",
-                            tint = Color(0xFF9A9EAE)
+                            tint = TypeUI.TextSecondary
                         )
                     }
                 }
@@ -156,13 +205,26 @@ fun AtriSettingsRow(
     val iconTint = if (isDestructive) TypeUI.Destructive else accentColor
     val badgeContainer = if (isDestructive) TypeUI.Destructive.copy(alpha = 0.14f) else accentColor.copy(alpha = 0.16f)
     val titleColor = if (isDestructive) TypeUI.Destructive else TypeUI.TextPrimary
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(vertical = 11.dp, horizontal = 2.dp),
+            .heightIn(min = 48.dp)
+            .animatePressScale(interactionSource, pressedScale = 0.99f)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .padding(vertical = 11.dp, horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AtriIconBadge(
@@ -254,7 +316,7 @@ fun AtriSwitchRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(vertical = 10.dp, horizontal = 2.dp),
+            .padding(vertical = 10.dp, horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
@@ -305,9 +367,13 @@ fun AtriActionBannerCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fillMaxWidth()
+            .animatePressScale(interactionSource, pressedScale = 0.99f),
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, TypeUI.Hairline)
@@ -348,7 +414,7 @@ fun AtriActionBannerCard(
                 Icon(
                     imageVector = trailingIcon,
                     contentDescription = null,
-                    tint = Color(0xFF9A9EAE),
+                    tint = TypeUI.TextSecondary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -364,19 +430,29 @@ fun AtriPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        interactionSource = interactionSource,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .animatePressScale(interactionSource, pressedScale = 0.96f),
         shape = RoundedCornerShape(TypeUI.RadiusPill),
         color = accentColor.copy(alpha = 0.16f)
     ) {
-        Text(
-            text = text,
-            color = accentColor,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
+        Box(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                color = accentColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }
 

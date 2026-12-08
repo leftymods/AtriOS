@@ -1,7 +1,13 @@
 .gradle/
 build/
 app/build/
+.kotlin/
 local.properties
 *.iml
 .idea/
 .DS_Store
+*.apk
+*.aab
+lint-results*
+.externalNativeBuild/
+captures/

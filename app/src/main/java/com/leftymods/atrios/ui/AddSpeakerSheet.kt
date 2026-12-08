@@ -77,6 +77,7 @@ fun AddSpeakerSheet(
     var nearbySpeakers by remember { mutableStateOf<List<AtriNearbySpeaker>>(emptyList()) }
     var scanError by remember { mutableStateOf<String?>(null) }
     var scanEpoch by remember { mutableIntStateOf(0) }
+    var confirmRemoveSpeakerMac by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(hasBtPermissions, scanEpoch, adapter) {
         if (!hasBtPermissions) {
@@ -96,24 +97,35 @@ fun AddSpeakerSheet(
     }
 
     val pulseTransition = rememberInfiniteTransition(label = "bleRadarPulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.24f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1350, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseScale"
-    )
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.34f,
-        targetValue = 0.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1350, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
+    val reducedMotion = rememberReducedMotion()
+    val pulseScaleState = if (reducedMotion) {
+        remember { mutableStateOf(1f) }
+    } else {
+        pulseTransition.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.24f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1350, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseScale"
+        )
+    }
+    val pulseScale = pulseScaleState.value
+    val pulseAlphaState = if (reducedMotion) {
+        remember { mutableStateOf(0.22f) }
+    } else {
+        pulseTransition.animateFloat(
+            initialValue = 0.34f,
+            targetValue = 0.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1350, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseAlpha"
+        )
+    }
+    val pulseAlpha = pulseAlphaState.value
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -230,7 +242,7 @@ fun AddSpeakerSheet(
                             Text(
                                 text = when {
                                     isConnecting -> connStatusText.ifBlank { "Подключение к колонке…" }
-                                    scanError != null -> scanError!!
+                                    !scanError.isNullOrBlank() -> scanError.orEmpty()
                                     nearbySpeakers.isNotEmpty() -> "Найдено рядом: ${nearbySpeakers.size}"
                                     else -> "Ищем AtriStation рядом…"
                                 },
@@ -370,11 +382,11 @@ fun AddSpeakerSheet(
                                         fontSize = 11.sp
                                     )
                                 }
-                                IconButton(onClick = { onForgetSpeaker(spk.mac) }) {
+                                IconButton(onClick = { confirmRemoveSpeakerMac = spk.mac }) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
                                         contentDescription = "Удалить",
-                                        tint = Color(0xFFEF6565)
+                                        tint = TypeUI.Destructive
                                     )
                                 }
                             }
@@ -385,5 +397,19 @@ fun AddSpeakerSheet(
 
             Spacer(Modifier.height(6.dp))
         }
+    }
+
+    val pendingRemoveSpeakerMac = confirmRemoveSpeakerMac
+    if (pendingRemoveSpeakerMac != null) {
+        ConfirmDestructiveDialog(
+            title = "Удалить колонку?",
+            message = "Колонка будет удалена из списка. Подключить её можно будет заново.",
+            confirmText = "Удалить",
+            onConfirm = {
+                onForgetSpeaker(pendingRemoveSpeakerMac)
+                confirmRemoveSpeakerMac = null
+            },
+            onDismiss = { confirmRemoveSpeakerMac = null }
+        )
     }
 }
