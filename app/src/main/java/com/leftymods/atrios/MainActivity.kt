@@ -3542,7 +3542,7 @@ fun AtriOSApp(
                                                                     title = "Обновление приложения",
                                                                     subtitle = "Установлена v$curAppVer",
                                                                     accentColor = palette.accent,
-                                                                    onClick = { appSettingsPage = AppSettingsPage.APP_UPDATE }
+                                                                    onClick = { appSettingsPage = AppSettingsPage.APP_UPDATES }
                                                                 )
                                                                 HorizontalDivider(
                                                                     color = TypeUI.Hairline,
