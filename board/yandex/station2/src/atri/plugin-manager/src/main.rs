@@ -425,10 +425,11 @@ fn load_registry() -> AppResult<Vec<Plugin>> {
 
     let state = read_state()?;
     let enabled_ids: HashSet<String> = state.as_ref()
-        .map(|state| state.enabled.iter().cloned().collect()).unwrap_or_default();
-    if let Some(state) = &state {
+        .map(|state| state.enabled.iter().map(|id| map_legacy_plugin_id(id)).collect())
+        .unwrap_or_default();
+    if state.is_some() {
         let installed: HashSet<&str> = manifests.iter().map(|(m, _)| m.id.as_str()).collect();
-        if let Some(unknown) = state.enabled.iter().find(|id| !installed.contains(id.as_str())) {
+        if let Some(unknown) = enabled_ids.iter().find(|id| !installed.contains(id.as_str())) {
             warn!(plugin = %unknown, "ignoring enabled state for a plugin that is not installed");
         }
     }

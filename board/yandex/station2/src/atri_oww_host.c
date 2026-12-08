@@ -40,7 +40,28 @@ static int ort_check(OrtStatus *st, const char *ctx) {
     return -1;
 }
 
+static float read_threshold_from_settings(void) {
+    FILE *fp = fopen("/var/lib/atrios/atri/plugin-settings.json", "r");
+    if (!fp) return -1.0f;
+    char buf[8192];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    buf[n] = '\0';
+    const char *p = strstr(buf, "\"oww_threshold\"");
+    if (!p) return -1.0f;
+    p = strchr(p, ':');
+    if (!p) return -1.0f;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '"') p++;
+    float pct = strtof(p, NULL);
+    if (pct >= 20.0f && pct <= 95.0f) return pct / 100.0f;
+    if (pct > 0.05f && pct < 0.999f) return pct;
+    return -1.0f;
+}
+
 static float read_threshold(const char *model_dir) {
+    float live = read_threshold_from_settings();
+    if (live > 0.05f && live < 0.999f) return live;
     const char *env_th = getenv("ATRI_OWW_THRESHOLD");
     if (env_th && env_th[0]) {
         float v = strtof(env_th, NULL);
@@ -60,7 +81,7 @@ static float read_threshold(const char *model_dir) {
         }
         fclose(fp);
     }
-    return 0.65f;
+    return 0.50f;
 }
 
 static ssize_t read_full(int fd, void *buf, size_t n) {
@@ -162,10 +183,21 @@ int main(void) {
     float noise_floor = 80.0f;
     float cur_gain = 2.5f;
     int silence_frames = 0;
+    int th_reload_tick = 0;
 
     while (1) {
         ssize_t n = read_full(STDIN_FILENO, raw_step, sizeof(raw_step));
         if (n < (ssize_t)sizeof(raw_step)) break;
+
+        if (++th_reload_tick >= 25) {
+            th_reload_tick = 0;
+            float next_th = read_threshold(model_dir);
+            if (fabsf(next_th - threshold) > 0.005f) {
+                fprintf(stderr, "[atri-oww-host] live threshold reload: %.2f -> %.2f\n", threshold, next_th);
+                fflush(stderr);
+                threshold = next_th;
+            }
+        }
 
         double sum_sq = 0.0;
         for (int i = 0; i < OWW_STEP_SAMPLES; i++) {
