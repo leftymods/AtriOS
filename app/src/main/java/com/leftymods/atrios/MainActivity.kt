@@ -3477,14 +3477,102 @@ fun AtriOSApp(
                                             }
                                             AppSettingsPage.APP_ABOUT -> {
                                                 item {
-                                                    AtriSurfaceCard(containerColor = palette.cardBg) {
-                                                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                            AtriSectionTitle(text = "AtriOS Control")
-                                                            InfoRow("Версия", "v$curAppVer")
-                                                            InfoRow("Код сборки", "$curAppCode")
-                                                            InfoRow("Сохранённых колонок", "${uniqueSavedSpeakers.size}")
-                                                            InfoRow("Репозиторий", "leftymods/MainlineAtriOS-app")
+                                                    Column(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                    ) {
+                                                        AtriSurfaceCard(
+                                                            containerColor = palette.cardBg,
+                                                            contentPadding = PaddingValues(20.dp)
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                            ) {
+                                                                AtriIconBadge(
+                                                                    icon = Icons.Rounded.GraphicEq,
+                                                                    tint = palette.accent,
+                                                                    size = 52.dp,
+                                                                    iconSize = 26.dp
+                                                                )
+                                                                Column(
+                                                                    modifier = Modifier.weight(1f),
+                                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Row(
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "AtriOS Control",
+                                                                            color = TypeUI.TextPrimary,
+                                                                            fontSize = 18.sp,
+                                                                            fontWeight = FontWeight.Bold
+                                                                        )
+                                                                        Surface(
+                                                                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                                                            color = palette.accent.copy(alpha = 0.16f)
+                                                                        ) {
+                                                                            Text(
+                                                                                text = "v$curAppVer",
+                                                                                color = palette.accent,
+                                                                                fontSize = 11.sp,
+                                                                                fontWeight = FontWeight.SemiBold,
+                                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    Text(
+                                                                        text = "Управление колонками AtriOS",
+                                                                        color = TypeUI.TextSecondary,
+                                                                        fontSize = 13.sp
+                                                                    )
+                                                                }
+                                                            }
                                                         }
+
+                                                        AtriSurfaceCard(
+                                                            containerColor = palette.cardBg,
+                                                            contentPadding = PaddingValues(vertical = 6.dp)
+                                                        ) {
+                                                            Column(Modifier.fillMaxWidth()) {
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.SystemUpdate,
+                                                                    title = "Обновление приложения",
+                                                                    subtitle = "Установлена v$curAppVer",
+                                                                    accentColor = palette.accent,
+                                                                    onClick = { appSettingsPage = AppSettingsPage.APP_UPDATE }
+                                                                )
+                                                                HorizontalDivider(
+                                                                    color = TypeUI.Hairline,
+                                                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                                                )
+                                                                AtriSettingsRow(
+                                                                    icon = Icons.Rounded.Code,
+                                                                    title = "GitHub проекта",
+                                                                    subtitle = "github.com/leftymods/AtriOS",
+                                                                    accentColor = palette.accent,
+                                                                    onClick = {
+                                                                        runCatching {
+                                                                            context.startActivity(
+                                                                                android.content.Intent(
+                                                                                    android.content.Intent.ACTION_VIEW,
+                                                                                    android.net.Uri.parse("https://github.com/leftymods/AtriOS")
+                                                                                )
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+
+                                                        Text(
+                                                            text = "AtriOS · leftymods",
+                                                            color = TypeUI.TextSecondary.copy(alpha = 0.65f),
+                                                            fontSize = 12.sp,
+                                                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)
+                                                        )
                                                     }
                                                 }
                                             }
