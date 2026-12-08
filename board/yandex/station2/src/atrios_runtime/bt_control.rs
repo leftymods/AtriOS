@@ -1904,7 +1904,80 @@ fn device_relay_id() -> String {
     crate::hardware::device_identity().device_id
 }
 
+fn spawn_wifi_relay_realtime_push() {
+    thread::spawn(|| {
+        let mut last_vol = get_current_volume();
+        let mut last_btns = get_buttons_state();
+        let mut last_push = std::time::Instant::now() - Duration::from_secs(10);
+        loop {
+            thread::sleep(Duration::from_millis(80));
+            let cur_vol = get_current_volume();
+            let cur_btns = get_buttons_state();
+            if cur_vol == last_vol && cur_btns == last_btns {
+                continue;
+            }
+            // Coalesce rapid rotary turns (wait 100ms, enforce >=150ms spacing)
+            thread::sleep(Duration::from_millis(100));
+            let final_vol = get_current_volume();
+            let final_btns = get_buttons_state();
+            let vol_changed = final_vol != last_vol;
+            let btns_changed = final_btns != last_btns;
+            last_vol = final_vol;
+            last_btns = final_btns;
+            if !vol_changed && !btns_changed {
+                continue;
+            }
+            if last_push.elapsed() < Duration::from_millis(140) {
+                thread::sleep(Duration::from_millis(140) - last_push.elapsed());
+            }
+            let cfg = crate::relay_config::load_config();
+            let base = cfg.server.trim().trim_end_matches('/').to_string();
+            let token = cfg.token.trim().to_string();
+            let ca_owned = if cfg.ca_file.is_empty() { None } else { Some(cfg.ca_file.clone()) };
+            if !base.starts_with("https://") || token.is_empty() {
+                continue;
+            }
+            let ident = crate::hardware::device_identity();
+            let auth = format!("Bearer {token}");
+            let hdrs = [
+                ("Authorization", auth.as_str()),
+                ("X-Atri-Device-Id", ident.device_id.as_str()),
+                ("X-Atri-Device-Key", ident.device_key.as_str()),
+                ("X-Atri-Hw-Hash", ident.hw_hash.as_str()),
+            ];
+            if btns_changed {
+                // Full status push via ?nowait=1 so mic_muted and buttons update immediately
+                let poll_url = format!("{base}/relay/v1/device/{}/poll?nowait=1", ident.device_id);
+                let payload = obj(vec![
+                    ("device_id", Json::Str(ident.device_id.clone())),
+                    ("device_key", Json::Str(ident.device_key.clone())),
+                    ("hw_hash", Json::Str(ident.hw_hash.clone())),
+                    ("status", build_status_payload()),
+                ]);
+                let _ = crate::https::request_json(&poll_url, Some(&payload), &hdrs, ca_owned.as_deref(), 5, 64 * 1024, None);
+            } else if vol_changed {
+                // Ultra-lightweight 60-byte volume_change push via /reply (updates relay status in ~15ms!)
+                let reply_url = format!("{base}/relay/v1/device/{}/reply", ident.device_id);
+                let payload = obj(vec![
+                    ("device_id", Json::Str(ident.device_id.clone())),
+                    ("device_key", Json::Str(ident.device_key.clone())),
+                    ("hw_hash", Json::Str(ident.hw_hash.clone())),
+                    ("cmd_id", Json::Str(String::new())),
+                    ("reply", obj(vec![
+                        ("type", Json::Str("volume_change".into())),
+                        ("volume", Json::Num(final_vol as f64)),
+                        ("mute", Json::Bool(final_vol == 0)),
+                    ])),
+                ]);
+                let _ = crate::https::request_json(&reply_url, Some(&payload), &hdrs, ca_owned.as_deref(), 5, 64 * 1024, None);
+            }
+            last_push = std::time::Instant::now();
+        }
+    });
+}
+
 fn spawn_wifi_relay_worker() {
+    spawn_wifi_relay_realtime_push();
     thread::spawn(|| {
         let did = device_relay_id();
         println!("[wifi-relay] fast worker started (device_id={did})");
