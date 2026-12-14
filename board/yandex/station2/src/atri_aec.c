@@ -104,9 +104,10 @@ static inline void gtcrn_ns_shutdown(void) {}
 #define SR        16000
 #define CAP_CH    ATRIOS_CAP_CH
 #define VQE_MICS  ATRIOS_VQE_MICS
-#define DECIM     3
+#define REF_DECIM 3                         /* 48 kHz playback ref -> 16 kHz */
+#define CAP_DECIM 1                         /* native 16 kHz PDM mic capture (48 kHz locks PDM clock on S905X3) */
 #define BLK       128                       /* mic samples (16 kHz) per iteration */
-#define IN_BYTES  (BLK * DECIM * CAP_CH * 4)
+#define IN_BYTES  (BLK * CAP_DECIM * CAP_CH * 4)
 #define OUT_BLK   512
 #define TAPS      2048
 #define HN        (TAPS + 8192)
@@ -420,8 +421,8 @@ static void ref_drain(int fd) {
         size_t frames = (size_t)n / 4;
         for (size_t i = 0; i < frames; i++) {
             g_racc += 0.5f * ((float)s[i * 2] + (float)s[i * 2 + 1]);
-            if (++g_rcnt == DECIM) {
-                g_ring[g_wp & RMASK] = (int16_t)(g_racc / (float)DECIM);
+            if (++g_rcnt == REF_DECIM) {
+                g_ring[g_wp & RMASK] = (int16_t)(g_racc / (float)REF_DECIM);
                 g_wp++;
                 g_racc = 0.f;
                 g_rcnt = 0;
@@ -665,7 +666,7 @@ static int spawn_arecord(void) {
         char ch_str[8];
         snprintf(ch_str, sizeof(ch_str), "%d", CAP_CH);
         execlp("arecord", "arecord", "-q", "-D", ATRIOS_CAP_DEV, "-t", "raw", "-f", "S32_LE",
-               "-r", "48000", "-c", ch_str, (char *)NULL);
+               "-r", "16000", "-c", ch_str, (char *)NULL);
         _exit(127);
     }
     close(pfd[1]);
@@ -772,16 +773,20 @@ int main(int argc, char **argv) {
             const int32_t *in32 = (const int32_t *)inbuf;
             if (mp < np - SR / 2 || mp > np + SR / 2) mp = np;
             for (int i = 0; i < BLK; i++) {
-                const int32_t *fr = in32 + i * DECIM * CAP_CH;
+                const int32_t *fr = in32 + i * CAP_DECIM * CAP_CH;
                 for (int m = 0; m < OEM_VQE_MICS; m++) {
                     float d_acc = 0.0f;
-                    for (int d = 0; d < DECIM; d++) {
+                    for (int d = 0; d < CAP_DECIM; d++) {
                         /* Match OEM mixer_paths.xml PDM HCIC shift gain = 2 (+12 dB = 4x) */
                         float raw_s = (float)fr[d * CAP_CH + m] * (40.0f / (16384.0f * 32768.0f));
                         g_lp48[m] += 0.55f * (raw_s - g_lp48[m]);
                         d_acc += g_lp48[m];
                     }
-                    float x = d_acc / (float)DECIM;
+                    /* Strip Amlogic PDM DC offset BEFORE clamping to [-1, 1], otherwise
+                     * the +20M..+1.69B hardware DC rails saturate all 7 mics to +1.0f DC
+                     * and libyandex_vqe.so outputs pure zeros! */
+                    float x = biquad_hpf192(&g_hpf[m][0], d_acc / (float)CAP_DECIM);
+                    x = biquad_hpf192(&g_hpf[m][1], x);
                     if (x > 1.0f) x = 1.0f;
                     if (x < -1.0f) x = -1.0f;
                     vqe_mics_buf[vqe_pos * OEM_VQE_MICS + m] = x;
@@ -841,16 +846,16 @@ int main(int argc, char **argv) {
         float blk_e[BLK], blk_r[BLK], blk_mic[BLK];
         int blk_ref_active = 0;
         for (int i = 0; i < BLK; i++) {
-            const int32_t *fr = in + i * DECIM * CAP_CH;
+            const int32_t *fr = in + i * CAP_DECIM * CAP_CH;
             float s16[VQE_MICS];
             for (int m = 0; m < VQE_MICS; m++) {
                 float d_acc = 0.0f;
-                for (int d = 0; d < DECIM; d++) {
+                for (int d = 0; d < CAP_DECIM; d++) {
                     float raw_s = (float)fr[d * CAP_CH + m] * (10.0f / 16384.0f);
                     g_lp48[m] += 0.55f * (raw_s - g_lp48[m]);
                     d_acc += g_lp48[m];
                 }
-                float x16 = biquad_hpf192(&g_hpf[m][0], d_acc / (float)DECIM);
+                float x16 = biquad_hpf192(&g_hpf[m][0], d_acc / (float)CAP_DECIM);
                 x16 = biquad_hpf192(&g_hpf[m][1], x16);
                 s16[m] = x16;
                 /* Speech-band (~192..3400 Hz) energy per mic for proximity speech detection */
