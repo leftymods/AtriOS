@@ -340,9 +340,13 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
     int cooldown = 0;
     int silence_steps = 0;
     int step_counter = 0;
+    float prev_p2 = 0.0f;
     float noise_floor = 4.0f;
     float max_p1_2s = 0.0f;
     float max_rms_2s = 0.0f;
+    float rms_hist[8] = {0};
+    float crest_hist[8] = {0};
+    int rms_idx = 0;
     FILE *rec_fp = NULL;
 
     while (1) {
@@ -379,14 +383,24 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
             max_rms_2s = 0.0f;
         }
 
-        /* Compute raw RMS for idle silence CPU saver */
+        /* Compute raw RMS + peak_abs (for crest-factor keyboard-click rejection) */
         double sum_sq = 0.0;
+        float peak_abs = 0.0f;
         for (int i = 0; i < BC_STEP_SAMPS; i++) {
             double s = (double)raw_step[i];
+            float a = fabsf((float)s);
+            if (a > peak_abs) peak_abs = a;
             sum_sq += s * s;
         }
         float raw_rms = (float)sqrt(sum_sq / (double)BC_STEP_SAMPS);
         if (raw_rms > max_rms_2s) max_rms_2s = raw_rms;
+        rms_hist[rms_idx] = raw_rms;
+        crest_hist[rms_idx] = (raw_rms > 1.0f) ? (peak_abs / raw_rms) : 0.0f;
+        rms_idx = (rms_idx + 1) & 7;
+        float peak_rms_recent = 0.0f;
+        for (int i = 0; i < 8; i++) {
+            if (rms_hist[i] > peak_rms_recent) peak_rms_recent = rms_hist[i];
+        }
         if (raw_rms < noise_floor) {
             noise_floor = noise_floor * 0.90f + raw_rms * 0.10f;
         } else if (raw_rms < noise_floor * 2.0f) {
@@ -431,11 +445,13 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
 
         /* Idle CPU saver: after >2.0s of pure room silence, skip ONNX runs */
         if (silence_steps >= 25) {
+            prev_p2 = 0.0f;
             if (cooldown > 0) cooldown--;
             continue;
         }
 
         if (cooldown > 0) {
+            prev_p2 = 0.0f;
             cooldown--;
             continue;
         }
@@ -446,25 +462,49 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
         /* Stage 1: fast always-on BC-ResNet-2 */
         float p1 = run_bc_session(s1, t_in);
         if (p1 > max_p1_2s) max_p1_2s = p1;
-        float g1 = threshold * 0.70f;
-        if (g1 < 0.22f) g1 = 0.22f;
-        if (g1 > 0.75f) g1 = 0.75f;
+        float g1 = threshold * 0.62f;
+        if (g1 < 0.20f) g1 = 0.20f;
+        if (g1 > 0.70f) g1 = 0.70f;
 
-        if (p1 >= g1 || (p1 >= 0.08f && access("/tmp/oww_debug", F_OK) == 0)) {
+        /* Whisper-friendly speech energy + anti-keyboard-click filter:
+         * - Speech ("Атри", even whispered) spans >= 3 active 80ms steps (>=240ms) with crest_factor ~2.5..6.5
+         * - Keyboard/mouse clicks are brief impulsive spikes with crest_factor >= 9.5 or < 3 active steps */
+        float min_speech_rms = noise_floor * 2.0f;
+        if (min_speech_rms < 18.0f) min_speech_rms = 18.0f;
+        int active_steps = 0;
+        float crest_sum = 0.0f;
+        for (int i = 0; i < 8; i++) {
+            if (rms_hist[i] >= min_speech_rms) {
+                active_steps++;
+                crest_sum += crest_hist[i];
+            }
+        }
+        float avg_crest = (active_steps > 0) ? (crest_sum / (float)active_steps) : 99.0f;
+
+        if (p1 >= g1 && peak_rms_recent >= min_speech_rms && active_steps >= 3 && avg_crest < 9.5f) {
             float p2 = has_s2 ? run_bc_session(s2, t_in) : p1;
             if (access("/tmp/oww_debug", F_OK) == 0) {
                 FILE *df = fopen("/tmp/bcresnet_live.log", "a");
                 if (df) {
-                    fprintf(df, "cand p1=%.3f p2=%.3f th=%.2f rms=%.0f noise=%.0f\n",
-                            p1, p2, threshold, raw_rms, noise_floor);
+                    fprintf(df, "cand p1=%.3f p2=%.3f prev=%.3f th=%.2f rms=%.0f peak=%.0f act=%d crest=%.1f\n",
+                            p1, p2, prev_p2, threshold, raw_rms, peak_rms_recent, active_steps, avg_crest);
                     fclose(df);
                 }
             }
-            if (p1 >= g1 && p2 >= threshold) {
+            /* Strict 2-frame hysteresis confirmation (no 1-frame shortcut -> kills transient click spikes):
+             * Fires if max(prev_p2, p2) >= threshold AND min(prev_p2, p2) >= threshold * 0.72 */
+            float hi = (p2 > prev_p2) ? p2 : prev_p2;
+            float lo = (p2 < prev_p2) ? p2 : prev_p2;
+            if (hi >= threshold && lo >= threshold * 0.72f) {
                 fprintf(stdout, "HIT %s\n", phrase);
                 fflush(stdout);
+                prev_p2 = 0.0f;
                 cooldown = 16; /* ~1.28s refractory period (>1.215s window -> no double trigger) */
+            } else {
+                prev_p2 = p2;
             }
+        } else {
+            prev_p2 = 0.0f;
         }
     }
 
