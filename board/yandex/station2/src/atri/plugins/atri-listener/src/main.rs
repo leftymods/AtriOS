@@ -192,6 +192,26 @@ fn canonical_fast_command(text: &str) -> Option<&'static str> {
     }
 }
 
+fn wake_vosk_allows_atri(vosk_text: &str) -> bool {
+    let norm = normalize_ru(vosk_text);
+    if norm.is_empty() {
+        // Quiet whisper or OOV "Атри" not recognized as any Russian word -> allow!
+        return true;
+    }
+    let words: Vec<&str> = norm.split_whitespace().collect();
+    if words.len() > 2 {
+        // Multi-word phrase like "а три хлеба" or conversational speech -> reject!
+        return false;
+    }
+    // Because "атри" is OOV in vosk-model-small-ru, real "Атри" decodes only to
+    // empty string or these short phonetic fallbacks. Any real Russian confusable
+    // (протри, спектры, острый, хитрый, старый, костры, выдра, смотри, патрик,
+    // атриум, атрибут, актриса, аттракцион, затри, натри, сотри, остри, etc.)
+    // is NOT in this list and gets rejected!
+    const ALLOW: &[&str] = &["атри", "отри", "этри", "а", "о", "э", "три", "при", "от", "ат", "тре"];
+    words.iter().all(|w| ALLOW.contains(w))
+}
+
 fn recent_command_matches(recent: &Option<(String, Instant)>, text: &str) -> bool {
     let Some((command, at)) = recent else { return false };
     at.elapsed() <= Duration::from_millis(1800)
@@ -432,6 +452,34 @@ impl VoskEngine {
         let result = (self.fast_stream_text.clone(), confidence);
         self.reset_fast_stream();
         Some(result)
+    }
+
+    /// Stage-3 open-vocabulary wake verifier: decodes the last ~1.45s of PCM with
+    /// the full 100k-word Russian Vosk model (already resident in RAM) so any real
+    /// confusable Russian word (протри, спектры, острый, патрик, смотри, выдра, костры,
+    /// хитрый, старый, аттракцион, а три хлеба, etc.) is rejected immediately.
+    fn verify_wake_open_vocab(&mut self, pcm_bytes: &[u8]) -> String {
+        unsafe { (self.reset)(self.rec_full) };
+        for chunk in pcm_bytes.chunks(4096) {
+            unsafe {
+                (self.accept)(self.rec_full, chunk.as_ptr() as *const c_char, chunk.len() as c_int);
+            }
+        }
+        let raw = unsafe {
+            let ptr = (self.final_res)(self.rec_full);
+            if ptr.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(ptr).to_string_lossy().into_owned()
+            }
+        };
+        unsafe { (self.reset)(self.rec_full) };
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+        parsed
+            .get("text")
+            .and_then(|v| v.as_str())
+            .map(normalize_ru)
+            .unwrap_or_default()
     }
 
     fn reset_full_stream(&mut self) {
@@ -909,6 +957,8 @@ fn spawn_audio_loop(
             let mut silence_frames: u32 = 0;
             let mut peak_rms: f32 = 0.0;
             let mut recent_rms_win: VecDeque<f32> = VecDeque::with_capacity(16);
+                let mut wake_verify_ring: VecDeque<u8> = VecDeque::with_capacity(48000);
+                const WAKE_VERIFY_RING_BYTES: usize = 46400; // 1.45s @ 16kHz S16_LE
             let mut active_until: Option<Instant> = None;
             let mut thinking_until: Option<Instant> = None;
             let mut prev_tts_speaking = false;
@@ -1051,6 +1101,10 @@ fn spawn_audio_loop(
                         // Match Quasar `spotterChannelName: "vqe"` (ch 0) during music to avoid
                         // vqe_bnr 32767.5 clipping bursts; keep BNR during TTS barge-in.
                         let wake_pcm = if is_tts { &mono } else { &vqe_clean };
+                        wake_verify_ring.extend(wake_pcm.iter().copied());
+                        while wake_verify_ring.len() > WAKE_VERIFY_RING_BYTES {
+                            wake_verify_ring.pop_front();
+                        }
                         if let Err(e) = spotter.feed(wake_pcm) {
                             wake_failure = Some(e);
                         }
@@ -1111,6 +1165,17 @@ fn spawn_audio_loop(
                     if phrase.is_empty() || phrase != requested {
                         warn!(%phrase, %requested, "ignored OEM wake event that does not match the configured wake word");
                         continue;
+                    }
+                    if requested == "атри" && active_until.is_none() && !is_tts && wake_verify_ring.len() >= 16000 {
+                        if let Some(vosk_engine) = vosk.as_mut() {
+                            let ring_bytes: Vec<u8> = wake_verify_ring.iter().copied().collect();
+                            let vosk_text = vosk_engine.verify_wake_open_vocab(&ring_bytes);
+                            let allowed = wake_vosk_allows_atri(&vosk_text);
+                            info!(%vosk_text, allowed, "Stage-3 Vosk open-vocab wake verification");
+                            if !allowed {
+                                continue;
+                            }
+                        }
                     }
                     info!(%phrase, sustained_rms, recent_peak_rms, noise_rms, use_bnr, "OEM station wake spotter hit");
                     if wake_diagnostic_only {
