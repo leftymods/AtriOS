@@ -462,15 +462,15 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
         /* Stage 1: fast always-on BC-ResNet-2 */
         float p1 = run_bc_session(s1, t_in);
         if (p1 > max_p1_2s) max_p1_2s = p1;
-        float g1 = threshold * 0.62f;
-        if (g1 < 0.20f) g1 = 0.20f;
-        if (g1 > 0.70f) g1 = 0.70f;
+        float g1 = threshold * 0.45f;
+        if (g1 < 0.12f) g1 = 0.12f;
+        if (g1 > 0.65f) g1 = 0.65f;
 
         /* Whisper-friendly speech energy + anti-keyboard-click filter:
-         * - Speech ("Атри", even whispered) spans >= 3 active 80ms steps (>=240ms) with crest_factor ~2.5..6.5
-         * - Keyboard/mouse clicks are brief impulsive spikes with crest_factor >= 9.5 or < 3 active steps */
-        float min_speech_rms = noise_floor * 2.0f;
-        if (min_speech_rms < 18.0f) min_speech_rms = 18.0f;
+         * - Speech ("Атри", even fast or whispered) spans >= 2 active 80ms steps (>=160ms) with crest_factor ~2.5..7.5
+         * - Keyboard/mouse clicks are 1-step impulsive spikes with crest_factor >= 9.5 */
+        float min_speech_rms = noise_floor * 1.8f;
+        if (min_speech_rms < 14.0f) min_speech_rms = 14.0f;
         int active_steps = 0;
         float crest_sum = 0.0f;
         for (int i = 0; i < 8; i++) {
@@ -481,7 +481,7 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
         }
         float avg_crest = (active_steps > 0) ? (crest_sum / (float)active_steps) : 99.0f;
 
-        if (p1 >= g1 && peak_rms_recent >= min_speech_rms && active_steps >= 3 && avg_crest < 9.5f) {
+        if (p1 >= g1 && peak_rms_recent >= min_speech_rms && active_steps >= 2 && avg_crest < 6.5f) {
             float p2 = has_s2 ? run_bc_session(s2, t_in) : p1;
             if (access("/tmp/oww_debug", F_OK) == 0) {
                 FILE *df = fopen("/tmp/bcresnet_live.log", "a");
@@ -491,11 +491,12 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
                     fclose(df);
                 }
             }
-            /* Strict 2-frame hysteresis confirmation (no 1-frame shortcut -> kills transient click spikes):
-             * Fires if max(prev_p2, p2) >= threshold AND min(prev_p2, p2) >= threshold * 0.72 */
+            /* Anti-clap hysteresis + high-confidence fast-path:
+             * - Fires on 2 consecutive hops if max >= th && min >= th * 0.45
+             * - Or immediately only on a very confident single-frame peak (p2 >= 0.72) */
             float hi = (p2 > prev_p2) ? p2 : prev_p2;
             float lo = (p2 < prev_p2) ? p2 : prev_p2;
-            if (hi >= threshold && lo >= threshold * 0.72f) {
+            if ((hi >= threshold && lo >= threshold * 0.45f) || p2 >= 0.72f) {
                 fprintf(stdout, "HIT %s\n", phrase);
                 fflush(stdout);
                 prev_p2 = 0.0f;

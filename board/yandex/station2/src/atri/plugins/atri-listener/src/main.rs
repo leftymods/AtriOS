@@ -58,8 +58,8 @@ impl StationCommandSpotter {
         let oww_th_pct = settings
             .get("oww_threshold")
             .and_then(|v| v.as_i64())
-            .unwrap_or(50)
-            .clamp(35, 75);
+            .unwrap_or(30)
+            .clamp(20, 75);
         let oww_th_str = format!("{:.2}", (oww_th_pct as f32) / 100.0);
         let use_oww = model_dir == STATION_ATRI_WAKE_MODEL_DIR
             && std::path::Path::new(OWW_SPOTTER_BIN).is_file()
@@ -203,13 +203,29 @@ fn wake_vosk_allows_atri(vosk_text: &str) -> bool {
         // Multi-word phrase like "а три хлеба" or conversational speech -> reject!
         return false;
     }
-    // Because "атри" is OOV in vosk-model-small-ru, real "Атри" decodes only to
-    // empty string or these short phonetic fallbacks. Any real Russian confusable
-    // (протри, спектры, острый, хитрый, старый, костры, выдра, смотри, патрик,
-    // атриум, атрибут, актриса, аттракцион, затри, натри, сотри, остри, etc.)
-    // is NOT in this list and gets rejected!
-    const ALLOW: &[&str] = &["атри", "отри", "этри", "а", "о", "э", "три", "при", "от", "ат", "тре"];
-    words.iter().all(|w| ALLOW.contains(w))
+    // Because "атри" is OOV in vosk-model-small-ru, real "Атри" can decode to
+    // unpredictable short in-vocab guesses ("а три", "а при", "три", "кадре", etc.),
+    // whereas real Russian confusables are in-vocabulary and decode deterministically.
+    // Use a confusable stem/prefix denylist instead of a brittle whitelist.
+    const DENY_PREFIXES: &[&str] = &[
+        "протр", "затр", "натр", "сотр", "остр", "спектр", "костр", "хитр", "стар",
+        "выдр", "смотр", "патр", "атриум", "атрибут", "актрис", "аттракц", "матриц",
+        "витрин", "интриг", "экстрим", "метр", "литр", "центр", "быстр", "завтр",
+        "сестр", "театр", "фильтр", "ветр", "утр", "трист", "тридц", "тринад",
+        "трижд", "трибун", "триумф", "электр", "адрес", "квадр", "матрас",
+        "контрол", "контракт", "инструк", "инструм", "министр", "оркестр",
+        "регистр", "семестр", "демонстр", "тракт", "трансп", "трафик", "тренир",
+        "тревог", "требов", "традиц", "тренер", "тролл", "трудн", "отряд",
+        "отрас", "отрез", "отриц", "отрав", "отрыв", "отраж", "хлеб", "кастр",
+        "пестр", "шустр", "люстр", "астри", "утри", "вытр", "потр", "растр",
+        "перетр", "дотр", "оттр", "втр", "стер", "стир", "трико", "триум",
+    ];
+    for w in &words {
+        if DENY_PREFIXES.iter().any(|p| w.starts_with(p)) {
+            return false;
+        }
+    }
+    true
 }
 
 fn recent_command_matches(recent: &Option<(String, Instant)>, text: &str) -> bool {
@@ -958,7 +974,7 @@ fn spawn_audio_loop(
             let mut peak_rms: f32 = 0.0;
             let mut recent_rms_win: VecDeque<f32> = VecDeque::with_capacity(16);
                 let mut wake_verify_ring: VecDeque<u8> = VecDeque::with_capacity(48000);
-                const WAKE_VERIFY_RING_BYTES: usize = 46400; // 1.45s @ 16kHz S16_LE
+                const WAKE_VERIFY_RING_BYTES: usize = 32000; // 1.00s @ 16kHz S16_LE
             let mut active_until: Option<Instant> = None;
             let mut thinking_until: Option<Instant> = None;
             let mut prev_tts_speaking = false;
