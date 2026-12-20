@@ -7,7 +7,8 @@ use atri_ai_client::AiClient;
 use serde_json::json;
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+static SPEAK_GEN: AtomicU64 = AtomicU64::new(0);
 use std::sync::{Arc, Mutex};
 use std::net::UdpSocket;
 use std::time::Instant;
@@ -224,6 +225,7 @@ impl TtsAudioPlugin {
     fn speak_async(&self, utterance: String, whisper: bool, emotion: String) {
         self.stop_playback();
         self.cancelled.store(false, Ordering::SeqCst);
+        let my_gen = SPEAK_GEN.fetch_add(1, Ordering::SeqCst) + 1;
         let sender = self.sender.clone();
         let active_child = Arc::clone(&self.active_child);
         let cancelled = Arc::clone(&self.cancelled);
@@ -237,7 +239,7 @@ impl TtsAudioPlugin {
                 .unwrap_or(155)
                 .clamp(100, 220)
                 .to_string();
-            let cancel_request = || cancelled.load(Ordering::SeqCst);
+            let cancel_request = || cancelled.load(Ordering::SeqCst) || SPEAK_GEN.load(Ordering::SeqCst) != my_gen;
 
             let _ = sender.emit(AtriMessage::new(
                 MSG_AUDIO_OUTPUT_START,
@@ -265,7 +267,7 @@ impl TtsAudioPlugin {
                         scale_wav_pcm(&mut wav, 0.35);
                     }
                     let synth_ms = t0.elapsed().as_millis() as u64;
-                    if !cancelled.load(Ordering::SeqCst) {
+                    if !cancelled.load(Ordering::SeqCst) && SPEAK_GEN.load(Ordering::SeqCst) == my_gen {
                         let spawn_res = if is_wav {
                             let wav_path = "/tmp/atrios-tts-out.wav";
                             if std::fs::write(wav_path, &wav).is_ok() {
