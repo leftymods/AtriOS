@@ -25,6 +25,7 @@ const DASHSCOPE_CHAT_BASE_URL: &str = "https://dashscope-intl.aliyuncs.com/compa
 const DASHSCOPE_TTS_URL: &str = "https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation";
 const MISTRAL_BASE_URL: &str = "https://api.mistral.ai/v1";
 const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
+const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 const FISH_AUDIO_TTS_URL: &str = "https://api.fish.audio/v1/tts";
 const ATRI_BASE_URL: &str = "https://ai.leftymods.tech";
 
@@ -70,6 +71,7 @@ pub enum AiProvider {
     DashScope,
     Mistral,
     DeepSeek,
+    Gemini,
     OpenAiCompat,
     Atri,
 }
@@ -147,6 +149,7 @@ impl AiClient {
             "dashscope" => (AiProvider::DashScope, DASHSCOPE_CHAT_BASE_URL, "qwen-plus"),
             "mistral" => (AiProvider::Mistral, MISTRAL_BASE_URL, "mistral-small-latest"),
             "deepseek" => (AiProvider::DeepSeek, DEEPSEEK_BASE_URL, "deepseek-chat"),
+            "gemini" | "gemini_live" => (AiProvider::Gemini, GEMINI_BASE_URL, "gemini-2.5-flash"),
             "openai_compat" => (AiProvider::OpenAiCompat, POLLINATIONS_CHAT_URL, "openai"),
             "atri" => (AiProvider::Atri, ATRI_BASE_URL, "atri"),
             _ => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai"),
