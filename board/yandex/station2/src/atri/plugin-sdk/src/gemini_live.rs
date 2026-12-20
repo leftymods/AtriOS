@@ -536,3 +536,57 @@ pub fn gemini_text_turn_frame(text: &str) -> Value {
         }
     })
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroundingSource {
+    pub title: String,
+    pub uri: String,
+}
+
+/// Extracts web grounding citations from Gemini `candidates[].groundingMetadata.groundingChunks`.
+pub fn parse_gemini_grounding_sources(resp: &Value) -> Vec<GroundingSource> {
+    let mut out = Vec::new();
+    let Some(cands) = resp.get("candidates").and_then(Value::as_array) else {
+        return out;
+    };
+    for c in cands {
+        let Some(chunks) = c
+            .get("groundingMetadata")
+            .and_then(|g| g.get("groundingChunks"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for ch in chunks {
+            if let Some(web) = ch.get("web").and_then(Value::as_object) {
+                let uri = web.get("uri").and_then(Value::as_str).unwrap_or("").trim();
+                let title = web
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or(uri)
+                    .trim();
+                if !uri.is_empty() && (uri.starts_with("https://") || uri.starts_with("http://")) {
+                    out.push(GroundingSource {
+                        title: title.to_string(),
+                        uri: uri.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Builds a compact Google Search grounding request payload for Gemini REST `generateContent`.
+pub fn gemini_grounded_rest_body(query: &str, system_prompt: &str) -> Value {
+    serde_json::json!({
+        "systemInstruction": {
+            "parts": [{ "text": system_prompt }]
+        },
+        "contents": [{
+            "role": "user",
+            "parts": [{ "text": query }]
+        }],
+        "tools": [{ "googleSearch": {} }]
+    })
+}
