@@ -381,8 +381,15 @@ impl TtsAudioPlugin {
                 }
             }
 
-            let _ = sender.emit(AtriMessage::new(MSG_AUDIO_OUTPUT_END, json!({})));
-            set_visual_state(&["off"], &["clock"], "clock");
+            let interrupted = cancelled.load(Ordering::SeqCst)
+                || SPEAK_GEN.load(Ordering::SeqCst) != my_gen;
+            let _ = sender.emit(AtriMessage::new(
+                MSG_AUDIO_OUTPUT_END,
+                if interrupted { json!({"stopped": true}) } else { json!({}) },
+            ));
+            if !interrupted {
+                set_visual_state(&["off"], &["clock"], "clock");
+            }
         });
     }
 }

@@ -278,13 +278,15 @@ impl AiClient {
                 ("content", Json::Str(query.to_string())),
             ]),
         ]);
+        let is_gemini_helium = self.provider == AiProvider::Gemini && self.model.contains("helium");
+        let max_tok = if is_gemini_helium { 96.0 } else { 512.0 };
         let mut fields = vec![
             ("model", Json::Str(self.model.clone())),
             ("messages", messages),
-            ("max_tokens", Json::Num(512.0)),
+            ("max_tokens", Json::Num(max_tok)),
             ("temperature", Json::Num(0.7)),
         ];
-        if self.provider == AiProvider::Gemini && self.model.contains("helium") {
+        if is_gemini_helium {
             fields.push(("reasoning_effort", Json::Str("none".into())));
         }
         let payload = obj(fields);

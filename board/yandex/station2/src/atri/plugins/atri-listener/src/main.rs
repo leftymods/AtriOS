@@ -1275,7 +1275,22 @@ fn spawn_audio_loop(
                     } else {
                         (noise_rms * 1.15).max(55.0)
                     };
-                    if !is_tts && (check_rms < wake_snr_floor || (is_music && sustained_rms > 24000.0)) {
+                    if is_tts {
+                        // Prevent speaker self-interruption on own TTS echo/leakage;
+                        // intentional barge-in uses "стоп" (command spotter) or loud foreground voice.
+                        let tts_barge_floor = (noise_rms * 3.5).max(1800.0);
+                        if sustained_rms < tts_barge_floor || recent_peak_rms < 3200.0 {
+                            info!(
+                                %phrase,
+                                sustained_rms,
+                                recent_peak_rms,
+                                noise_rms,
+                                tts_barge_floor,
+                                "ignoring TTS self-wake / low-energy echo"
+                            );
+                            continue;
+                        }
+                    } else if check_rms < wake_snr_floor || (is_music && sustained_rms > 24000.0) {
                         info!(
                             %phrase,
                             sustained_rms,
@@ -1302,7 +1317,8 @@ fn spawn_audio_loop(
                             continue;
                         }
                     }
-                    if requested == "атри" && active_until.is_none() && !is_tts && wake_verify_ring.len() >= 16000 {
+                    let clear_foreground_wake = sustained_rms >= (noise_rms * 2.5).max(400.0);
+                    if requested == "атри" && active_until.is_none() && !is_tts && !clear_foreground_wake && wake_verify_ring.len() >= 16000 {
                         if let Some(vosk_engine) = vosk.as_mut() {
                             let ring_bytes: Vec<u8> = wake_verify_ring.iter().copied().collect();
                             let vosk_text = vosk_engine.verify_wake_open_vocab(&ring_bytes);
