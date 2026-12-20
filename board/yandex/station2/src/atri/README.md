@@ -45,3 +45,8 @@ The default wake word is “Алиса”, detected by the bundled OEM Yandex St
 ### OEM VQE on Station Max (verified on hardware, v1.19.0-beta.13)
 
 `atri-aec --dual-vqe` runs the OEM `libyandex_vqe.so` engine (`yandexstation_2_rev1`, 7-mic `CIRC_6_PLUS_1_R425`, `DELAY_SUM`, NEON Kalman AEC, `STEREO_KALMAN` BNR, +12 dB PDM gain matching OEM `mixer_paths.xml`) via `/usr/lib/atrios/atri-vqe-host` inside the isolated Bionic runtime, feeding clean `vqe` directly to `/usr/lib/atrios/atri-spotter-host` (`alisa`). Far-field wake detection verified on live YNDX-0053 hardware (only far-field whisper remains to tune).
+
+## Модули tri-plugin-sdk
+
+- oice_dsp.rs, hw_policy.rs, 
+et_policy.rs, i_engine.rs, music_services.rs, system_utils.rs (compute_spectrum_16k, DaemonInstanceLock, PERSONA_PRESETS).

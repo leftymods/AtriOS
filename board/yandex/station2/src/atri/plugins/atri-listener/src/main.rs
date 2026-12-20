@@ -219,6 +219,8 @@ fn wake_vosk_allows_atri(vosk_text: &str) -> bool {
         "отрас", "отрез", "отриц", "отрав", "отрыв", "отраж", "хлеб", "кастр",
         "пестр", "шустр", "люстр", "астри", "утри", "вытр", "потр", "растр",
         "перетр", "дотр", "оттр", "втр", "стер", "стир", "трико", "триум",
+        "дальш", "пауз", "играй", "назад", "продолж", "следующ", "предыдущ",
+        "тише", "громч", "стоп", "хватит", "замолч", "прекрат", "лайк",
     ];
     for w in &words {
         if DENY_PREFIXES.iter().any(|p| w.starts_with(p)) {
@@ -1020,6 +1022,19 @@ fn spawn_audio_loop(
                             vosk_engine.reset_fast_stream();
                         }
                         let _ = sender.emit(AtriMessage::stop());
+                        // Also pause active music when user says "стоп" without wake word
+                        if std::fs::read_to_string("/run/atrios/ymusic-playing")
+                            .map(|s| s.trim() == "1")
+                            .unwrap_or(false)
+                        {
+                            let _ = Command::new("/usr/lib/atrios/ymusic")
+                                .arg("pause")
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .spawn();
+                            info!("OEM command spotter: stop -> paused active music");
+                        }
                         trigger_light(&["ring", "off"]);
                         trigger_light(&["screen", "clock"]);
                     } else {
@@ -1182,12 +1197,24 @@ fn spawn_audio_loop(
                         warn!(%phrase, %requested, "ignored OEM wake event that does not match the configured wake word");
                         continue;
                     }
+                    if requested == "атри" && active_until.is_none() && !is_tts && use_bnr {
+                        // Music playing: require clean foreground energy above the music bed
+                        let music_wake_floor = (noise_rms * 3.0).max(400.0);
+                        if sustained_rms < music_wake_floor {
+                            info!(sustained_rms, noise_rms, music_wake_floor, "ignored low-SNR wake hit during music playback");
+                            continue;
+                        }
+                    }
                     if requested == "атри" && active_until.is_none() && !is_tts && wake_verify_ring.len() >= 16000 {
                         if let Some(vosk_engine) = vosk.as_mut() {
                             let ring_bytes: Vec<u8> = wake_verify_ring.iter().copied().collect();
                             let vosk_text = vosk_engine.verify_wake_open_vocab(&ring_bytes);
-                            let allowed = wake_vosk_allows_atri(&vosk_text);
-                            info!(%vosk_text, allowed, "Stage-3 Vosk open-vocab wake verification");
+                            let mut allowed = wake_vosk_allows_atri(&vosk_text);
+                            // Reject empty/unrecognized Vosk output on very loud music peaks (pure song/drum hits)
+                            if allowed && use_bnr && vosk_text.is_empty() && recent_peak_rms >= 2500.0 {
+                                allowed = false;
+                            }
+                            info!(%vosk_text, allowed, use_bnr, "Stage-3 Vosk open-vocab wake verification");
                             if !allowed {
                                 continue;
                             }
@@ -1283,9 +1310,9 @@ fn spawn_audio_loop(
                             .fold(rms, f32::max);
                         let cmd_snr_floor = if use_bnr {
                             if command == "стоп" {
-                                (noise_rms * 2.50).max(220.0)
-                            } else {
                                 (noise_rms * 2.80).max(260.0)
+                            } else {
+                                (noise_rms * 3.50).max(360.0)
                             }
                         } else {
                             (noise_rms * 1.60).max(70.0)

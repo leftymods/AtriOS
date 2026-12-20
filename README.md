@@ -79,3 +79,7 @@ make verify
 - [OVOS Rust runtime и формат плагинов](board/yandex/station2/src/ovos/README.md)
 - [История версий](CHANGELOG.md)
 - [Готовые релизы](https://github.com/leftymods/AtriOS/releases)
+
+## Актуальный стек
+
+См. [docs/ARCHITECTURE_STACK.md](docs/ARCHITECTURE_STACK.md) (BC-ResNet + Stage-3 Vosk, QuietSpeech, VqeFloorGuard, ConversationContext, music_services, compute_spectrum_16k).
