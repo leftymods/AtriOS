@@ -150,7 +150,7 @@ impl AiClient {
             "dashscope" => (AiProvider::DashScope, DASHSCOPE_CHAT_BASE_URL, "qwen-plus"),
             "mistral" => (AiProvider::Mistral, MISTRAL_BASE_URL, "mistral-small-latest"),
             "deepseek" => (AiProvider::DeepSeek, DEEPSEEK_BASE_URL, "deepseek-chat"),
-            "gemini" | "gemini_live" => (AiProvider::Gemini, GEMINI_BASE_URL, "gemini-4-helium"),
+            "gemini" | "gemini_live" => (AiProvider::Gemini, GEMINI_BASE_URL, "gemini-3.5-flash-lite"),
             "openai" => (AiProvider::OpenAiCompat, "https://api.openai.com/v1", "gpt-4o-mini"),
             "openrouter" => (AiProvider::OpenAiCompat, "https://openrouter.ai/api/v1", "google/gemini-2.5-flash"),
             "groq" => (AiProvider::OpenAiCompat, "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
@@ -278,18 +278,6 @@ impl AiClient {
                 ("content", Json::Str(query.to_string())),
             ]),
         ]);
-        let is_gemini_helium = self.provider == AiProvider::Gemini && self.model.contains("helium");
-        let max_tok = if is_gemini_helium { 96.0 } else { 512.0 };
-        let mut fields = vec![
-            ("model", Json::Str(self.model.clone())),
-            ("messages", messages),
-            ("max_tokens", Json::Num(max_tok)),
-            ("temperature", Json::Num(0.7)),
-        ];
-        if is_gemini_helium {
-            fields.push(("reasoning_effort", Json::Str("none".into())));
-        }
-        let payload = obj(fields);
         let auth = self.auth_header();
         let headers: Vec<(&str, &str)> = if self.token.is_empty() {
             vec![("User-Agent", "AtriOS/1.0")]
@@ -303,25 +291,63 @@ impl AiClient {
         } else {
             format!("{}/chat/completions", self.base_url)
         };
-        let reply = https::request_json(
-            &url,
-            Some(&payload),
-            &headers,
-            self.ca_file.as_deref(),
-            30,
-            1024 * 1024,
-            Some(cancel),
-        )?;
-        let raw_content = reply
-            .get("choices")
-            .and_then(|c| match c { Json::Arr(a) => Some(a.as_slice()), _ => None })
-            .and_then(|arr| arr.first())
-            .and_then(|first| first.get("message"))
-            .and_then(|msg| msg.get_str("content"))
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && s.len() <= MAX_TEXT_BYTES)
-            .ok_or_else(|| "AI returned an empty response".to_string())?;
-        Ok(extract_emotion_tag(raw_content))
+        let mut candidates: Vec<String> = vec![self.model.clone()];
+        if self.provider == AiProvider::Gemini {
+            for fb in ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"] {
+                if !candidates.iter().any(|c| c == fb) {
+                    candidates.push(fb.to_string());
+                }
+            }
+        }
+        let mut last_err = String::from("AI returned an empty response");
+        for model_name in candidates {
+            if cancel() {
+                return Err("request cancelled".into());
+            }
+            let is_helium = self.provider == AiProvider::Gemini && model_name.contains("helium");
+            let max_tok = if self.provider == AiProvider::Gemini { 128.0 } else { 512.0 };
+            let mut fields = vec![
+                ("model", Json::Str(model_name.clone())),
+                ("messages", messages.clone()),
+                ("max_tokens", Json::Num(max_tok)),
+                ("temperature", Json::Num(0.7)),
+            ];
+            if is_helium {
+                fields.push(("reasoning_effort", Json::Str("none".into())));
+            }
+            let payload = obj(fields);
+            match https::request_json(
+                &url,
+                Some(&payload),
+                &headers,
+                self.ca_file.as_deref(),
+                25,
+                1024 * 1024,
+                Some(cancel),
+            ) {
+                Ok(reply) => {
+                    if let Some(raw_content) = reply
+                        .get("choices")
+                        .and_then(|c| match c { Json::Arr(a) => Some(a.as_slice()), _ => None })
+                        .and_then(|arr| arr.first())
+                        .and_then(|first| first.get("message"))
+                        .and_then(|msg| msg.get_str("content"))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && s.len() <= MAX_TEXT_BYTES)
+                    {
+                        return Ok(extract_emotion_tag(raw_content));
+                    }
+                    last_err = format!("AI returned an empty response ({model_name})");
+                }
+                Err(e) => {
+                    last_err = e;
+                    if !last_err.contains("429") && !last_err.contains("404") {
+                        return Err(last_err);
+                    }
+                }
+            }
+        }
+        Err(last_err)
     }
 
     fn chat_atri_legacy(
