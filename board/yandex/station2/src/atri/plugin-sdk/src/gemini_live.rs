@@ -365,3 +365,66 @@ mod tests {
         assert_eq!(offline_timezone_offset_minutes("Asia/Vladivostok"), Some(600));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Gemini Live API WebSocket Setup Configuration
+// ---------------------------------------------------------------------------
+
+pub const GEMINI_LIVE_WS_BASE: &str =
+    "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+pub const GEMINI_LIVE_DEFAULT_MODEL: &str =
+    "models/gemini-2.5-flash-native-audio-preview-09-2025";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GeminiLiveConfig {
+    pub api_key: String,
+    pub model: String,
+    pub voice_name: String,
+    pub system_prompt: String,
+}
+
+impl GeminiLiveConfig {
+    pub fn new(api_key: impl Into<String>) -> Self {
+        Self {
+            api_key: api_key.into(),
+            model: GEMINI_LIVE_DEFAULT_MODEL.to_string(),
+            voice_name: "Aoede".to_string(),
+            system_prompt: "Ты — Атри, голосовой ассистент умной колонки. Отвечай кратко и по делу на русском.".to_string(),
+        }
+    }
+
+    pub fn is_valid_api_key(&self) -> bool {
+        let k = self.api_key.trim();
+        k.len() >= 20 && k.bytes().all(|b| b.is_ascii_graphic())
+    }
+
+    pub fn ws_url(&self) -> Option<String> {
+        if !self.is_valid_api_key() {
+            return None;
+        }
+        Some(format!("{GEMINI_LIVE_WS_BASE}?key={}", self.api_key.trim()))
+    }
+
+    pub fn setup_frame_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "setup": {
+                "model": self.model,
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {
+                        "voiceConfig": {
+                            "prebuiltVoiceConfig": {
+                                "voiceName": self.voice_name
+                            }
+                        }
+                    }
+                },
+                "inputAudioTranscription": {},
+                "outputAudioTranscription": {},
+                "systemInstruction": {
+                    "parts": [{ "text": self.system_prompt }]
+                }
+            }
+        })
+    }
+}

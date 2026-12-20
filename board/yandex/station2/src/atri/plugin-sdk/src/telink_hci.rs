@@ -45,7 +45,7 @@ pub fn telink_crc8(bytes: &[u8]) -> u8 {
 /// Encodes a Telink HCI frame: `[0x55, cmd_lo, cmd_hi, len_lo, len_hi, crc8, ...payload, 0xAA]`.
 pub fn telink_encode_frame(cmd: u16, payload: &[u8]) -> Vec<u8> {
     let len = payload.len().min(u16::MAX as usize);
-    let mut header = [
+    let header = [
         (cmd & 0xFF) as u8,
         (cmd >> 8) as u8,
         (len & 0xFF) as u8,
@@ -61,7 +61,6 @@ pub fn telink_encode_frame(cmd: u16, payload: &[u8]) -> Vec<u8> {
     out.push(crc);
     out.extend_from_slice(&payload[..len]);
     out.push(TELINK_EOF);
-    header[0] = header[0]; // keep header immutable check clean
     out
 }
 
