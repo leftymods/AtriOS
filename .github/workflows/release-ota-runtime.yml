@@ -73,6 +73,20 @@ jobs:
           cp -a board/yandex/station2/rootfs_overlay/usr/share/atrios/models/oww/. "$STAGE/usr/share/atrios/models/oww/"
           bash scripts/stage_station_command_spotter.sh --stage-dir "$STAGE" --host-binary "$RUNNER_TEMP/atri-spotter-host" --vqe-host-binary "$RUNNER_TEMP/atri-vqe-host"
 
+      - name: Stage OpenStation Sherpa-ONNX streaming KWS stack (beta-2)
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/stage"
+          SHERPA_TAR="$RUNNER_TEMP/sherpa-onnx-v2.0.4-linux-aarch64-shared-cpu-lib.tar.bz2"
+          curl -fL --retry 3 -o "$SHERPA_TAR"             "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-aarch64-shared-cpu-lib.tar.bz2"
+          SHERPA_DIR="$RUNNER_TEMP/sherpa-runtime"
+          mkdir -p "$SHERPA_DIR" "$STAGE/usr/lib/atrios/sherpa" "$STAGE/usr/share/atrios/models/sherpa/ru-vosk-small"
+          tar -xjf "$SHERPA_TAR" -C "$SHERPA_DIR"
+          find "$SHERPA_DIR" \( -name 'libsherpa-onnx-c-api.so*' -o -name 'libonnxruntime.so*' \) -exec cp -a {} "$STAGE/usr/lib/atrios/sherpa/" \;
+          aarch64-linux-gnu-gcc -O2 -Wall -Iboard/yandex/station2/src             -o "$STAGE/usr/lib/atrios/atri-sherpa-host"             board/yandex/station2/src/atri_sherpa_host.c -ldl -lm
+          chmod 755 "$STAGE/usr/lib/atrios/atri-sherpa-host"
+          cp -a board/yandex/station2/rootfs_overlay/usr/share/atrios/models/sherpa/ru-vosk-small/.             "$STAGE/usr/share/atrios/models/sherpa/ru-vosk-small/"
+
       - name: Stage pinned offline Russian Vosk runtime and model
         run: |
           set -euo pipefail

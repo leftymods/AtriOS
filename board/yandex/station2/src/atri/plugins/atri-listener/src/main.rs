@@ -42,6 +42,17 @@ const STATION_ALISA_WAKE_MODEL_DIR: &str = "/usr/share/atrios/models/spotter/act
 const OWW_SPOTTER_BIN: &str = "/usr/lib/atrios/atri-oww-host";
 const OWW_ATRI_MODEL_DIR: &str = "/usr/share/atrios/models/oww";
 const OWW_ATRI_MODEL_FILE: &str = "/usr/share/atrios/models/oww/atri.onnx";
+const SHERPA_SPOTTER_BIN: &str = "/usr/lib/atrios/atri-sherpa-host";
+const SHERPA_LIB_DIR: &str = "/usr/lib/atrios/sherpa";
+const SHERPA_LIB_FILE: &str = "/usr/lib/atrios/sherpa/libsherpa-onnx-c-api.so";
+const SHERPA_MODEL_DIR: &str = "/usr/share/atrios/models/sherpa/ru-vosk-small";
+const SHERPA_ENCODER_FILE: &str = "/usr/share/atrios/models/sherpa/ru-vosk-small/encoder.int8.onnx";
+
+fn sherpa_available() -> bool {
+    std::path::Path::new(SHERPA_SPOTTER_BIN).is_file()
+        && std::path::Path::new(SHERPA_LIB_FILE).is_file()
+        && std::path::Path::new(SHERPA_ENCODER_FILE).is_file()
+}
 
 struct StationCommandSpotter {
     child: Child,
@@ -62,18 +73,31 @@ impl StationCommandSpotter {
             .unwrap_or(30)
             .clamp(20, 75);
         let oww_th_str = format!("{:.2}", (oww_th_pct as f32) / 100.0);
-        let use_oww = model_dir == STATION_ATRI_WAKE_MODEL_DIR
+        let is_wake_model = model_dir == STATION_ATRI_WAKE_MODEL_DIR || model_dir == STATION_ALISA_WAKE_MODEL_DIR;
+        let is_cmd_model = model_dir == STATION_COMMAND_MODEL_DIR;
+        let use_sherpa = (is_wake_model || is_cmd_model) && sherpa_available();
+        let use_oww = !use_sherpa
+            && model_dir == STATION_ATRI_WAKE_MODEL_DIR
             && std::path::Path::new(OWW_SPOTTER_BIN).is_file()
             && std::path::Path::new(OWW_ATRI_MODEL_FILE).is_file();
-        let (bin_path, eff_dir) = if use_oww {
-            (OWW_SPOTTER_BIN, OWW_ATRI_MODEL_DIR)
+        let (bin_path, eff_dir, ld_path, engine_name) = if use_sherpa {
+            (SHERPA_SPOTTER_BIN, SHERPA_MODEL_DIR, SHERPA_LIB_DIR, "Sherpa-ONNX-KWS")
+        } else if use_oww {
+            (OWW_SPOTTER_BIN, OWW_ATRI_MODEL_DIR, "/usr/lib/atrios", "openWakeWord-ONNX")
         } else {
-            (STATION_SPOTTER_BIN, model_dir)
+            (STATION_SPOTTER_BIN, model_dir, STATION_SPOTTER_LIBRARY_DIR, "OEM-Kaldi")
         };
+        let sherpa_th = settings
+            .get("sherpa_threshold")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.15)
+            .clamp(0.02, 0.90);
         let mut child = Command::new(bin_path)
-            .env("LD_LIBRARY_PATH", if use_oww { "/usr/lib/atrios" } else { STATION_SPOTTER_LIBRARY_DIR })
+            .env("LD_LIBRARY_PATH", ld_path)
             .env("ATRI_SPOTTER_MODEL_DIR", eff_dir)
             .env("ATRI_OWW_THRESHOLD", &oww_th_str)
+            .env("ATRI_SHERPA_MODE", if is_cmd_model { "command" } else { "wake" })
+            .env("ATRI_SHERPA_THRESHOLD", format!("{sherpa_th:.2}"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -100,9 +124,10 @@ impl StationCommandSpotter {
                 }
             }
         });
-        match events.recv_timeout(Duration::from_secs(5)) {
+        let ready_timeout = if use_sherpa { Duration::from_secs(12) } else { Duration::from_secs(5) };
+        match events.recv_timeout(ready_timeout) {
             Ok(line) if line == "READY" => {
-                info!(model_dir = eff_dir, engine = if use_oww { "openWakeWord-ONNX" } else { "OEM-Kaldi" }, "wake/command spotter loaded (16 kHz)");
+                info!(model_dir = eff_dir, engine = engine_name, "wake/command spotter loaded (16 kHz)");
             }
             Ok(line) => {
                 let _ = child.kill();
@@ -1324,7 +1349,7 @@ fn spawn_audio_loop(
                             continue;
                         }
                     }
-                    let clear_foreground_wake = sustained_rms >= (noise_rms * 2.5).max(400.0);
+                    let clear_foreground_wake = sustained_rms >= (noise_rms * 2.5).max(400.0) || sherpa_available();
                     if requested == "атри" && active_until.is_none() && !is_tts && !clear_foreground_wake && wake_verify_ring.len() >= 16000 {
                         if let Some(vosk_engine) = vosk.as_mut() {
                             let ring_bytes: Vec<u8> = wake_verify_ring.iter().copied().collect();
