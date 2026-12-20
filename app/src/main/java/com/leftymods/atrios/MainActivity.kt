@@ -1436,7 +1436,11 @@ fun AtriOSApp(
                                             relayDeviceId = relayConfig.deviceId,
                                             relayToken = relayConfig.token,
                                             relayUrl = relayConfig.gatewayUrl,
-                                            speakerName = currentSpeakerName
+                                            speakerName = currentSpeakerName,
+                                            spotifyEnabled = accountState.vault.spotifyEnabled,
+                                            spotifyClientId = accountState.vault.spotifyClientId,
+                                            spotifyToken = accountState.vault.spotifyToken,
+                                            soundCloudToken = accountState.vault.soundCloudToken
                                         )
                                         val res = withContext(Dispatchers.IO) { accountClient.register(u, p, initVault) }
                                         res.onSuccess { st ->
@@ -1588,6 +1592,64 @@ fun AtriOSApp(
                                         client.setDirectYMusicAuth(savedTok)
                                         client.ymusicLogin(savedTok)
                                         client.ymusicStatus()
+                                    }
+                                },
+                                spotifyEnabled = accountState.vault.spotifyEnabled,
+                                spotifyClientId = accountState.vault.spotifyClientId,
+                                spotifyToken = accountState.vault.spotifyToken,
+                                soundCloudToken = accountState.vault.soundCloudToken,
+                                onSaveSpotify = { spEnabled, spClientId, spToken ->
+                                    val updated = accountState.vault.copy(
+                                        spotifyEnabled = spEnabled,
+                                        spotifyClientId = spClientId.trim(),
+                                        spotifyToken = spToken.trim()
+                                    )
+                                    accountState = accountState.copy(vault = updated)
+                                    if (accountState.loggedIn) {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { accountClient.saveVault(updated) }
+                                                .onSuccess { accountState = it }
+                                                .onFailure { accountError = it.message ?: "Ошибка сохранения Spotify" }
+                                        }
+                                    }
+                                },
+                                onSpotifyLogout = {
+                                    val updated = accountState.vault.copy(
+                                        spotifyEnabled = false,
+                                        spotifyClientId = "",
+                                        spotifyToken = ""
+                                    )
+                                    accountState = accountState.copy(vault = updated)
+                                    if (accountState.loggedIn) {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { accountClient.saveVault(updated) }
+                                                .onSuccess { accountState = it }
+                                                .onFailure { accountError = it.message ?: "Ошибка сброса Spotify" }
+                                        }
+                                    }
+                                },
+                                onSaveSoundCloud = { scToken ->
+                                    val updated = accountState.vault.copy(
+                                        soundCloudToken = scToken.trim()
+                                    )
+                                    accountState = accountState.copy(vault = updated)
+                                    if (accountState.loggedIn) {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { accountClient.saveVault(updated) }
+                                                .onSuccess { accountState = it }
+                                                .onFailure { accountError = it.message ?: "Ошибка сохранения SoundCloud" }
+                                        }
+                                    }
+                                },
+                                onSoundCloudLogout = {
+                                    val updated = accountState.vault.copy(soundCloudToken = "")
+                                    accountState = accountState.copy(vault = updated)
+                                    if (accountState.loggedIn) {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { accountClient.saveVault(updated) }
+                                                .onSuccess { accountState = it }
+                                                .onFailure { accountError = it.message ?: "Ошибка выхода из SoundCloud" }
+                                        }
                                     }
                                 },
                                 onBack = onBack

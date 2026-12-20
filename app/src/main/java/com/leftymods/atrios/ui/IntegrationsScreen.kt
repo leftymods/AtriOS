@@ -73,11 +73,22 @@ fun IntegrationsScreen(
     onToggleYnison: (Boolean) -> Unit = {},
     hasSavedYandexToken: Boolean = false,
     onYandexQuickReconnect: (() -> Unit)? = null,
+    spotifyEnabled: Boolean = false,
+    spotifyClientId: String = "",
+    spotifyToken: String = "",
+    soundCloudToken: String = "",
+    onSaveSpotify: (enabled: Boolean, clientId: String, token: String) -> Unit = { _, _, _ -> },
+    onSpotifyLogout: () -> Unit = {},
+    onSaveSoundCloud: (token: String) -> Unit = {},
+    onSoundCloudLogout: () -> Unit = {},
     onBack: (() -> Unit)? = null
 ) {
     var showYmWebView by remember { mutableStateOf(false) }
     var showYmDeviceCode by remember { mutableStateOf(false) }
     var musicDrawerExpanded by remember { mutableStateOf(true) }
+    var atriCommandExpanded by remember { mutableStateOf(false) }
+    var showSpotifyDialog by remember { mutableStateOf(false) }
+    var showSoundCloudDialog by remember { mutableStateOf(false) }
     var isRegisterMode by remember { mutableStateOf(false) }
     var confirmAccountLogout by remember { mutableStateOf(false) }
     var confirmYandexLogout by remember { mutableStateOf(false) }
@@ -496,10 +507,8 @@ fun IntegrationsScreen(
             }
         }
 
-        // 3. Spotify Connect (OpenStation-style receiver + Web API Client ID)
-        var showSpotifyDialog by remember { mutableStateOf(false) }
-        var spotifyEnabled by remember { mutableStateOf(false) }
-        var spotifyClientId by remember { mutableStateOf("") }
+        // 3. Spotify Connect (OpenStation-style receiver + Web API Client ID + OAuth token)
+        val spotifyConfigured = spotifyEnabled || spotifyToken.isNotBlank() || spotifyClientId.isNotBlank()
         AtriSurfaceCard(
             shape = RoundedCornerShape(TypeUI.RadiusCard),
             containerColor = palette.cardBg,
@@ -529,17 +538,24 @@ fun IntegrationsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = if (spotifyEnabled) {
-                                "Включён · приёмник librespot (AtriStation)"
-                            } else {
-                                "Spotify Connect (librespot) + Web API PKCE"
+                            text = when {
+                                spotifyEnabled && spotifyToken.isNotBlank() ->
+                                    "Подключён · приёмник librespot (AtriStation)"
+                                spotifyEnabled ->
+                                    "Включён · приёмник librespot (AtriStation)"
+                                spotifyToken.isNotBlank() ->
+                                    "Токен сохранён · приёмник выключен"
+                                spotifyClientId.isNotBlank() ->
+                                    "Client ID сохранён · синхронизируется с AtriOS ID"
+                                else ->
+                                    "Spotify Connect (librespot) + Web API PKCE"
                             },
-                            color = if (spotifyEnabled) Color(0xFF1DB954) else TypeUI.TextSecondary,
+                            color = if (spotifyEnabled || spotifyToken.isNotBlank()) Color(0xFF1DB954) else TypeUI.TextSecondary,
                             fontSize = 13.sp
                         )
                     }
                     AtriPillButton(
-                        text = if (spotifyEnabled) "Настроить" else "Подключить",
+                        text = if (spotifyConfigured) "Настроить" else "Подключить",
                         accentColor = Color(0xFF1DB954),
                         onClick = { showSpotifyDialog = true }
                     )
@@ -547,6 +563,10 @@ fun IntegrationsScreen(
             }
         }
         if (showSpotifyDialog) {
+            var draftEnabled by remember(showSpotifyDialog, spotifyEnabled) { mutableStateOf(spotifyEnabled) }
+            var draftClientId by remember(showSpotifyDialog, spotifyClientId) { mutableStateOf(spotifyClientId) }
+            var draftToken by remember(showSpotifyDialog, spotifyToken) { mutableStateOf(spotifyToken) }
+            var showToken by remember { mutableStateOf(false) }
             AlertDialog(
                 onDismissRequest = { showSpotifyDialog = false },
                 containerColor = Color(0xFF1A1B20),
@@ -561,16 +581,34 @@ fun IntegrationsScreen(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Как в OpenStation: приёмник librespot + Spotify Web API (PKCE). " +
-                                "Для входа с телефона укажите свой Spotify Client ID.",
+                            text = "Приёмник librespot + Spotify Web API (PKCE). " +
+                                "Укажите Client ID и/или OAuth токен — данные синхронизируются через AtriOS ID.",
                             color = Color.White.copy(alpha = 0.78f),
                             fontSize = 13.sp
                         )
                         OutlinedTextField(
-                            value = spotifyClientId,
-                            onValueChange = { spotifyClientId = it.trim() },
+                            value = draftClientId,
+                            onValueChange = { draftClientId = it.trim() },
                             label = { Text("Spotify Client ID (опционально)") },
                             singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = draftToken,
+                            onValueChange = { draftToken = it.trim() },
+                            label = { Text("Spotify OAuth токен") },
+                            singleLine = true,
+                            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { showToken = !showToken }) {
+                                    Icon(
+                                        imageVector = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.7f)
+                                    )
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(
@@ -580,22 +618,41 @@ fun IntegrationsScreen(
                         ) {
                             Text("Включить Spotify Connect", color = Color.White, fontSize = 14.sp)
                             AtriSwitch(
-                                checked = spotifyEnabled,
-                                onCheckedChange = { spotifyEnabled = it },
+                                checked = draftEnabled,
+                                onCheckedChange = { draftEnabled = it },
                                 accentColor = Color(0xFF1DB954)
                             )
                         }
                     }
                 },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (spotifyConfigured) {
+                            TextButton(onClick = {
+                                showSpotifyDialog = false
+                                onSpotifyLogout()
+                            }) {
+                                Text("Выйти", color = TypeUI.Destructive)
+                            }
+                        }
+                        TextButton(onClick = { showSpotifyDialog = false }) {
+                            Text("Отмена", color = Color.White.copy(alpha = 0.7f))
+                        }
+                    }
+                },
                 confirmButton = {
-                    TextButton(onClick = { showSpotifyDialog = false }) {
-                        Text("Готово", color = Color(0xFF1DB954))
+                    TextButton(onClick = {
+                        showSpotifyDialog = false
+                        onSaveSpotify(draftEnabled, draftClientId.trim(), draftToken.trim())
+                    }) {
+                        Text("Сохранить", color = Color(0xFF1DB954))
                     }
                 }
             )
         }
 
-        // SoundCloud
+        // SoundCloud (OAuth login token + built-in search/trends)
+        val soundCloudLoggedIn = soundCloudToken.isNotBlank()
         AtriSurfaceCard(
             shape = RoundedCornerShape(TypeUI.RadiusCard),
             containerColor = palette.cardBg,
@@ -621,24 +678,89 @@ fun IntegrationsScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Поиск и тренды без входа (API встроен в SDK колонки)",
-                        color = TypeUI.TextSecondary,
+                        text = if (soundCloudLoggedIn) {
+                            "Подключён · OAuth токен сохранён в AtriOS ID"
+                        } else {
+                            "Поиск и тренды без входа · войдите для библиотеки"
+                        },
+                        color = if (soundCloudLoggedIn) Color(0xFFFF5500) else TypeUI.TextSecondary,
                         fontSize = 13.sp
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(TypeUI.RadiusPill),
-                    color = Color(0xFFFF5500).copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = "Встроен",
-                        color = Color(0xFFFF5500),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+                AtriPillButton(
+                    text = if (soundCloudLoggedIn) "Настроить" else "Войти",
+                    accentColor = Color(0xFFFF5500),
+                    onClick = { showSoundCloudDialog = true }
+                )
             }
+        }
+        if (showSoundCloudDialog) {
+            var draftScToken by remember(showSoundCloudDialog, soundCloudToken) { mutableStateOf(soundCloudToken) }
+            var showScToken by remember { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { showSoundCloudDialog = false },
+                containerColor = Color(0xFF1A1B20),
+                title = {
+                    Text(
+                        text = "SoundCloud",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 18.sp
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Поиск и тренды работают без входа. " +
+                                "Укажите OAuth токен SoundCloud для доступа к лайкам и плейлистам — " +
+                                "он автоматически синхронизируется через AtriOS ID.",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 13.sp
+                        )
+                        OutlinedTextField(
+                            value = draftScToken,
+                            onValueChange = { draftScToken = it.trim() },
+                            label = { Text("SoundCloud OAuth токен") },
+                            singleLine = true,
+                            visualTransformation = if (showScToken) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { showScToken = !showScToken }) {
+                                    Icon(
+                                        imageVector = if (showScToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.7f)
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (soundCloudLoggedIn) {
+                            TextButton(onClick = {
+                                showSoundCloudDialog = false
+                                onSoundCloudLogout()
+                            }) {
+                                Text("Выйти", color = TypeUI.Destructive)
+                            }
+                        }
+                        TextButton(onClick = { showSoundCloudDialog = false }) {
+                            Text("Отмена", color = Color.White.copy(alpha = 0.7f))
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showSoundCloudDialog = false
+                        onSaveSoundCloud(draftScToken.trim())
+                    }) {
+                        Text("Сохранить", color = Color(0xFFFF5500))
+                    }
+                }
+            )
         }
 
         // Internet Radio (24 presets)
@@ -667,7 +789,8 @@ fun IntegrationsScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "24 станции (Европа Плюс, Record, DFM, Наше, Relax FM, Lofi и др.)",
+                        text = "Скажите: «Атри, включи интернет-радио Европа Плюс» " +
+                            "(24 станции: Европа Плюс, Record, DFM, Наше, Relax FM, Lofi и др.)",
                         color = TypeUI.TextSecondary,
                         fontSize = 13.sp
                     )
@@ -731,6 +854,71 @@ fun IntegrationsScreen(
                 }
             }
         }
+            }
+        }
+
+        // Collapsible Atri Command section (collapsed by default)
+        AtriSurfaceCard(
+            modifier = Modifier.clickable { atriCommandExpanded = !atriCommandExpanded },
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AtriIconBadge(
+                    icon = Icons.Rounded.Terminal,
+                    tint = palette.accent,
+                    containerColor = palette.accent.copy(alpha = 0.16f),
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Атри Команд",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Atri Command · голосовые сценарии и команды",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                Icon(
+                    imageVector = if (atriCommandExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = TypeUI.TextSecondary
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = atriCommandExpanded) {
+            AtriSurfaceCard(
+                shape = RoundedCornerShape(TypeUI.RadiusCard),
+                containerColor = palette.cardBg,
+                contentPadding = PaddingValues(16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Быстрые голосовые команды",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "• «Атри, включи интернет-радио Европа Плюс»\n" +
+                            "• «Атри, пауза» / «Атри, продолжить»\n" +
+                            "• «Атри, громкость сорок» / «Атри, громче на 15»",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                }
             }
         }
 

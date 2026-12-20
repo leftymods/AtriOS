@@ -32,7 +32,11 @@ data class AtriVaultData(
     val relayDeviceId: String = "",
     val relayToken: String = "",
     val relayUrl: String = "",
-    val speakerName: String = ""
+    val speakerName: String = "",
+    val spotifyEnabled: Boolean = false,
+    val spotifyClientId: String = "",
+    val spotifyToken: String = "",
+    val soundCloudToken: String = ""
 ) {
     fun toJson(): String = JSONObject().apply {
         put("ym_token", yandexMusicToken)
@@ -42,6 +46,10 @@ data class AtriVaultData(
         put("relay_token", relayToken)
         put("relay_url", relayUrl)
         put("speaker_name", speakerName)
+        put("spotify_enabled", spotifyEnabled)
+        put("spotify_client_id", spotifyClientId)
+        put("spotify_token", spotifyToken)
+        put("soundcloud_token", soundCloudToken)
     }.toString()
 
     companion object {
@@ -62,7 +70,11 @@ data class AtriVaultData(
                 relayDeviceId = j.optString("relay_device_id", ""),
                 relayToken = j.optString("relay_token", ""),
                 relayUrl = j.optString("relay_url", ""),
-                speakerName = j.optString("speaker_name", "")
+                speakerName = j.optString("speaker_name", ""),
+                spotifyEnabled = j.optBoolean("spotify_enabled", false),
+                spotifyClientId = j.optString("spotify_client_id", ""),
+                spotifyToken = j.optString("spotify_token", ""),
+                soundCloudToken = j.optString("soundcloud_token", "")
             )
         }
     }
