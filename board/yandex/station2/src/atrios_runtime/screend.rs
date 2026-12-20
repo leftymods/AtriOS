@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use crate::json::Json;
 use crate::light::{
     is_bt_active, is_screen_overlay_active, render_clock_frame, render_error_frame,
-    render_timer_frame, screen_send_frame, screen_send_frame_raw, SCREEN_MODE_FILE,
+    render_clock_with_timer_bar, render_timer_frame, screen_send_frame, screen_send_frame_raw, SCREEN_MODE_FILE,
 };
 use crate::status::active_error;
 use crate::sys::{format_local, now_unix_i64, tzset};
@@ -56,6 +56,35 @@ fn active_displayed_timer() -> Option<(u64, u64)> {
         }
     }
     exact.or(soonest)
+}
+
+fn soonest_background_timer() -> Option<(u64, u64)> {
+    let raw = fs::read_to_string(TIMERS_FILE).ok()?;
+    let j = Json::parse(&raw).ok()?;
+    let arr = j.as_arr()?;
+    let now = now_unix_i64();
+    let mut best: Option<(u64, u64)> = None;
+    for item in arr {
+        let fire_at = item.get("fire_at").and_then(|v| v.as_i64()).unwrap_or(0);
+        let total = item.get("total_secs").and_then(|v| v.as_i64()).unwrap_or(1).max(1) as u64;
+        if fire_at > now {
+            let rem = (fire_at - now) as u64;
+            if best.map(|(b, _)| rem < b).unwrap_or(true) {
+                best = Some((rem, total));
+            }
+        }
+    }
+    best
+}
+
+fn effective_clock_brightness(now_hm: &str) -> u8 {
+    let hour = now_hm
+        .split(':')
+        .next()
+        .and_then(|h| h.parse::<u32>().ok())
+        .unwrap_or(12);
+    // OpenStation night cap: softly dimmed between 23:00 and 07:00 (~32% of 200)
+    if hour >= 23 || hour < 7 { 64 } else { 200 }
 }
 
 pub fn run(_args: &[String]) -> i32 {
@@ -126,10 +155,19 @@ pub fn run(_args: &[String]) -> i32 {
         }
 
         let now = format_local("%H:%M", None);
-        if now != last_rendered || Some(bt) != last_bt {
-            let buf = render_clock_frame(&now, bt, 200);
+        let br = effective_clock_brightness(&now);
+        let bg_timer = soonest_background_timer();
+        let clk_key = match bg_timer {
+            Some((rem, total)) => format!("C:{now}:{bt}:{br}:T{rem}/{total}"),
+            None => format!("C:{now}:{bt}:{br}"),
+        };
+        if clk_key != last_rendered || Some(bt) != last_bt {
+            let buf = match bg_timer {
+                Some((rem, total)) => render_clock_with_timer_bar(&now, bt, br, rem, total),
+                None => render_clock_frame(&now, bt, br),
+            };
             screen_send_frame(&buf);
-            last_rendered = now;
+            last_rendered = clk_key;
             last_bt = Some(bt);
         }
         thread::sleep(Duration::from_millis(500));

@@ -30,6 +30,180 @@ const GEMINI_TTS_MODEL: &str = "gemini-2.5-flash-preview-tts";
 const FISH_AUDIO_TTS_URL: &str = "https://api.fish.audio/v1/tts";
 const ATRI_BASE_URL: &str = "https://ai.leftymods.tech";
 
+const HISTORY_FILE: &str = "/var/run/atrios/atri_history.json";
+const RELATIONSHIPS_FILE: &str = "/var/lib/atrios/atri/relationships.json";
+const SKILLS_FILE: &str = "/var/lib/atrios/atri/skills.json";
+const MAX_HISTORY_TURNS: usize = 10;
+
+fn load_chat_history() -> Vec<(String, String)> {
+    let Ok(raw) = fs::read_to_string(HISTORY_FILE) else {
+        return Vec::new();
+    };
+    let Ok(Json::Arr(items)) = Json::parse(&raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        if let (Some(role), Some(content)) = (item.get_str("role"), item.get_str("content")) {
+            if (role == "user" || role == "assistant") && !content.trim().is_empty() {
+                out.push((role.to_string(), content.to_string()));
+            }
+        }
+    }
+    if out.len() > MAX_HISTORY_TURNS * 2 {
+        out.drain(0..out.len() - MAX_HISTORY_TURNS * 2);
+    }
+    out
+}
+
+fn save_chat_history(mut history: Vec<(String, String)>) {
+    if history.len() > MAX_HISTORY_TURNS * 2 {
+        history.drain(0..history.len() - MAX_HISTORY_TURNS * 2);
+    }
+    let arr: Vec<Json> = history
+        .into_iter()
+        .map(|(r, c)| obj(vec![("role", Json::Str(r)), ("content", Json::Str(c))]))
+        .collect();
+    let _ = fs::create_dir_all("/var/run/atrios");
+    let _ = fs::write(HISTORY_FILE, Json::Arr(arr).to_string_compact());
+}
+
+fn classify_sentiment_delta(query: &str) -> i64 {
+    let q = query.to_lowercase();
+    let rude = [
+        "дура", "тупая", "идиотка", "заткнись", "бесишь", "ненавижу",
+        "отстой", "мусор", "глупая", "надоела", "достала", "отвали",
+        "плохая", "хрень", "бесполезная", "ужасная", "отвратительн",
+    ];
+    let apology = ["извини", "прости", "виноват", "не хотел обидеть"];
+    let kind = [
+        "спасибо", "молодец", "умница", "люблю", "классная", "крутая",
+        "лучшая", "милая", "добрая", "пожалуйста", "ты супер", "хорошая",
+    ];
+    if rude.iter().any(|w| q.contains(w)) {
+        return -15;
+    }
+    if apology.iter().any(|w| q.contains(w)) {
+        return 18;
+    }
+    if kind.iter().any(|w| q.contains(w)) {
+        return 10;
+    }
+    0
+}
+
+fn update_and_describe_relationship(query: &str) -> String {
+    let delta = classify_sentiment_delta(query);
+    let _ = fs::create_dir_all("/var/lib/atrios/atri");
+    let mut active_id = String::from("speaker_1");
+    let mut score_map: Vec<(String, i64, u64, u64)> = Vec::new();
+    if let Ok(raw) = fs::read_to_string(RELATIONSHIPS_FILE) {
+        if let Ok(parsed) = Json::parse(&raw) {
+            if let Some(a) = parsed.get_str("active_speaker") {
+                if !a.trim().is_empty() {
+                    active_id = a.trim().to_string();
+                }
+            }
+            if let Some(Json::Arr(speakers)) = parsed.get("speakers") {
+                for sp in speakers {
+                    if let Some(id) = sp.get_str("id") {
+                        let sc = sp.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
+                        let kc = sp.get("kind_count").and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+                        let rc = sp.get("rude_count").and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+                        score_map.push((id.to_string(), sc, kc, rc));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(entry) = score_map.iter_mut().find(|(id, _, _, _)| id == &active_id) {
+        entry.1 = (entry.1 + delta).clamp(-100, 100);
+        if delta > 0 { entry.2 += 1; } else if delta < 0 { entry.3 += 1; }
+    } else {
+        score_map.push((
+            active_id.clone(),
+            delta.clamp(-100, 100),
+            if delta > 0 { 1 } else { 0 },
+            if delta < 0 { 1 } else { 0 },
+        ));
+    }
+    let all_rude = !score_map.is_empty() && score_map.iter().all(|(_, sc, _, _)| *sc <= -25);
+    let cur_score = score_map
+        .iter()
+        .find(|(id, _, _, _)| id == &active_id)
+        .map(|(_, sc, _, _)| *sc)
+        .unwrap_or(0);
+    if delta != 0 || !std::path::Path::new(RELATIONSHIPS_FILE).exists() {
+        let sp_json: Vec<Json> = score_map
+            .iter()
+            .map(|(id, sc, kc, rc)| {
+                obj(vec![
+                    ("id", Json::Str(id.clone())),
+                    ("score", Json::Num(*sc as f64)),
+                    ("kind_count", Json::Num(*kc as f64)),
+                    ("rude_count", Json::Num(*rc as f64)),
+                ])
+            })
+            .collect();
+        let doc = obj(vec![
+            ("active_speaker", Json::Str(active_id.clone())),
+            ("all_rude", Json::Bool(all_rude)),
+            ("speakers", Json::Arr(sp_json)),
+        ]);
+        let _ = fs::write(RELATIONSHIPS_FILE, doc.to_string_compact());
+    }
+    if cur_score <= -50 || all_rude {
+        format!(
+            "Отношение ({active_id}, mood={cur_score}): пользователь постоянно тебя обижает. \
+             Отвечай с заметной обидой и возмущением, но СТРОГО БЕЗ МАТА (например: «Извини, но ты постоянно меня задеваешь, мне это неприятно»). \
+             Используй [emotion:angry]."
+        )
+    } else if cur_score <= -15 {
+        format!(
+            "Отношение ({active_id}, mood={cur_score}): пользователь недавно был груб. \
+             Отвечай слегка обиженно и прохладно. Используй [emotion:sad]."
+        )
+    } else if cur_score >= 25 {
+        format!(
+            "Отношение ({active_id}, mood={cur_score}): пользователь добр к тебе. \
+             Отвечай тепло и радостно. Используй [emotion:happy]."
+        )
+    } else {
+        format!("Отношение ({active_id}, mood={cur_score}): нейтральное, дружелюбное.")
+    }
+}
+
+fn match_active_skill_prompt(query: &str) -> (Option<String>, bool) {
+    let q = query.to_lowercase();
+    let defaults = [
+        ("storyteller", &["сказк", "расскажи истори", "придумай истори"][..], "Режим сказочницы: расскажи короткую, яркую, добрую сказку (3-5 предложений) на русском языке."),
+        ("characters", &["персонаж", "придумай геро", "ролевая", "приключен"][..], "Режим историй с персонажами: придумай запоминающихся героев и короткую сценку с диалогом (3-5 предложений)."),
+        ("bedtime", &["на ночь", "убаюкай", "колыбельн"][..], "Режим сказки на ночь: говори очень мягко и спокойно, используй [emotion:whisper] и расскажи короткую уютную сказку (3-4 предложения)."),
+    ];
+    if let Ok(raw) = fs::read_to_string(SKILLS_FILE) {
+        if let Ok(Json::Arr(items)) = Json::parse(&raw) {
+            for item in items {
+                let enabled = item.get("enabled").and_then(|v| match v { Json::Bool(b) => Some(*b), _ => None }).unwrap_or(true);
+                if !enabled { continue; }
+                let prompt = item.get_str("prompt").unwrap_or("").to_string();
+                if prompt.is_empty() { continue; }
+                if let Some(Json::Arr(kws)) = item.get("keywords") {
+                    if kws.iter().filter_map(|k| match k { Json::Str(s) => Some(s.as_str()), _ => None }).any(|kw| q.contains(&kw.to_lowercase())) {
+                        return (Some(prompt), true);
+                    }
+                }
+            }
+            return (None, false);
+        }
+    }
+    for (_id, kws, prompt) in defaults {
+        if kws.iter().any(|kw| q.contains(kw)) {
+            return (Some(prompt.to_string()), true);
+        }
+    }
+    (None, false)
+}
+
 fn build_system_prompt_ru() -> String {
     let time_str = std::process::Command::new("/bin/date")
         .arg("+%H:%M")
@@ -268,16 +442,29 @@ impl AiClient {
         query: &str,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(String, String), String> {
-        let messages = Json::Arr(vec![
-            obj(vec![
-                ("role", Json::Str("system".into())),
-                ("content", Json::Str(build_system_prompt_ru())),
-            ]),
-            obj(vec![
-                ("role", Json::Str("user".into())),
-                ("content", Json::Str(query.to_string())),
-            ]),
-        ]);
+        let rel_note = update_and_describe_relationship(query);
+        let (skill_prompt, is_skill_long) = match_active_skill_prompt(query);
+        let mut sys = format!("{}\n{}", build_system_prompt_ru(), rel_note);
+        if let Some(sp) = skill_prompt {
+            sys.push('\n');
+            sys.push_str(&sp);
+        }
+        let mut history = load_chat_history();
+        let mut msg_arr = vec![obj(vec![
+            ("role", Json::Str("system".into())),
+            ("content", Json::Str(sys)),
+        ])];
+        for (r, c) in &history {
+            msg_arr.push(obj(vec![
+                ("role", Json::Str(r.clone())),
+                ("content", Json::Str(c.clone())),
+            ]));
+        }
+        msg_arr.push(obj(vec![
+            ("role", Json::Str("user".into())),
+            ("content", Json::Str(query.to_string())),
+        ]));
+        let messages = Json::Arr(msg_arr);
         let auth = self.auth_header();
         let headers: Vec<(&str, &str)> = if self.token.is_empty() {
             vec![("User-Agent", "AtriOS/1.0")]
@@ -305,7 +492,13 @@ impl AiClient {
                 return Err("request cancelled".into());
             }
             let is_helium = self.provider == AiProvider::Gemini && model_name.contains("helium");
-            let max_tok = if self.provider == AiProvider::Gemini { 72.0 } else { 512.0 };
+            let max_tok = if is_skill_long {
+                260.0
+            } else if self.provider == AiProvider::Gemini {
+                72.0
+            } else {
+                512.0
+            };
             let mut fields = vec![
                 ("model", Json::Str(model_name.clone())),
                 ("messages", messages.clone()),
@@ -335,7 +528,11 @@ impl AiClient {
                         .map(str::trim)
                         .filter(|s| !s.is_empty() && s.len() <= MAX_TEXT_BYTES)
                     {
-                        return Ok(extract_emotion_tag(raw_content));
+                        let (clean_reply, emo) = extract_emotion_tag(raw_content);
+                        history.push(("user".into(), query.to_string()));
+                        history.push(("assistant".into(), clean_reply.clone()));
+                        save_chat_history(history);
+                        return Ok((clean_reply, emo));
                     }
                     last_err = format!("AI returned an empty response ({model_name})");
                 }
@@ -408,7 +605,7 @@ impl AiClient {
             "siliconflow" => self.synthesize_siliconflow(text, emotion, cancel),
             "fish_audio" => self.synthesize_fish_audio(text, emotion, cancel),
             "openai_compat" => self.synthesize_openai_compat(text, emotion, cancel),
-            "gemini" | "gemini_tts" => self.synthesize_gemini_tts(text, cancel),
+            "gemini" | "gemini_tts" => self.synthesize_gemini_tts(text, emotion, cancel),
             "atri" => self.synthesize_atri_legacy(text, emotion, cancel),
             _ => Err("no remote TTS configured".into()),
         }
@@ -622,6 +819,7 @@ impl AiClient {
     fn synthesize_gemini_tts(
         &self,
         text: &str,
+        emotion: &str,
         cancel: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>, String> {
         let key = if !self.tts_token.is_empty() {
@@ -646,7 +844,13 @@ impl AiClient {
                 "contents",
                 Json::Arr(vec![obj(vec![(
                     "parts",
-                    Json::Arr(vec![obj(vec![("text", Json::Str(text.to_string()))])]),
+                    Json::Arr(vec![obj(vec![("text", Json::Str(match emotion {
+                        "whisper" => format!("(говори тихим мягким шёпотом) {text}"),
+                        "happy" | "excited" => format!("(говори радостно и тепло) {text}"),
+                        "sad" => format!("(говори слегка обиженно и тихо) {text}"),
+                        "angry" => format!("(говори твёрдо и с лёгкой обидой) {text}"),
+                        _ => text.to_string(),
+                    }))])]),
                 )])]),
             ),
             (

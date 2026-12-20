@@ -877,6 +877,7 @@ struct ListenerPlugin {
     stop_requested: Arc<AtomicBool>,
     followup_requested: Arc<AtomicBool>,
     stop_epoch_ms: Arc<std::sync::atomic::AtomicU64>,
+    tts_ended_epoch_ms: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl AtriPlugin for ListenerPlugin {
@@ -901,6 +902,7 @@ impl AtriPlugin for ListenerPlugin {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis() as u64)
                     .unwrap_or(0);
+                self.tts_ended_epoch_ms.store(now_ms, Ordering::SeqCst);
                 let last_stop = self.stop_epoch_ms.load(Ordering::SeqCst);
                 let recently_stopped = last_stop > 0 && now_ms.saturating_sub(last_stop) < 3000;
                 if !stopped && !recently_stopped {
@@ -930,6 +932,7 @@ fn spawn_audio_loop(
     tts_speaking: Arc<AtomicBool>,
     stop_requested: Arc<AtomicBool>,
     followup_requested: Arc<AtomicBool>,
+    tts_ended_epoch_ms: Arc<std::sync::atomic::AtomicU64>,
 ) {
     std::thread::spawn(move || {
         let startup_settings = load_plugin_settings("atri-listener");
@@ -1195,8 +1198,13 @@ fn spawn_audio_loop(
                     trigger_light(&["screen", "clock"]);
                 }
                 if let Some(deadline) = active_until {
-                    if Instant::now() >= deadline && !speaking {
+                    let now_i = Instant::now();
+                    if (now_i >= deadline && !speaking) || now_i >= deadline + Duration::from_secs(2) {
                         active_until = None;
+                        speaking = false;
+                        speech_hits = 0;
+                        silence_frames = 0;
+                        utt.clear();
                         trigger_light(&["ring", "off"]);
                         trigger_light(&["screen", "clock"]);
                     }
@@ -1293,9 +1301,9 @@ fn spawn_audio_loop(
                         recent_peak_rms
                     };
                     let wake_snr_floor = if use_bnr && !is_tts {
-                        (noise_rms * 1.20).max(60.0)
+                        (noise_rms * 1.28).max(75.0)
                     } else {
-                        (noise_rms * 1.15).max(55.0)
+                        (noise_rms * 1.28).max(70.0)
                     };
                     if is_tts {
                         // Zero self-interruption: never wake on own TTS playback/echo.
@@ -1309,11 +1317,17 @@ fn spawn_audio_loop(
                         );
                         continue;
                     }
-                    if last_tts_ended_at.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+                    let now_ms_w = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let last_end_ms = tts_ended_epoch_ms.load(Ordering::SeqCst);
+                    let in_atomic_tail = last_end_ms > 0 && now_ms_w.saturating_sub(last_end_ms) < 550;
+                    if in_atomic_tail || last_tts_ended_at.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
                         info!(
                             %phrase,
                             sustained_rms,
-                            "ignoring trailing TTS echo wake hit within 500ms cooldown"
+                            "ignoring trailing TTS echo wake hit within 550ms cooldown"
                         );
                         continue;
                     }
@@ -1443,8 +1457,9 @@ fn spawn_audio_loop(
                     if is_tts && command != "стоп" {
                         continue;
                     }
-                    if last_cmd_hit_at.is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
-                        info!(%phrase, command, "ignoring duplicate command spotter hit within 1200ms debounce");
+                    let debounce_ms = if command == "стоп" { 450 } else { 700 };
+                    if last_cmd_hit_at.is_some_and(|t| t.elapsed() < Duration::from_millis(debounce_ms)) {
+                        info!(%phrase, command, "ignoring duplicate command spotter hit within debounce");
                         continue;
                     }
                     if !is_tts {
@@ -1452,12 +1467,10 @@ fn spawn_audio_loop(
                             .iter()
                             .copied()
                             .fold(rms, f32::max);
-                        let cmd_snr_floor = if use_bnr {
-                            if command == "стоп" {
-                                (noise_rms * 1.18).max(55.0)
-                            } else {
-                                (noise_rms * 1.22).max(60.0)
-                            }
+                        let cmd_snr_floor = if command == "стоп" {
+                            (noise_rms * 1.05).max(32.0)
+                        } else if use_bnr {
+                            (noise_rms * 1.22).max(60.0)
                         } else {
                             (noise_rms * 1.30).max(55.0)
                         };
@@ -1926,17 +1939,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stop_requested = Arc::new(AtomicBool::new(false));
     let followup_requested = Arc::new(AtomicBool::new(false));
     let stop_epoch_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let tts_ended_epoch_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
     spawn_audio_loop(
         sender,
         Arc::clone(&tts_speaking),
         Arc::clone(&stop_requested),
         Arc::clone(&followup_requested),
+        Arc::clone(&tts_ended_epoch_ms),
     );
     let plugin = ListenerPlugin {
         tts_speaking,
         stop_requested,
         followup_requested,
         stop_epoch_ms,
+        tts_ended_epoch_ms,
     };
     run_service_plugin(plugin, rx).await
 }
