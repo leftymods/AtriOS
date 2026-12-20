@@ -479,8 +479,8 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
         /* Stage 1: fast always-on BC-ResNet-2 */
         float p1 = run_bc_session(s1, t_in);
         if (p1 > max_p1_2s) max_p1_2s = p1;
-        float g1 = threshold * 0.45f;
-        if (g1 < 0.12f) g1 = 0.12f;
+        float g1 = threshold * 0.40f;
+        if (g1 < 0.10f) g1 = 0.10f;
         if (g1 > 0.65f) g1 = 0.65f;
 
         /* Whisper-friendly speech energy + anti-keyboard-click filter:
@@ -498,7 +498,7 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
         }
         float avg_crest = (active_steps > 0) ? (crest_sum / (float)active_steps) : 99.0f;
 
-        if (p1 >= g1 && peak_rms_recent >= min_speech_rms && active_steps >= 2 && avg_crest < 6.5f) {
+        if (p1 >= g1 && peak_rms_recent >= min_speech_rms && active_steps >= 1 && avg_crest < 6.5f) {
             float p2 = has_s2 ? run_bc_session(s2, t_in) : p1;
             if (access("/tmp/oww_debug", F_OK) == 0) {
                 FILE *df = fopen("/tmp/bcresnet_live.log", "a");
@@ -508,16 +508,16 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
                     fclose(df);
                 }
             }
-            /* Anti-clap hysteresis + high-confidence fast-path:
-             * - Fires on 2 consecutive hops if max >= th && min >= th * 0.45
-             * - Or immediately only on a very confident single-frame peak (p2 >= 0.72) */
+            /* Low-latency anti-clap hysteresis + single-frame fast-path:
+             * - Fires on 2 consecutive hops if max >= th && min >= th * 0.42
+             * - Or immediately on a confident single-frame peak (p2 >= 0.48, saves 80ms) */
             float hi = (p2 > prev_p2) ? p2 : prev_p2;
             float lo = (p2 < prev_p2) ? p2 : prev_p2;
-            if ((hi >= threshold && lo >= threshold * 0.45f) || p2 >= 0.72f) {
+            if ((hi >= threshold && lo >= threshold * 0.42f) || p2 >= 0.48f) {
                 fprintf(stdout, "HIT %s\n", phrase);
                 fflush(stdout);
                 prev_p2 = 0.0f;
-                cooldown = 16; /* ~1.28s refractory period (>1.215s window -> no double trigger) */
+                cooldown = 12; /* ~0.96s refractory period (fast re-trigger, no double fire) */
             } else {
                 prev_p2 = p2;
             }
