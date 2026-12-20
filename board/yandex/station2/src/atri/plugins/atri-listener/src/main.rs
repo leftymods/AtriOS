@@ -1229,7 +1229,7 @@ fn spawn_audio_loop(
                         recent_peak_rms
                     };
                     let wake_snr_floor = if use_bnr && !is_tts {
-                        (noise_rms * 2.80).max(260.0)
+                        (noise_rms * 1.45).max(85.0)
                     } else {
                         (noise_rms * 1.15).max(55.0)
                     };
@@ -1369,9 +1369,9 @@ fn spawn_audio_loop(
                             .fold(rms, f32::max);
                         let cmd_snr_floor = if use_bnr {
                             if command == "стоп" {
-                                (noise_rms * 2.80).max(260.0)
+                                (noise_rms * 1.45).max(85.0)
                             } else {
-                                (noise_rms * 3.50).max(360.0)
+                                (noise_rms * 1.85).max(120.0)
                             }
                         } else {
                             (noise_rms * 1.60).max(70.0)
