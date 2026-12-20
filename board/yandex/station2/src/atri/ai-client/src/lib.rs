@@ -648,7 +648,7 @@ impl AiClient {
             ("x-goog-api-key", key),
             ("Content-Type", "application/json"),
         ];
-        let bytes = https::request_bytes(
+        let bytes = match https::request_bytes(
             &url,
             Some(payload.as_bytes()),
             &headers,
@@ -656,7 +656,22 @@ impl AiClient {
             20,
             MAX_AUDIO_BYTES,
             Some(cancel),
-        )?;
+        ) {
+            Ok(b) => b,
+            Err(e) if e.contains("429") && !cancel() => {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                https::request_bytes(
+                    &url,
+                    Some(payload.as_bytes()),
+                    &headers,
+                    self.ca_file.as_deref(),
+                    20,
+                    MAX_AUDIO_BYTES,
+                    Some(cancel),
+                )?
+            }
+            Err(e) => return Err(e),
+        };
         let body = std::str::from_utf8(&bytes).map_err(|_| "Gemini TTS returned non-UTF8")?;
         let parsed = Json::parse(body).map_err(|_| "Gemini TTS invalid JSON")?;
         let b64 = parsed

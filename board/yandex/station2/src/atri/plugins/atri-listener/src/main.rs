@@ -1035,6 +1035,7 @@ fn spawn_audio_loop(
             let mut active_until: Option<Instant> = None;
             let mut thinking_until: Option<Instant> = None;
             let mut followup_guard_until: Option<Instant> = None;
+            let mut last_tts_ended_at: Option<Instant> = None;
             let mut prev_tts_speaking = false;
             let mut active_stt_gain: f32 = 1.0;
             let mut last_live_text = String::new();
@@ -1050,6 +1051,7 @@ fn spawn_audio_loop(
                 let tts_now = tts_speaking.load(Ordering::Relaxed);
                 if prev_tts_speaking && !tts_now {
                     thinking_until = None;
+                    last_tts_ended_at = Some(Instant::now());
                 }
                 prev_tts_speaking = tts_now;
                 if followup_requested.swap(false, Ordering::SeqCst)
@@ -1276,21 +1278,26 @@ fn spawn_audio_loop(
                         (noise_rms * 1.15).max(55.0)
                     };
                     if is_tts {
-                        // Prevent speaker self-interruption on own TTS echo/leakage;
-                        // intentional barge-in uses "стоп" (command spotter) or loud foreground voice.
-                        let tts_barge_floor = (noise_rms * 3.5).max(1800.0);
-                        if sustained_rms < tts_barge_floor || recent_peak_rms < 3200.0 {
-                            info!(
-                                %phrase,
-                                sustained_rms,
-                                recent_peak_rms,
-                                noise_rms,
-                                tts_barge_floor,
-                                "ignoring TTS self-wake / low-energy echo"
-                            );
-                            continue;
-                        }
-                    } else if check_rms < wake_snr_floor || (is_music && sustained_rms > 24000.0) {
+                        // Zero self-interruption: never wake on own TTS playback/echo.
+                        // Intentional barge-in uses "стоп" (command spotter) or hardware button.
+                        info!(
+                            %phrase,
+                            sustained_rms,
+                            recent_peak_rms,
+                            noise_rms,
+                            "ignoring wake hit during active TTS playback (anti-self-interrupt)"
+                        );
+                        continue;
+                    }
+                    if last_tts_ended_at.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+                        info!(
+                            %phrase,
+                            sustained_rms,
+                            "ignoring trailing TTS echo wake hit within 500ms cooldown"
+                        );
+                        continue;
+                    }
+                    if check_rms < wake_snr_floor || (is_music && sustained_rms > 24000.0) {
                         info!(
                             %phrase,
                             sustained_rms,
@@ -1524,9 +1531,9 @@ fn spawn_audio_loop(
                 let is_active = active_until.is_some();
                 let start_thr = if is_active {
                     if use_bnr {
-                        (noise_rms * 1.50).max(110.0)
+                        (noise_rms * 1.45).max(95.0)
                     } else {
-                        (noise_rms * 1.30).max(55.0)
+                        (noise_rms * 1.18).max(40.0)
                     }
                 } else if use_bnr {
                     (noise_rms * 2.6).max(260.0)
@@ -1538,7 +1545,11 @@ fn spawn_audio_loop(
                 // keep_thr MUST stay above noise_rms, otherwise ambient room noise keeps
                 // `speaking = true` until the 10s hard utterance cap!
                 let keep_thr = if is_active {
-                    (noise_rms * 1.22).max(start_thr * 0.78).max(65.0)
+                    if use_bnr {
+                        (noise_rms * 1.18).max(start_thr * 0.75).max(55.0)
+                    } else {
+                        (noise_rms * 1.08).max(start_thr * 0.72).max(32.0)
+                    }
                 } else {
                     (noise_rms * 1.35).max(start_thr * 0.65).max(75.0)
                 };
@@ -1553,7 +1564,7 @@ fn spawn_audio_loop(
                             peak_rms = rms;
                             utt.clear();
                             if is_active {
-                                let target_gain = (3500.0 / rms.max(120.0)).clamp(1.0, 12.0);
+                                let target_gain = (3800.0 / rms.max(85.0)).clamp(1.0, 18.0);
                                 active_stt_gain = target_gain;
                             }
                             for pr in &pre_roll {

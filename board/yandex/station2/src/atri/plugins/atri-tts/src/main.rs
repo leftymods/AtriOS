@@ -256,6 +256,7 @@ impl TtsAudioPlugin {
 
             let voice = if whisper { "ru+whisper" } else { "ru" };
             let _ = (&speed, voice);
+            let mut synth_failed = false;
             let wav_result: Result<Vec<u8>, String> = AiClient::load().and_then(|client| {
                 client.synthesize_cancellable(&utterance, &emotion, &cancel_request)
             });
@@ -376,12 +377,14 @@ impl TtsAudioPlugin {
                     }
                 }
                 Err(msg) => {
+                    synth_failed = true;
                     error!("{msg}");
                     let _ = sender.emit(AtriMessage::plugin_error("atri-tts", msg));
                 }
             }
 
-            let interrupted = cancelled.load(Ordering::SeqCst)
+            let interrupted = synth_failed
+                || cancelled.load(Ordering::SeqCst)
                 || SPEAK_GEN.load(Ordering::SeqCst) != my_gen;
             let _ = sender.emit(AtriMessage::new(
                 MSG_AUDIO_OUTPUT_END,

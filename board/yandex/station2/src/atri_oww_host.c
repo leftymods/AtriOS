@@ -486,8 +486,8 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
         /* Whisper-friendly speech energy + anti-keyboard-click filter:
          * - Speech ("Атри", even fast or whispered) spans >= 2 active 80ms steps (>=160ms) with crest_factor ~2.5..7.5
          * - Keyboard/mouse clicks are 1-step impulsive spikes with crest_factor >= 9.5 */
-        float min_speech_rms = noise_floor * 1.8f;
-        if (min_speech_rms < 14.0f) min_speech_rms = 14.0f;
+        float min_speech_rms = noise_floor * 1.35f;
+        if (min_speech_rms < 8.0f) min_speech_rms = 8.0f;
         int active_steps = 0;
         float crest_sum = 0.0f;
         for (int i = 0; i < 8; i++) {
