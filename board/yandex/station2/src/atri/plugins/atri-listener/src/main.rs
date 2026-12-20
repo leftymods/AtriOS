@@ -799,7 +799,7 @@ fn duck_music_volume() -> Option<i32> {
         .and_then(|s| s.trim().parse::<i32>().ok())
         .unwrap_or(50)
         .clamp(5, 100);
-    let ducked = (cur * 30 / 100).max(12).min(cur);
+    let ducked = (cur / 2 - 5).clamp(5, cur);
     if ducked < cur {
         set_speaker_volume_async(ducked);
         info!(cur, ducked, "ducked music volume for assistant turn");
@@ -1241,7 +1241,7 @@ fn spawn_audio_loop(
                     }
                     if requested == "атри" && active_until.is_none() && !is_tts && use_bnr {
                         // Music playing: require clear foreground voice above the music bed
-                        let music_wake_floor = (noise_rms * 3.5).max(1600.0);
+                        let music_wake_floor = (noise_rms * 2.8).max(750.0);
                         if sustained_rms < music_wake_floor {
                             info!(sustained_rms, noise_rms, music_wake_floor, "ignored low-SNR wake hit during music playback");
                             continue;
@@ -1254,7 +1254,7 @@ fn spawn_audio_loop(
                             let mut allowed = wake_vosk_allows_atri(&vosk_text);
                             // During music playback, never wake on empty/unrecognized Vosk output (pure song leakage).
                             // In quiet room (use_bnr=false), whisper empty output remains allowed!
-                            if allowed && use_bnr && vosk_text.is_empty() {
+                            if allowed && use_bnr && vosk_text.is_empty() && sustained_rms < (noise_rms * 5.0).max(1200.0) {
                                 allowed = false;
                             }
                             info!(%vosk_text, allowed, use_bnr, "Stage-3 Vosk open-vocab wake verification");
