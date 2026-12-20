@@ -1,3 +1,4 @@
+pub mod gemini_live;
 pub mod telink_hci;
 pub mod assistant_policies;
 pub mod system_media_policies;
