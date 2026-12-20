@@ -438,7 +438,7 @@ case "$CMD" in
       fi
     elif [ "$SUBCMD" = "ping" ] || [ "$SUBCMD" = "probe" ]; then
       if [ -z "$ZB_DEV" ]; then
-        echo "Error: Zigbee UART not found (/dev/ttyAML4 / /dev/ttyS4)"
+        echo "Error: Zigbee UART not found (/dev/ttyAML2)"
         exit 1
       fi
       echo "Probing EFR32 on $ZB_DEV (115200 8N1)..."

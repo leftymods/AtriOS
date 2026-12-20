@@ -1,3 +1,4 @@
+pub mod zigbee;
 pub mod system_utils;
 pub mod music_services;
 pub mod ai_engine;
