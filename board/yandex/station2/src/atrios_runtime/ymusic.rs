@@ -8,7 +8,7 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-fn now_unix_ms() -> i64 {
+pub(crate) fn now_unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -188,7 +188,7 @@ pub(crate) fn build_stream_url(host: &str, codec: &str, path: &str, ts: &str, s:
     format!("https://{host}/get-{c}/{sign}/{ts}/{trimmed}")
 }
 
-fn format_cover_url(uri: Option<&str>) -> String {
+pub(crate) fn format_cover_url(uri: Option<&str>) -> String {
     let Some(u) = uri else { return String::new(); };
     let u = u.trim();
     if u.is_empty() {
@@ -599,7 +599,7 @@ pub(crate) fn position_at(st: &YMusicStatus, now_ms: i64) -> i64 {
     if st.duration_ms > 0 { pos.min(st.duration_ms) } else { pos }
 }
 
-fn write_status(st: &mut YMusicStatus) {
+pub(crate) fn write_status(st: &mut YMusicStatus) {
     let now_ms = now_unix_ms();
     let prev = STATUS_SEQ.load(Ordering::SeqCst).max(st.seq);
     let next_seq = prev.saturating_add(1).max(now_ms.max(0) as u64);
@@ -3452,9 +3452,9 @@ impl PlayerState {
                 self.bump_gen();
             }
             if let Some(ref mut p) = self.pipeline {
-                if !p.paused {
-                    p.set_paused(true);
-                }
+                // Always emit pause control even if locally flagged paused so an out-of-sync
+                // decoder daemon (e.g. missed datagram or restart) is guaranteed to halt.
+                p.set_paused(true);
             }
             if self.status.started_ts > 0 {
                 let now_ms = now_unix_ms();
@@ -3467,7 +3467,7 @@ impl PlayerState {
             write_status(&mut self.status);
         } else if cmd == "play" || cmd == "resume" {
             if let Some(ref mut p) = self.pipeline {
-                if p.paused {
+                if p.paused || self.status.state == "paused" {
                     p.set_paused(false);
                     let has_audio = p.has_audio();
                     self.status.started_ts = if has_audio { now_unix_ms() } else { 0 };

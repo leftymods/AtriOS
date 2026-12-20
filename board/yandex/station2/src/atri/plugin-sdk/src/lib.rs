@@ -4,6 +4,7 @@ pub mod ai_engine;
 pub mod hw_policy;
 pub mod net_policy;
 pub mod voice_dsp;
+pub mod openstation_extra;
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};

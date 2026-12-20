@@ -1,5 +1,8 @@
+use atri_plugin_sdk::music_services::{
+    is_valid_stream_url, match_radio_preset, BUILTIN_RADIO_PRESETS,
+};
 use atri_plugin_sdk::{
-    bus_channel, run_service_plugin, BusSender, AtriMessage, AtriPlugin, MSG_PERSONA_QUERY,
+    bus_channel, run_service_plugin, AtriMessage, AtriPlugin, BusSender, MSG_PERSONA_QUERY,
     MSG_STOP, MSG_UTTERANCE,
 };
 use std::os::unix::net::UnixDatagram;
@@ -89,6 +92,64 @@ fn adjust_volume(delta: i32) {
             .spawn();
     });
 }
+const RADIO_PID_FILE: &str = "/var/run/atrios/radio.pid";
+const RADIO_STATUS_FILE: &str = "/var/run/atrios/radio_status.json";
+
+fn stop_internet_radio() {
+    if let Ok(pid_txt) = std::fs::read_to_string(RADIO_PID_FILE) {
+        let pid = pid_txt.trim();
+        if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) {
+            let _ = Command::new("/bin/kill")
+                .args(["-TERM", pid])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    let _ = std::fs::remove_file(RADIO_PID_FILE);
+    let _ = std::fs::remove_file(RADIO_STATUS_FILE);
+}
+
+fn play_internet_radio(id: &'static str, name: &'static str, url: &'static str) {
+    if !is_valid_stream_url(url) {
+        return;
+    }
+    stop_internet_radio();
+    control_ymusic("pause");
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let status = serde_json::json!({
+        "state": "playing",
+        "id": id,
+        "name": name,
+        "url": url,
+        "updated_ms": now_ms,
+    });
+    let _ = std::fs::create_dir_all("/var/run/atrios");
+    let _ = std::fs::write(RADIO_STATUS_FILE, status.to_string());
+    let child = if std::path::Path::new("/usr/bin/ffmpeg").is_file() {
+        Command::new("/usr/bin/ffmpeg")
+            .args(["-nostdin", "-loglevel", "quiet", "-i", url, "-f", "alsa", "default"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    } else {
+        Command::new("mpg123")
+            .args(["-q", url])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    if let Ok(c) = child {
+        let _ = std::fs::write(RADIO_PID_FILE, format!("{}\n", c.id()));
+    }
+}
+
 fn control_ymusic(arg: &str) {
     let _ = Command::new("/usr/lib/atrios/ymusic")
         .arg(arg)
@@ -214,6 +275,11 @@ pub enum RoutedIntent {
     Stop,
     VolumeDelta(i32),
     Music(&'static str),
+    Radio {
+        id: &'static str,
+        name: &'static str,
+        url: &'static str,
+    },
     Bluetooth(bool),
     SpeakTime,
     SetTimer(u64),
@@ -221,8 +287,51 @@ pub enum RoutedIntent {
     Fallback,
 }
 
+fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_services::RadioPreset> {
+    const INTERNET_PREFIXES: &[&str] = &[
+        "включи интернет радио",
+        "поставь интернет радио",
+        "запусти интернет радио",
+        "интернет радио",
+    ];
+    for prefix in INTERNET_PREFIXES {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            let q = rest.trim();
+            return if q.is_empty() {
+                BUILTIN_RADIO_PRESETS.first()
+            } else {
+                match_radio_preset(q).or_else(|| BUILTIN_RADIO_PRESETS.first())
+            };
+        }
+    }
+    const PLAIN_PREFIXES: &[&str] = &[
+        "включи радио",
+        "поставь радио",
+        "запусти радио",
+    ];
+    for prefix in PLAIN_PREFIXES {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            let q = rest.trim();
+            if q.is_empty() {
+                return BUILTIN_RADIO_PRESETS.first();
+            }
+            return match_radio_preset(q);
+        }
+    }
+    None
+}
+
 pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
-    let t = text.trim().to_lowercase().replace('ё', "е");
+    let t: String = text
+        .trim()
+        .to_lowercase()
+        .replace('ё', "е")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if matches!(t.as_str(), "стоп" | "хватит" | "замолчи" | "отмена") {
         return RoutedIntent::Stop;
     }
@@ -232,7 +341,15 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     if t.contains("громче") || t.contains("погромче") {
         return RoutedIntent::VolumeDelta(10);
     }
-    if t == "пауза" || t.contains("поставь на паузу") {
+    if matches!(
+        t.as_str(),
+        "пауза" | "паузу" | "на паузу" | "поставь паузу" | "сделай паузу" | "приостанови"
+    ) || t.contains("поставь на паузу")
+        || t.contains("музыку на паузу")
+        || t.contains("останови музыку")
+        || t.contains("выключи музыку")
+        || t.starts_with("пауза ")
+    {
         return RoutedIntent::Music("pause");
     }
     if t == "продолжи" || t == "играй" || t.contains("включи музыку") {
@@ -258,6 +375,13 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     }
     if quick_only {
         return RoutedIntent::Fallback;
+    }
+    if let Some(preset) = match_radio_command(&t) {
+        return RoutedIntent::Radio {
+            id: preset.id,
+            name: preset.name,
+            url: preset.url,
+        };
     }
     if t.contains("который час") || t.contains("сколько времени") || t == "время" {
         return RoutedIntent::SpeakTime;
@@ -321,6 +445,7 @@ impl AtriPlugin for IntentRouterPlugin {
 
         match intent {
             RoutedIntent::Stop => {
+                stop_internet_radio();
                 reset_visual_to_clock();
                 vec![AtriMessage::stop()]
             }
@@ -329,9 +454,17 @@ impl AtriPlugin for IntentRouterPlugin {
                 Vec::new()
             }
             RoutedIntent::Music(cmd) => {
+                if matches!(cmd, "play" | "pause" | "next" | "prev" | "stop") {
+                    stop_internet_radio();
+                }
                 control_ymusic(cmd);
                 reset_visual_to_clock();
                 Vec::new()
+            }
+            RoutedIntent::Radio { id, name, url } => {
+                play_internet_radio(id, name, url);
+                reset_visual_to_clock();
+                vec![AtriMessage::speak(format!("Включаю радио {name}"), "ru-ru", whisper)]
             }
             RoutedIntent::Bluetooth(enable) => {
                 control_bluetooth(enable);
@@ -429,6 +562,35 @@ mod tests {
         assert_eq!(route_russian_utterance("который час", false), RoutedIntent::SpeakTime);
         assert_eq!(route_russian_utterance("поставь таймер на 5 минут", false), RoutedIntent::SetTimer(300));
         assert_eq!(route_russian_utterance("поставь таймер на 10 секунд", false), RoutedIntent::SetTimer(10));
+        assert_eq!(route_russian_utterance("пауза", true), RoutedIntent::Music("pause"));
+        assert_eq!(route_russian_utterance("пауза!", true), RoutedIntent::Music("pause"));
+        assert_eq!(route_russian_utterance("на паузу", true), RoutedIntent::Music("pause"));
+        assert_eq!(route_russian_utterance("поставь музыку на паузу", false), RoutedIntent::Music("pause"));
+        assert_eq!(route_russian_utterance("останови музыку", false), RoutedIntent::Music("pause"));
+        assert_eq!(
+            route_russian_utterance("включи интернет радио рекорд", false),
+            RoutedIntent::Radio {
+                id: "ru_record",
+                name: "Radio Record",
+                url: "https://radiorecord.hostingradio.ru/rr_main96.aacp",
+            }
+        );
+        assert_eq!(
+            route_russian_utterance("включи интернет-радио европа плюс", false),
+            RoutedIntent::Radio {
+                id: "ru_europa_plus",
+                name: "Европа Плюс",
+                url: "http://ep256.hostingradio.ru:8052/europaplus256.mp3",
+            }
+        );
+        assert_eq!(
+            route_russian_utterance("интернет радио", false),
+            RoutedIntent::Radio {
+                id: BUILTIN_RADIO_PRESETS[0].id,
+                name: BUILTIN_RADIO_PRESETS[0].name,
+                url: BUILTIN_RADIO_PRESETS[0].url,
+            }
+        );
         assert_eq!(route_russian_utterance("привет", false), RoutedIntent::SpeakStatic("Привет! Я на связи."));
     }
 }

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::https::{WsFrame, WssClient};
 use crate::json::{obj, Json};
-use crate::ymusic::{load_auth, position_at, read_status, YMusicStatus, YMUSIC_CMD_SOCK};
+use crate::ymusic::{format_cover_url, load_auth, position_at, read_status, write_status, YMusicStatus, YMUSIC_CMD_SOCK};
 
 const YNISON_REDIRECT_URL: &str =
     "wss://ynison.music.yandex.ru/redirector.YnisonRedirectService/GetRedirectToYnison";
@@ -521,6 +521,165 @@ fn send_ymusic_cmd(cmd: &str) {
     }
 }
 
+struct RemotePlayableMeta {
+    title: String,
+    artist: String,
+    album: String,
+    cover_url: String,
+    duration_ms: i64,
+}
+
+fn extract_playable_meta(queue: &Json, idx: usize) -> Option<RemotePlayableMeta> {
+    let item = queue.get("playable_list")?.as_arr()?.get(idx)?;
+    let title = item.get_str("title").unwrap_or("").trim().to_string();
+    let cover_url = format_cover_url(
+        item.get_str("cover_url_optional")
+            .or_else(|| item.get_str("cover_uri"))
+            .or_else(|| item.get_str("cover_url")),
+    );
+    let artist = item
+        .get_str("artist")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let names: Vec<&str> = item
+                .get("artists")?
+                .as_arr()?
+                .iter()
+                .filter_map(|a| a.get_str("name").map(str::trim).filter(|s| !s.is_empty()))
+                .collect();
+            (!names.is_empty()).then(|| names.join(", "))
+        })
+        .unwrap_or_default();
+    let album = item
+        .get_str("album")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            item.get("albums")?
+                .as_arr()?
+                .first()?
+                .get_str("title")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_default();
+    let duration_ms = item
+        .get("duration_ms")
+        .and_then(protocol_ms)
+        .unwrap_or(0)
+        .max(0);
+    Some(RemotePlayableMeta {
+        title,
+        artist,
+        album,
+        cover_url,
+        duration_ms,
+    })
+}
+
+fn apply_remote_status_to(
+    st: &mut YMusicStatus,
+    queue: Option<&Json>,
+    status: Option<&Json>,
+    remote_track_id: Option<&str>,
+    cur_idx: Option<usize>,
+    paused: bool,
+    mode_hint: Option<&str>,
+    now: i64,
+) {
+    let mut track_changed = false;
+    let resolved_idx = cur_idx.or_else(|| {
+        queue.and_then(|q| {
+            let idx = q.get("current_playable_index").and_then(protocol_ms)?;
+            (idx >= 0).then_some(idx as usize)
+        })
+    });
+    if let Some(tid) = remote_track_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if st.track_id != tid {
+            track_changed = true;
+            st.track_id = tid.to_string();
+            st.position_ms = 0;
+            st.started_ts = 0;
+            st.error = None;
+            st.title.clear();
+            st.artist.clear();
+            st.album.clear();
+            st.cover_url.clear();
+        }
+        if let Some(idx) = resolved_idx {
+            st.queue_index = idx;
+        }
+    }
+    if let (Some(q), Some(idx)) = (queue, resolved_idx) {
+        if let Some(meta) = extract_playable_meta(q, idx) {
+            if track_changed || (st.title.is_empty() && !meta.title.is_empty()) {
+                st.title = meta.title;
+            }
+            if track_changed || (st.artist.is_empty() && !meta.artist.is_empty()) {
+                st.artist = meta.artist;
+            }
+            if track_changed || (st.album.is_empty() && !meta.album.is_empty()) {
+                st.album = meta.album;
+            }
+            if track_changed || (st.cover_url.is_empty() && !meta.cover_url.is_empty()) {
+                st.cover_url = meta.cover_url;
+            }
+            if meta.duration_ms > 0 && (track_changed || st.duration_ms <= 0) {
+                st.duration_ms = meta.duration_ms;
+            }
+        }
+    }
+    if let Some(dur) = status
+        .and_then(|s| s.get("duration_ms"))
+        .and_then(protocol_ms)
+        .filter(|&d| d > 0)
+    {
+        st.duration_ms = dur;
+    }
+    if let Some(m) = mode_hint.map(str::trim).filter(|s| !s.is_empty()) {
+        st.mode = m.to_string();
+    }
+    if let Some(progress) = status
+        .and_then(|s| s.get("progress_ms"))
+        .and_then(protocol_ms)
+        .filter(|&p| p >= 0)
+    {
+        if track_changed || paused {
+            st.position_ms = if st.duration_ms > 0 {
+                progress.min(st.duration_ms)
+            } else {
+                progress
+            };
+        }
+    }
+    if paused {
+        if !track_changed && st.started_ts > 0 {
+            st.position_ms = position_at(st, now);
+        }
+        st.started_ts = 0;
+        st.state = "paused".into();
+    } else {
+        if track_changed || st.state != "playing" || st.started_ts <= 0 {
+            st.started_ts = now;
+        }
+        st.state = "playing".into();
+    }
+}
+
+fn apply_remote_status_snapshot(
+    queue: Option<&Json>,
+    status: Option<&Json>,
+    remote_track_id: Option<&str>,
+    cur_idx: Option<usize>,
+    paused: bool,
+    mode_hint: Option<&str>,
+) {
+    let mut st = read_status();
+    apply_remote_status_to(&mut st, queue, status, remote_track_id, cur_idx, paused, mode_hint, now_ms());
+    write_status(&mut st);
+}
+
 fn get_redirect_ticket(token: &str, device_id: &str) -> Result<(String, String, String, u64), String> {
     let auth_hdr = format!("OAuth {token}");
     let proto = build_ws_protocol(device_id, None, None);
@@ -623,6 +782,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
     let mut last_local_queue_push_at: Option<Instant> = None;
     let mut prev_local_track = String::new();
     let mut last_local_seek_at: Option<Instant> = None;
+    let mut last_local_pause_at: Option<Instant> = None;
     let mut last_remote_vol_at: Option<Instant> = None;
 
     while !stop_flag.load(Ordering::SeqCst) {
@@ -642,6 +802,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
         let enabled = is_ynison_enabled();
         if !enabled && is_active {
             println!("[ynison] Standby enabled — pausing speaker & releasing active status (staying visible in YM)");
+            apply_remote_status_snapshot(None, None, None, None, true, None);
             send_ymusic_cmd("pause");
             let cur_vol = (crate::bt_control::get_current_volume() as f64 / 100.0).clamp(0.0, 1.0);
             let _ = ws.send_text(&build_initial_full_state(device_id, cur_vol));
@@ -831,6 +992,9 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                         last_idx = st.queue_index as i64;
                     }
                     last_pushed_track = st.track_id.clone();
+                    if paused != last_pushed_paused {
+                        last_local_pause_at = Some(Instant::now());
+                    }
                     last_pushed_paused = paused;
                     last_paused = Some(paused);
                     last_local_queue_push_at = Some(Instant::now());
@@ -848,6 +1012,9 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                         pos,
                         st.duration_ms,
                     ));
+                    if pause_changed {
+                        last_local_pause_at = Some(Instant::now());
+                    }
                     last_pushed_paused = paused;
                     last_paused = Some(paused);
                 }
@@ -911,6 +1078,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
 
         if is_active && !now_active {
             println!("[ynison] Playback transferred away (active={active_id}), pausing speaker");
+            apply_remote_status_snapshot(None, None, None, None, true, None);
             send_ymusic_cmd("pause");
             is_active = false;
             last_paused = Some(true);
@@ -1017,6 +1185,15 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                             format!("ynison_sync:{mode_tag}:{rel_idx}:{joined}")
                         };
                         println!("[ynison] Syncing queue ({} tracks, idx={rel_idx}, {mode_tag}, type={entity_type})", win_end - win_start);
+                        let mode_hint = if entity_type == "RADIO" { "wave" } else { "ynison" };
+                        apply_remote_status_snapshot(
+                            queue,
+                            status,
+                            Some(remote_track_id),
+                            Some(cur_idx as usize),
+                            paused,
+                            Some(mode_hint),
+                        );
                         send_ymusic_cmd(&cmd);
                         continue;
                     }
@@ -1061,8 +1238,23 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
             }
         }
 
+        let local_pause_grace = last_local_pause_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(1200));
         if last_paused != Some(paused) {
+            // Ignore stale server echo trying to undo a recent local pause/play transition.
+            if local_pause_grace && status_author != device_id && paused != last_pushed_paused {
+                continue;
+            }
             last_paused = Some(paused);
+            last_pushed_paused = paused;
+            apply_remote_status_snapshot(
+                queue.or(last_server_queue.as_ref()),
+                status,
+                None,
+                None,
+                paused,
+                None,
+            );
             send_ymusic_cmd(if paused { "pause" } else { "play" });
         }
     }
@@ -1141,4 +1333,44 @@ fn remote_seek_respects_track_and_elapsed_position() {
 
     let queue = Json::parse(r#"{"current_playable_index":"0","playable_list":[{"playable_id":"402"}]}"#).unwrap();
     assert_eq!(current_queue_track(&queue), Some("402"));
+}
+
+#[test]
+fn remote_status_snapshot_updates_track_metadata_and_pause_state() {
+    let queue = Json::parse(r#"{
+        "current_playable_index": 1,
+        "playable_list": [
+            {"playable_id": "100", "title": "Old Track"},
+            {
+                "playable_id": "200",
+                "title": "New Track",
+                "cover_url_optional": "avatars.yandex.net/get-music-content/1/2/%%",
+                "artists": [{"name": "Artist One"}],
+                "albums": [{"title": "Album Two"}],
+                "duration_ms": 210000
+            }
+        ]
+    }"#).unwrap();
+    let status = Json::parse(r#"{"progress_ms": 15000, "duration_ms": 210000, "paused": false}"#).unwrap();
+    let mut st = YMusicStatus::default_idle();
+    st.track_id = "100".into();
+    st.title = "Old Track".into();
+    st.position_ms = 50000;
+    apply_remote_status_to(&mut st, Some(&queue), Some(&status), Some("200"), Some(1), false, Some("ynison"), 1_700_000_000_000);
+    assert_eq!(st.track_id, "200");
+    assert_eq!(st.title, "New Track");
+    assert_eq!(st.artist, "Artist One");
+    assert_eq!(st.album, "Album Two");
+    assert_eq!(st.cover_url, "https://avatars.yandex.net/get-music-content/1/2/200x200");
+    assert_eq!(st.state, "playing");
+    assert_eq!(st.mode, "ynison");
+    assert_eq!(st.position_ms, 15000);
+    assert_eq!(st.duration_ms, 210000);
+    assert_eq!(st.queue_index, 1);
+    assert_eq!(st.started_ts, 1_700_000_000_000);
+
+    apply_remote_status_to(&mut st, Some(&queue), None, None, None, true, None, 1_700_000_005_000);
+    assert_eq!(st.state, "paused");
+    assert_eq!(st.position_ms, 20000);
+    assert_eq!(st.started_ts, 0);
 }
