@@ -124,7 +124,7 @@ impl StationCommandSpotter {
                 }
             }
         });
-        let ready_timeout = if use_sherpa { Duration::from_secs(12) } else { Duration::from_secs(5) };
+        let ready_timeout = if use_sherpa { Duration::from_secs(45) } else { Duration::from_secs(5) };
         match events.recv_timeout(ready_timeout) {
             Ok(line) if line == "READY" => {
                 info!(model_dir = eff_dir, engine = engine_name, "wake/command spotter loaded (16 kHz)");
