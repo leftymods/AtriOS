@@ -87,6 +87,17 @@ fun IntegrationsScreen(
     var showYmDeviceCode by remember { mutableStateOf(false) }
     var musicDrawerExpanded by remember { mutableStateOf(true) }
     var atriCommandExpanded by remember { mutableStateOf(false) }
+    var smartHomeExpanded by remember { mutableStateOf(false) }
+    var smartHomeScenarios by remember {
+        mutableStateOf(
+            listOf(
+                SmartHomeScenarioUi("night_motion_ring", "Ночная подсветка по движению", "Датчик движения", "Мягкий свет кольца /dev/fb2", "offline", false),
+                SmartHomeScenarioUi("door_voice_alert", "Оповещение об открытии двери", "Дверь/окно открыты", "Голос + пауза музыки", "offline", false),
+                SmartHomeScenarioUi("zigbee_knob_control", "Кнопка / крутилка Zigbee", "Нажатие / поворот", "Громкость, пауза, «Моя волна»", "offline", false),
+                SmartHomeScenarioUi("ha_evening_scene", "Вечерняя сцена HA", "По времени 21:00", "Включить сцену HA + тихий режим", "online", false)
+            )
+        )
+    }
     var showSpotifyDialog by remember { mutableStateOf(false) }
     var showSoundCloudDialog by remember { mutableStateOf(false) }
     var isRegisterMode by remember { mutableStateOf(false) }
@@ -920,6 +931,58 @@ fun IntegrationsScreen(
                     )
                 }
             }
+        }
+
+        // Collapsible Smart Home (Zigbee <-> Home Assistant + Offline/Online Scenarios)
+        AtriSurfaceCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { smartHomeExpanded = !smartHomeExpanded },
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Умный дом · Zigbee ↔ HA",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Telink NCP · двусторонняя синхронизация · сценарии",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                Text(
+                    text = if (smartHomeExpanded) "Скрыть" else "Открыть",
+                    color = Color(0xFF3B82F6),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        AnimatedVisibility(visible = smartHomeExpanded) {
+            SmartHomeSection(
+                scenarios = smartHomeScenarios,
+                onToggleScenario = { id, enabled ->
+                    smartHomeScenarios = smartHomeScenarios.map {
+                        if (it.id == id) it.copy(enabled = enabled) else it
+                    }
+                },
+                onAddScenario = { newSc ->
+                    smartHomeScenarios = smartHomeScenarios + newSc
+                },
+                onDeleteScenario = { id ->
+                    smartHomeScenarios = smartHomeScenarios.filterNot { it.id == id }
+                }
+            )
         }
 
         Spacer(Modifier.height(16.dp))
