@@ -397,15 +397,6 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     if let Some(secs) = parse_timer_seconds(&t) {
         return RoutedIntent::SetTimer(secs);
     }
-    if t.contains("привет") || t.contains("здравствуй") {
-        return RoutedIntent::SpeakStatic("Привет! Я на связи.");
-    }
-    if t.contains("ты тут") || t.contains("проверка") || t.contains("как дела") {
-        return RoutedIntent::SpeakStatic("Я тут, слушаю тебя.");
-    }
-    if t.contains("помощь") || t.contains("что ты умеешь") {
-        return RoutedIntent::SpeakStatic("Я могу сказать время, поставить таймер и управлять громкостью или музыкой.");
-    }
     RoutedIntent::Fallback
 }
 
