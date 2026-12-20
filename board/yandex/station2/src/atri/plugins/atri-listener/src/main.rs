@@ -1434,20 +1434,31 @@ fn spawn_audio_loop(
                     last_cmd_hit_at = Some(Instant::now());
                     if command == "стоп" {
                         info!(%phrase, "OEM command spotter: immediate stop");
+                        let was_thinking = thinking_until.is_some();
+                        let was_active = active_until.is_some();
                         active_until = None;
+                        thinking_until = None;
+                        followup_guard_until = None;
+                        followup_requested.store(false, Ordering::SeqCst);
                         speaking = false;
                         speech_hits = 0;
                         silence_frames = 0;
+                        last_live_text.clear();
+                        stable_text_frames = 0;
                         utt.clear();
+                        pre_roll.clear();
+                        if let Some(vosk_engine) = vosk.as_mut() {
+                            vosk_engine.reset_full_stream();
+                        }
                         if let Some(orig) = ducked_volume.take() {
                             set_speaker_volume_async(orig);
                         }
                         let music_now = is_music_playing_now();
                         let stop_target = voice_stop_target(
                             true,
-                            thinking_until.is_some(),
+                            was_thinking,
                             is_tts,
-                            active_until.is_some(),
+                            was_active,
                             false,
                             false,
                             true,
@@ -1586,6 +1597,32 @@ fn spawn_audio_loop(
                             let scaled = scale_pcm_gain(&mono, active_stt_gain);
                             let (endpointed, live) = vosk_engine.feed_full_stream(&scaled);
                             let live_trimmed = live.trim();
+                            let (live_wake, live_rest) = match_configured_wake(live_trimmed, &custom_wake);
+                            let live_stop_cand = if live_wake { live_rest.as_str() } else { live_trimmed };
+                            if !live_stop_cand.is_empty() && is_stop_phrase(live_stop_cand) {
+                                info!(%live_trimmed, "atri-listener: absolute instant stop on partial stream");
+                                speaking = false;
+                                speech_hits = 0;
+                                silence_frames = 0;
+                                peak_rms = 0.0;
+                                active_stt_gain = 1.0;
+                                active_until = None;
+                                thinking_until = None;
+                                followup_guard_until = None;
+                                followup_requested.store(false, Ordering::SeqCst);
+                                last_live_text.clear();
+                                stable_text_frames = 0;
+                                utt.clear();
+                                pre_roll.clear();
+                                vosk_engine.reset_full_stream();
+                                if let Some(orig) = ducked_volume.take() {
+                                    set_speaker_volume_async(orig);
+                                }
+                                let _ = sender.emit(AtriMessage::stop());
+                                trigger_light(&["ring", "off"]);
+                                trigger_light(&["screen", "clock"]);
+                                continue;
+                            }
                             if endpointed {
                                 vosk_done = true;
                             } else if !live_trimmed.is_empty() {
@@ -1710,18 +1747,26 @@ fn spawn_audio_loop(
                     continue;
                 }
 
-                // 1. Instant stop / barge-in always wins
-                if is_stop_phrase(&clean) {
-                    let full_ok = vosk_engine.decode_full(&utt);
-                    if is_stop_phrase(&full_ok) || is_whisper {
-                        info!(%clean, stt_ms, "atri-listener: instant stop/barge-in");
-                        active_until = None;
-                        let _ = sender.emit(AtriMessage::stop());
-                        trigger_light(&["ring", "off"]);
-                        trigger_light(&["screen", "clock"]);
-                        utt.clear();
-                        continue;
+                // 1. Absolute instant stop / barge-in always wins (no double-decode, never hits AI)
+                let (stop_wake, stop_rest) = match_configured_wake(&clean, &custom_wake);
+                let stop_cand = if stop_wake { stop_rest.as_str() } else { clean.as_str() };
+                if !stop_cand.is_empty() && is_stop_phrase(stop_cand) {
+                    info!(%clean, stt_ms, "atri-listener: absolute instant stop/barge-in");
+                    active_until = None;
+                    thinking_until = None;
+                    followup_guard_until = None;
+                    followup_requested.store(false, Ordering::SeqCst);
+                    last_live_text.clear();
+                    stable_text_frames = 0;
+                    vosk_engine.reset_full_stream();
+                    if let Some(orig) = ducked_volume.take() {
+                        set_speaker_volume_async(orig);
                     }
+                    let _ = sender.emit(AtriMessage::stop());
+                    trigger_light(&["ring", "off"]);
+                    trigger_light(&["screen", "clock"]);
+                    utt.clear();
+                    continue;
                 }
 
                 // The OEM spotter handles wake and TTS barge-in before Vosk transcription.
