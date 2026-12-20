@@ -1489,7 +1489,9 @@ fn spawn_audio_loop(
                     utt.clear();
                     continue;
                 };
-                let is_whisper = !use_bnr && peak_rms < 1100.0;
+                let mut quiet_speech = atri_plugin_sdk::voice_dsp::QuietSpeech::new();
+                quiet_speech.observe_bytes(&utt, noise_rms);
+                let is_whisper = !use_bnr && (peak_rms < 1100.0 || quiet_speech.detected());
                 let t0 = Instant::now();
                 let (mut text, mut _confidence) = if is_active {
                     if let Some((stream_text, stream_conf)) = vosk_engine

@@ -401,17 +401,34 @@ static int run_bcresnet_mode(OrtEnv *env, OrtSessionOptions *opts, OrtMemoryInfo
         for (int i = 0; i < 8; i++) {
             if (rms_hist[i] > peak_rms_recent) peak_rms_recent = rms_hist[i];
         }
+        /* VqeFloorGuard (ported from OpenStation voice_gain_policy.hpp):
+         * require a sustained lower envelope across two 480ms windows (6 x 80ms steps)
+         * before allowing noise_floor to drift up on quiet syllables. */
+        static int vfg_steps = 0;
+        static float vfg_min = 0.0f, vfg_prev = 0.0f;
         if (raw_rms < noise_floor) {
             noise_floor = noise_floor * 0.90f + raw_rms * 0.10f;
+            vfg_steps = 0; vfg_min = 0.0f; vfg_prev = 0.0f;
         } else if (raw_rms < noise_floor * 2.0f) {
-            noise_floor = noise_floor * 0.992f + raw_rms * 0.008f;
+            vfg_min = (vfg_steps > 0 && vfg_min < raw_rms) ? vfg_min : raw_rms;
+            if (++vfg_steps >= 6) {
+                vfg_prev = vfg_min;
+                vfg_steps = 0;
+            }
+            if (vfg_prev > 0.0f) {
+                float guarded = vfg_prev < vfg_min ? vfg_prev : vfg_min;
+                float obs = raw_rms < (1.15f * guarded) ? raw_rms : (1.15f * guarded);
+                noise_floor = noise_floor * 0.992f + obs * 0.008f;
+            }
         }
         if (noise_floor < 2.0f) noise_floor = 2.0f;
         if (noise_floor > 800.0f) noise_floor = 800.0f;
 
         float wake_gate = noise_floor * 1.15f;
         if (wake_gate < 6.0f) wake_gate = 6.0f;
-        if (raw_rms > wake_gate) {
+        float peak_gate = wake_gate * 4.4f;
+        if (peak_gate < 210.0f) peak_gate = 210.0f;
+        if (raw_rms > wake_gate || peak_abs > peak_gate) {
             silence_steps = 0;
         } else if (silence_steps < 1000) {
             silence_steps++;
