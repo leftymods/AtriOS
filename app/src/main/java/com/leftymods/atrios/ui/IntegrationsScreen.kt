@@ -88,6 +88,9 @@ fun IntegrationsScreen(
     var musicDrawerExpanded by remember { mutableStateOf(true) }
     var atriCommandExpanded by remember { mutableStateOf(false) }
     var smartHomeExpanded by remember { mutableStateOf(false) }
+    var geminiExpanded by remember { mutableStateOf(false) }
+    var geminiEnabled by remember { mutableStateOf(false) }
+    var geminiApiKey by remember { mutableStateOf("") }
     var smartHomeScenarios by remember {
         mutableStateOf(
             listOf(
@@ -983,6 +986,72 @@ fun IntegrationsScreen(
                     smartHomeScenarios = smartHomeScenarios.filterNot { it.id == id }
                 }
             )
+        }
+
+        // Collapsible Gemini Live API configuration
+        AtriSurfaceCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { geminiExpanded = !geminiExpanded },
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Gemini Live API",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (geminiEnabled && geminiApiKey.isNotBlank()) "Включён · native audio 24 кГц" else "WebSocket · Aoede · живой диалог",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                Text(
+                    text = if (geminiExpanded) "Скрыть" else "Настроить",
+                    color = Color(0xFF3B82F6),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        AnimatedVisibility(visible = geminiExpanded) {
+            AtriSurfaceCard(
+                shape = RoundedCornerShape(TypeUI.RadiusCard),
+                containerColor = palette.cardBg,
+                contentPadding = PaddingValues(16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = geminiApiKey,
+                        onValueChange = { geminiApiKey = it },
+                        label = { Text("Gemini API Key (AI Studio)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Модель: gemini-2.5-flash-native-audio-preview-09-2025 · голос Aoede",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Включить Gemini Live", color = TypeUI.TextPrimary, fontSize = 14.sp)
+                        Switch(checked = geminiEnabled, onCheckedChange = { geminiEnabled = it })
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(16.dp))
