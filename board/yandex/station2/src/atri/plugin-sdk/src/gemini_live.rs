@@ -428,3 +428,111 @@ impl GeminiLiveConfig {
         })
     }
 }
+
+// ---------------------------------------------------------------------------
+// Full OpenStation Gemini Live Protocol Helpers (Tools, Grounding, Audio, Retry)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GeminiRetryAction {
+    ReconnectBackoff,
+    TryAlternateRoute,
+    DisableGoogleSearchAndRetry,
+}
+
+/// Mirrors OpenStation's retry policy for Gemini Live close codes and error kinds.
+pub fn next_gemini_retry_action(close_kind: GeminiCloseKind, google_search_enabled: bool) -> GeminiRetryAction {
+    match close_kind {
+        GeminiCloseKind::GeoBlocked => GeminiRetryAction::TryAlternateRoute,
+        GeminiCloseKind::Quota if google_search_enabled => {
+            GeminiRetryAction::DisableGoogleSearchAndRetry
+        }
+        GeminiCloseKind::Quota | GeminiCloseKind::None => GeminiRetryAction::ReconnectBackoff,
+    }
+}
+
+/// Builds the `tools` array for Gemini Live `setup`, including speaker controls
+/// and optional `googleSearch` grounding (disabled automatically on Quota errors).
+pub fn gemini_tools_declaration_json(enable_google_search: bool) -> Value {
+    let mut tools = vec![serde_json::json!({
+        "functionDeclarations": [
+            {
+                "name": "set_volume",
+                "description": "Set speaker volume percentage (5..100)",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": { "percent": { "type": "INTEGER" } },
+                    "required": ["percent"]
+                }
+            },
+            {
+                "name": "adjust_volume",
+                "description": "Change speaker volume by relative delta (-50..50)",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": { "delta": { "type": "INTEGER" } },
+                    "required": ["delta"]
+                }
+            },
+            { "name": "ymusic_wave", "description": "Start Yandex Music My Wave" },
+            { "name": "ymusic_likes", "description": "Play liked tracks in Yandex Music" },
+            { "name": "music_pause", "description": "Pause active music playback" },
+            { "name": "music_resume", "description": "Resume music playback" },
+            { "name": "music_next", "description": "Skip to next track" },
+            {
+                "name": "smart_home_command",
+                "description": "Control Zigbee or Home Assistant device",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "target": { "type": "STRING" },
+                        "action": { "type": "STRING" }
+                    },
+                    "required": ["target", "action"]
+                }
+            }
+        ]
+    })];
+    if enable_google_search {
+        tools.push(serde_json::json!({ "googleSearch": {} }));
+    }
+    Value::Array(tools)
+}
+
+/// Builds a `realtimeInput` frame streaming 16 kHz PCM16 mic audio (base64).
+pub fn gemini_realtime_audio_frame(pcm_16k_base64: &str) -> Value {
+    serde_json::json!({
+        "realtimeInput": {
+            "mediaChunks": [{
+                "mimeType": "audio/pcm;rate=16000",
+                "data": pcm_16k_base64
+            }]
+        }
+    })
+}
+
+/// Builds a `toolResponse` frame returning tool execution results to Gemini Live.
+pub fn gemini_tool_response_frame(call_id: &str, name: &str, result: Value) -> Value {
+    serde_json::json!({
+        "toolResponse": {
+            "functionResponses": [{
+                "id": call_id,
+                "name": name,
+                "response": result
+            }]
+        }
+    })
+}
+
+/// Builds a `clientContent` text turn frame.
+pub fn gemini_text_turn_frame(text: &str) -> Value {
+    serde_json::json!({
+        "clientContent": {
+            "turns": [{
+                "role": "user",
+                "parts": [{ "text": text }]
+            }],
+            "turnComplete": true
+        }
+    })
+}
