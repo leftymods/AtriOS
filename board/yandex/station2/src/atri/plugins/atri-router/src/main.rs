@@ -474,6 +474,28 @@ impl AtriPlugin for IntentRouterPlugin {
             RoutedIntent::SetTimer(secs) => {
                 let cancel = Arc::new(AtomicBool::new(false));
                 self.timer_cancel = Arc::clone(&cancel);
+                let now_ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let _ = std::fs::create_dir_all("/var/run/atrios");
+                let timers_json = format!(
+                    r#"[{{"id":1,"fire_at":{},"total_secs":{},"label":"Таймер"}}]"#,
+                    now_ts + secs as i64,
+                    secs
+                );
+                let _ = std::fs::write("/var/run/atrios/timers.json", timers_json);
+                let disp_json = format!(
+                    r#"{{"timer_id":1,"until":{},"pinned":false}}"#,
+                    now_ts + 8
+                );
+                let _ = std::fs::write("/var/run/atrios/timer_display.json", disp_json);
+                let _ = Command::new("/usr/lib/atrios/light")
+                    .args(["screen", "timer_set", &secs.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
                 let tx = self.sender.clone();
                 std::thread::spawn(move || {
                     for _ in 0..secs {

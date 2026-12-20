@@ -88,6 +88,19 @@ pub fn is_screen_overlay_active() -> bool {
     }
 }
 
+pub fn is_timer_display_active() -> bool {
+    let Ok(raw) = fs::read_to_string("/var/run/atrios/timer_display.json") else {
+        return false;
+    };
+    let Ok(dj) = crate::json::Json::parse(&raw) else {
+        return false;
+    };
+    let pinned = dj.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+    let until = dj.get("until").and_then(|v| v.as_i64()).unwrap_or(0);
+    let now = crate::sys::now_unix_i64();
+    pinned || now < until
+}
+
 pub fn begin_screen_overlay(duration_ms: u64) {
     let _ = fs::create_dir_all("/var/run/atrios");
     let until_ms = (crate::sys::now_unix_secs() * 1000.0) as u64 + duration_ms;
@@ -267,6 +280,7 @@ pub fn render_clock_with_timer_bar(
 }
 
 fn screen_timer_popup(secs: u64, brightness: u8) {
+    begin_screen_overlay(2200);
     // 1. Smooth slide-in from bottom (10 frames @ 25 FPS = 0.4s)
     for step in 0..=10 {
         let p = step as f64 / 10.0;
@@ -1725,6 +1739,10 @@ pub fn screen_eyes(state: &str, brightness: u8, duration: Option<f64>) {
         }
         if eyes.eq.is_some() && eq_ts > 0.0 && (now_s - eq_ts) > 0.6 {
             eyes.eq = None;
+        }
+        if is_timer_display_active() || is_screen_overlay_active() {
+            thread::sleep(Duration::from_millis(80));
+            continue;
         }
         eyes.render(now);
         screen_send_frame(&eyes.frame_rgb888(brightness));

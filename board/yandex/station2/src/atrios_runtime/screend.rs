@@ -86,17 +86,13 @@ pub fn run(_args: &[String]) -> i32 {
             thread::sleep(Duration::from_millis(100));
             continue;
         }
-        if get_screen_mode() != "clock" {
-            last_rendered.clear();
-            thread::sleep(Duration::from_millis(250));
-            continue;
-        }
         let cur_tz = fs::canonicalize("/etc/localtime").ok();
         if cur_tz != last_tz {
             unsafe { tzset() };
             last_tz = cur_tz;
         }
         let bt = is_bt_active();
+        // Priority: active timer always wins over idle clock and eyes (zero flicker).
         if let Some((rem, total)) = active_displayed_timer() {
             prev_timer = Some((rem, total));
             let colon_on = (t0.elapsed().as_millis() / 500) % 2 == 0;
@@ -110,17 +106,23 @@ pub fn run(_args: &[String]) -> i32 {
             thread::sleep(Duration::from_millis(250));
             continue;
         }
-        // Smooth slide-down + fade-out hide transition when timer auto-hides after 5s
+        // Smooth OpenStation smoothstep slide-down + fade-out when timer auto-hides
         if let Some((rem, total)) = prev_timer.take() {
             for step in 1..=8 {
                 let p = step as f64 / 8.0;
-                let y_off = 2 + (12.0 * p * p).round() as isize;
-                let br = ((1.0 - p) * 200.0).round().clamp(0.0, 200.0) as u8;
+                let ease = p * p * (3.0 - 2.0 * p);
+                let y_off = 2 + (12.0 * ease).round() as isize;
+                let br = ((1.0 - ease) * 200.0).round().clamp(0.0, 200.0) as u8;
                 let buf = render_timer_frame(rem, total, true, bt, br, y_off, None);
                 screen_send_frame(&buf);
-                thread::sleep(Duration::from_millis(40));
+                thread::sleep(Duration::from_millis(36));
             }
             last_rendered.clear();
+        }
+        if get_screen_mode() != "clock" {
+            last_rendered.clear();
+            thread::sleep(Duration::from_millis(250));
+            continue;
         }
 
         let now = format_local("%H:%M", None);

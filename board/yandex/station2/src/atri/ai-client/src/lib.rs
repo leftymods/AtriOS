@@ -305,7 +305,7 @@ impl AiClient {
                 return Err("request cancelled".into());
             }
             let is_helium = self.provider == AiProvider::Gemini && model_name.contains("helium");
-            let max_tok = if self.provider == AiProvider::Gemini { 128.0 } else { 512.0 };
+            let max_tok = if self.provider == AiProvider::Gemini { 72.0 } else { 512.0 };
             let mut fields = vec![
                 ("model", Json::Str(model_name.clone())),
                 ("messages", messages.clone()),
