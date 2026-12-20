@@ -26,6 +26,7 @@ const DASHSCOPE_TTS_URL: &str = "https://dashscope-intl.aliyuncs.com/api/v1/serv
 const MISTRAL_BASE_URL: &str = "https://api.mistral.ai/v1";
 const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+const GEMINI_TTS_MODEL: &str = "gemini-3.8-flash-lite-tts";
 const FISH_AUDIO_TTS_URL: &str = "https://api.fish.audio/v1/tts";
 const ATRI_BASE_URL: &str = "https://ai.leftymods.tech";
 
@@ -372,6 +373,7 @@ impl AiClient {
             "siliconflow" => self.synthesize_siliconflow(text, emotion, cancel),
             "fish_audio" => self.synthesize_fish_audio(text, emotion, cancel),
             "openai_compat" => self.synthesize_openai_compat(text, emotion, cancel),
+            "gemini" | "gemini_tts" => self.synthesize_gemini_tts(text, cancel),
             "atri" => self.synthesize_atri_legacy(text, emotion, cancel),
             _ => Err("no remote TTS configured".into()),
         }
@@ -580,6 +582,90 @@ impl AiClient {
             return Err("SiliconFlow TTS returned empty audio".into());
         }
         Ok(bytes)
+    }
+
+    fn synthesize_gemini_tts(
+        &self,
+        text: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        let key = if !self.tts_token.is_empty() {
+            self.tts_token.as_str()
+        } else {
+            self.api_token.as_str()
+        };
+        if key.is_empty() {
+            return Err("Gemini TTS API key is missing".into());
+        }
+        let voice_name = if !self.tts_voice.is_empty()
+            && self.tts_voice != "Cherry"
+            && self.tts_voice != "alloy"
+            && self.tts_voice != "Serena"
+        {
+            self.tts_voice.as_str()
+        } else {
+            "Aoede"
+        };
+        let url = format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_TTS_MODEL}:generateContent"
+        );
+        let payload = obj(vec![
+            (
+                "contents",
+                Json::Arr(vec![obj(vec![(
+                    "parts",
+                    Json::Arr(vec![obj(vec![("text", Json::Str(text.to_string()))])]),
+                )])]),
+            ),
+            (
+                "generationConfig",
+                obj(vec![
+                    ("responseModalities", Json::Arr(vec![Json::Str("AUDIO".into())])),
+                    (
+                        "speechConfig",
+                        obj(vec![(
+                            "voiceConfig",
+                            obj(vec![(
+                                "prebuiltVoiceConfig",
+                                obj(vec![("voiceName", Json::Str(voice_name.to_string()))]),
+                            )]),
+                        )]),
+                    ),
+                ]),
+            ),
+        ])
+        .to_string_compact();
+        let headers = [
+            ("x-goog-api-key", key),
+            ("Content-Type", "application/json"),
+        ];
+        let bytes = https::request_bytes(
+            &url,
+            Some(payload.as_bytes()),
+            &headers,
+            self.ca_file.as_deref(),
+            20,
+            MAX_AUDIO_BYTES,
+            Some(cancel),
+        )?;
+        let body = std::str::from_utf8(&bytes).map_err(|_| "Gemini TTS returned non-UTF8")?;
+        let parsed = Json::parse(body).map_err(|_| "Gemini TTS invalid JSON")?;
+        let b64 = parsed
+            .get("candidates")
+            .and_then(|c| c.as_arr())
+            .and_then(|a| a.first())
+            .and_then(|c| c.get("content"))
+            .and_then(|c| c.get("parts"))
+            .and_then(|p| p.as_arr())
+            .and_then(|a| a.first())
+            .and_then(|p| p.get("inlineData"))
+            .and_then(|d| d.get_str("data"))
+            .ok_or_else(|| "Gemini TTS response missing inlineData.data".to_string())?;
+        let wav = decode_base64_simple(b64)?;
+        if wav.len() <= 64 {
+            return Err("Gemini TTS returned empty audio".into());
+        }
+        Ok(wav)
     }
 
     fn synthesize_fish_audio(
@@ -792,3 +878,29 @@ fn read_private_json(path: &str) -> Result<Option<Json>, String> {
     let text = fs::read_to_string(path_ref).map_err(|error| format!("cannot read {path}: {error}"))?;
     Json::parse(&text).map(Some).map_err(|_| format!("{path} is not valid JSON"))
 }
+
+fn decode_base64_simple(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u32;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => (b - b'A') as u32,
+            b'a'..=b'z' => (b - b'a' + 26) as u32,
+            b'0'..=b'9' => (b - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return Err("invalid base64 in Gemini TTS audio".into()),
+        };
+        buf = (buf << 6) | val;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
