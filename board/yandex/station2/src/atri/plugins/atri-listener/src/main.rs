@@ -768,6 +768,47 @@ pub fn push_bounded_utterance(buf: &mut Vec<u8>, chunk: &[u8]) -> bool {
     buf.len() >= MAX_UTTERANCE_BYTES
 }
 
+fn is_music_playing_now() -> bool {
+    if std::fs::read_to_string("/run/atrios/ymusic-playing")
+        .map(|s| s.trim() == "1")
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    std::fs::read_to_string("/run/atrios/ymusic_status.json")
+        .map(|s| s.contains("\"state\": \"playing\"") || s.contains("\"state\":\"playing\""))
+        .unwrap_or(false)
+}
+
+fn set_speaker_volume_async(pct: i32) {
+    let clamped = pct.clamp(5, 100).to_string();
+    let _ = Command::new("/usr/lib/atrios/audio")
+        .args(["volume", &clamped])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+fn duck_music_volume() -> Option<i32> {
+    if !is_music_playing_now() {
+        return None;
+    }
+    let cur = std::fs::read_to_string("/var/lib/atrios/volume")
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .unwrap_or(50)
+        .clamp(5, 100);
+    let ducked = (cur * 30 / 100).max(12).min(cur);
+    if ducked < cur {
+        set_speaker_volume_async(ducked);
+        info!(cur, ducked, "ducked music volume for assistant turn");
+        Some(cur)
+    } else {
+        None
+    }
+}
+
 fn trigger_light(args: &[&str]) {
     let _ = std::fs::create_dir_all("/var/run/atrios");
     if args.first() == Some(&"ring") {
@@ -976,6 +1017,7 @@ fn spawn_audio_loop(
             let mut peak_rms: f32 = 0.0;
             let mut recent_rms_win: VecDeque<f32> = VecDeque::with_capacity(16);
                 let mut wake_verify_ring: VecDeque<u8> = VecDeque::with_capacity(48000);
+                let mut ducked_volume: Option<i32> = None;
                 const WAKE_VERIFY_RING_BYTES: usize = 32000; // 1.00s @ 16kHz S16_LE
             let mut active_until: Option<Instant> = None;
             let mut thinking_until: Option<Instant> = None;
@@ -1198,8 +1240,8 @@ fn spawn_audio_loop(
                         continue;
                     }
                     if requested == "атри" && active_until.is_none() && !is_tts && use_bnr {
-                        // Music playing: require clean foreground energy above the music bed
-                        let music_wake_floor = (noise_rms * 3.0).max(400.0);
+                        // Music playing: require clear foreground voice above the music bed
+                        let music_wake_floor = (noise_rms * 3.5).max(1600.0);
                         if sustained_rms < music_wake_floor {
                             info!(sustained_rms, noise_rms, music_wake_floor, "ignored low-SNR wake hit during music playback");
                             continue;
@@ -1210,8 +1252,9 @@ fn spawn_audio_loop(
                             let ring_bytes: Vec<u8> = wake_verify_ring.iter().copied().collect();
                             let vosk_text = vosk_engine.verify_wake_open_vocab(&ring_bytes);
                             let mut allowed = wake_vosk_allows_atri(&vosk_text);
-                            // Reject empty/unrecognized Vosk output on very loud music peaks (pure song/drum hits)
-                            if allowed && use_bnr && vosk_text.is_empty() && recent_peak_rms >= 2500.0 {
+                            // During music playback, never wake on empty/unrecognized Vosk output (pure song leakage).
+                            // In quiet room (use_bnr=false), whisper empty output remains allowed!
+                            if allowed && use_bnr && vosk_text.is_empty() {
                                 allowed = false;
                             }
                             info!(%vosk_text, allowed, use_bnr, "Stage-3 Vosk open-vocab wake verification");
@@ -1221,6 +1264,9 @@ fn spawn_audio_loop(
                         }
                     }
                     info!(%phrase, sustained_rms, recent_peak_rms, noise_rms, use_bnr, "OEM station wake spotter hit");
+                    if ducked_volume.is_none() && (use_bnr || is_music_playing_now()) {
+                        ducked_volume = duck_music_volume();
+                    }
                     if wake_diagnostic_only {
                         trigger_light(&["ring", "green", "2"]);
                         trigger_light(&["screen", "heard", "OK", "2"]);
@@ -1338,7 +1384,19 @@ fn spawn_audio_loop(
                         speech_hits = 0;
                         silence_frames = 0;
                         utt.clear();
+                        if let Some(orig) = ducked_volume.take() {
+                            set_speaker_volume_async(orig);
+                        }
                         let _ = sender.emit(AtriMessage::stop());
+                        if is_music_playing_now() {
+                            let _ = Command::new("/usr/lib/atrios/ymusic")
+                                .arg("pause")
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .spawn();
+                            info!("OEM command spotter: stop -> paused active music");
+                        }
                         trigger_light(&["ring", "off"]);
                         trigger_light(&["screen", "clock"]);
                         immediate_stop = true;
