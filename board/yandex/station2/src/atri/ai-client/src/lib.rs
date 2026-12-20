@@ -26,7 +26,7 @@ const DASHSCOPE_TTS_URL: &str = "https://dashscope-intl.aliyuncs.com/api/v1/serv
 const MISTRAL_BASE_URL: &str = "https://api.mistral.ai/v1";
 const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
-const GEMINI_TTS_MODEL: &str = "gemini-3.8-flash-lite-tts";
+const GEMINI_TTS_MODEL: &str = "gemini-2.5-flash-preview-tts";
 const FISH_AUDIO_TTS_URL: &str = "https://api.fish.audio/v1/tts";
 const ATRI_BASE_URL: &str = "https://ai.leftymods.tech";
 
@@ -641,9 +641,6 @@ impl AiClient {
         } else {
             "Aoede"
         };
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_TTS_MODEL}:generateContent"
-        );
         let payload = obj(vec![
             (
                 "contents",
@@ -674,30 +671,48 @@ impl AiClient {
             ("x-goog-api-key", key),
             ("Content-Type", "application/json"),
         ];
-        let bytes = match https::request_bytes(
-            &url,
-            Some(payload.as_bytes()),
-            &headers,
-            self.ca_file.as_deref(),
-            20,
-            MAX_AUDIO_BYTES,
-            Some(cancel),
-        ) {
-            Ok(b) => b,
-            Err(e) if e.contains("429") && !cancel() => {
-                std::thread::sleep(std::time::Duration::from_millis(400));
-                https::request_bytes(
-                    &url,
-                    Some(payload.as_bytes()),
-                    &headers,
-                    self.ca_file.as_deref(),
-                    20,
-                    MAX_AUDIO_BYTES,
-                    Some(cancel),
-                )?
+        let mut tts_candidates: Vec<&str> = Vec::new();
+        for m in [
+            GEMINI_TTS_MODEL,
+            "gemini-3.8-flash-tts",
+            "gemini-3.1-flash-tts-preview",
+            "gemini-3.8-flash-lite-tts",
+        ] {
+            if !tts_candidates.contains(&m) {
+                tts_candidates.push(m);
             }
-            Err(e) => return Err(e),
-        };
+        }
+        let mut bytes: Option<Vec<u8>> = None;
+        let mut last_err = String::from("Gemini TTS failed");
+        for tts_model in tts_candidates {
+            if cancel() {
+                return Err("request cancelled".into());
+            }
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{tts_model}:generateContent"
+            );
+            match https::request_bytes(
+                &url,
+                Some(payload.as_bytes()),
+                &headers,
+                self.ca_file.as_deref(),
+                20,
+                MAX_AUDIO_BYTES,
+                Some(cancel),
+            ) {
+                Ok(b) => {
+                    bytes = Some(b);
+                    break;
+                }
+                Err(e) => {
+                    last_err = e;
+                    if !last_err.contains("429") && !last_err.contains("404") {
+                        return Err(last_err);
+                    }
+                }
+            }
+        }
+        let bytes = bytes.ok_or(last_err)?;
         let body = std::str::from_utf8(&bytes).map_err(|_| "Gemini TTS returned non-UTF8")?;
         let parsed = Json::parse(body).map_err(|_| "Gemini TTS invalid JSON")?;
         let b64 = parsed
