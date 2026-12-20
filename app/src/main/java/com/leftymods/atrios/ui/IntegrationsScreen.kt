@@ -41,7 +41,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.leftymods.atrios.AtriAccountState
+import com.leftymods.atrios.YandexDeviceAuthClient
 import com.leftymods.atrios.model.YMusicStatus
+import android.content.Intent
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import com.leftymods.atrios.ui.theme.AppPalette
 import com.leftymods.atrios.ui.theme.TypeUI
 
@@ -68,6 +74,7 @@ fun IntegrationsScreen(
     onBack: (() -> Unit)? = null
 ) {
     var showYmWebView by remember { mutableStateOf(false) }
+    var showYmDeviceCode by remember { mutableStateOf(false) }
     var isRegisterMode by remember { mutableStateOf(false) }
     var confirmAccountLogout by remember { mutableStateOf(false) }
     var confirmYandexLogout by remember { mutableStateOf(false) }
@@ -374,17 +381,24 @@ fun IntegrationsScreen(
                         )
                     }
                     if (!ymStatus.loggedIn) {
-                        AtriPillButton(
-                            text = "Подключить",
-                            accentColor = Color(0xFFFFCC00),
-                            onClick = {
-                                if (hasSavedYandexToken && onYandexQuickReconnect != null) {
-                                    onYandexQuickReconnect()
-                                } else {
-                                    showYmWebView = true
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AtriPillButton(
+                                text = "По коду",
+                                accentColor = Color(0xFFFFCC00),
+                                onClick = { showYmDeviceCode = true }
+                            )
+                            AtriPillButton(
+                                text = "WebView",
+                                accentColor = Color(0xFFFFCC00).copy(alpha = 0.72f),
+                                onClick = {
+                                    if (hasSavedYandexToken && onYandexQuickReconnect != null) {
+                                        onYandexQuickReconnect()
+                                    } else {
+                                        showYmWebView = true
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
 
@@ -495,6 +509,16 @@ fun IntegrationsScreen(
         )
     }
 
+    if (showYmDeviceCode) {
+        YandexDeviceCodeDialog(
+            onToken = { tok ->
+                showYmDeviceCode = false
+                onYandexLoginToken(tok)
+            },
+            onDismiss = { showYmDeviceCode = false }
+        )
+    }
+
     if (confirmAccountLogout) {
         ConfirmDestructiveDialog(
             title = "Выйти из аккаунта?",
@@ -587,4 +611,99 @@ private fun YandexOAuthDialog(
             )
         }
     }
+}
+
+@Composable
+private fun YandexDeviceCodeDialog(
+    onToken: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var session by remember { mutableStateOf<YandexDeviceAuthClient.Session?>(null) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var statusText by remember { mutableStateOf("Получаем код у Яндекса...") }
+
+    LaunchedEffect(Unit) {
+        val req = withContext(Dispatchers.IO) { YandexDeviceAuthClient.requestDeviceCode() }
+        req.onFailure {
+            errorText = it.message ?: "Не удалось получить код"
+            return@LaunchedEffect
+        }
+        val s = req.getOrThrow()
+        session = s
+        statusText = "Откройте ya.ru/device и введите код"
+        var intervalMs = s.intervalSecs * 1000L
+        val deadline = System.currentTimeMillis() + s.expiresInSecs * 1000L
+        while (System.currentTimeMillis() < deadline) {
+            delay(intervalMs)
+            when (val res = withContext(Dispatchers.IO) { YandexDeviceAuthClient.pollToken(s.deviceCode) }) {
+                is YandexDeviceAuthClient.PollResult.Authorized -> {
+                    onToken(res.accessToken)
+                    return@LaunchedEffect
+                }
+                is YandexDeviceAuthClient.PollResult.Pending -> Unit
+                is YandexDeviceAuthClient.PollResult.SlowDown -> intervalMs += 2000L
+                is YandexDeviceAuthClient.PollResult.Expired -> {
+                    errorText = res.message
+                    return@LaunchedEffect
+                }
+                is YandexDeviceAuthClient.PollResult.Error -> {
+                    errorText = res.message
+                    return@LaunchedEffect
+                }
+            }
+        }
+        errorText = "Время ожидания истекло"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF1A1B20),
+        title = {
+            Text(
+                text = "Вход в Яндекс Музыку",
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = errorText ?: statusText,
+                    color = if (errorText != null) Color(0xFFFF6B6B) else Color.White.copy(alpha = 0.78f),
+                    fontSize = 14.sp
+                )
+                session?.let { s ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFFFCC00).copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = s.userCode,
+                            color = Color(0xFFFFCC00),
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                        )
+                    }
+                    AtriPillButton(
+                        text = "Открыть ya.ru/device",
+                        accentColor = Color(0xFFFFCC00),
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(s.verificationUrl)))
+                            }
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Закрыть", color = Color.White.copy(alpha = 0.8f))
+            }
+        }
+    )
 }
