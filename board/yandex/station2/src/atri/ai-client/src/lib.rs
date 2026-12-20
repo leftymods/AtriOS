@@ -715,7 +715,7 @@ impl AiClient {
         let bytes = bytes.ok_or(last_err)?;
         let body = std::str::from_utf8(&bytes).map_err(|_| "Gemini TTS returned non-UTF8")?;
         let parsed = Json::parse(body).map_err(|_| "Gemini TTS invalid JSON")?;
-        let b64 = parsed
+        let inline = parsed
             .get("candidates")
             .and_then(|c| match c { Json::Arr(a) => Some(a.as_slice()), _ => None })
             .and_then(|a| a.first())
@@ -724,12 +724,43 @@ impl AiClient {
             .and_then(|p| match p { Json::Arr(a) => Some(a.as_slice()), _ => None })
             .and_then(|a| a.first())
             .and_then(|p| p.get("inlineData"))
-            .and_then(|d| d.get_str("data"))
+            .ok_or_else(|| "Gemini TTS response missing inlineData".to_string())?;
+        let b64 = inline
+            .get_str("data")
             .ok_or_else(|| "Gemini TTS response missing inlineData.data".to_string())?;
-        let wav = decode_base64_simple(b64)?;
-        if wav.len() <= 64 {
+        let mime = inline.get_str("mimeType").unwrap_or("");
+        let raw = decode_base64_simple(b64)?;
+        if raw.len() <= 64 {
             return Err("Gemini TTS returned empty audio".into());
         }
+        // If Gemini returned a WAV container already (e.g. audio/wav), return as-is.
+        if raw.starts_with(b"RIFF") {
+            return Ok(raw);
+        }
+        // Otherwise Gemini returned raw PCM16 (e.g. audio/L16;codec=pcm;rate=24000).
+        // Parse sample rate from mimeType and wrap in a 44-byte RIFF/WAVE header.
+        let sample_rate: u32 = mime
+            .split(';')
+            .find_map(|part| part.trim().strip_prefix("rate="))
+            .and_then(|r| r.trim().parse::<u32>().ok())
+            .filter(|&r| r >= 8000 && r <= 48000)
+            .unwrap_or(24000);
+        let data_len = raw.len() as u32;
+        let mut wav = Vec::with_capacity(44 + raw.len());
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        wav.extend_from_slice(&raw);
         Ok(wav)
     }
 
