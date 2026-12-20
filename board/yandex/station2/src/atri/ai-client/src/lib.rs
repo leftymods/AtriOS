@@ -592,7 +592,7 @@ impl AiClient {
         let key = if !self.tts_token.is_empty() {
             self.tts_token.as_str()
         } else {
-            self.api_token.as_str()
+            self.token.as_str()
         };
         if key.is_empty() {
             return Err("Gemini TTS API key is missing".into());
