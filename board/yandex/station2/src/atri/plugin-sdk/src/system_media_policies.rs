@@ -600,3 +600,30 @@ impl PlaybackKeepaliveTracker {
         }
     }
 }
+
+pub fn librespot_args(device_name: &str, bitrate: u16) -> Vec<String> {
+    let br = match bitrate {
+        96 | 160 | 320 => bitrate,
+        _ => 320,
+    };
+    vec![
+        "--name".to_string(),
+        device_name.to_string(),
+        "--backend".to_string(),
+        "alsa".to_string(),
+        "--bitrate".to_string(),
+        br.to_string(),
+        "--initial-volume".to_string(),
+        "50".to_string(),
+        "--disable-audio-cache".to_string(),
+    ]
+}
+
+pub fn shairport_args(device_name: &str) -> Vec<String> {
+    vec![
+        "-a".to_string(),
+        device_name.to_string(),
+        "-o".to_string(),
+        "alsa".to_string(),
+    ]
+}

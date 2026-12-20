@@ -333,3 +333,39 @@ mod tests {
         assert!(!is_known_ybl_sha256("deadbeef"));
     }
 }
+
+pub const SMARTHOME_SYNC_FILE: &str = "/var/run/atrios/smarthome_sync.json";
+pub const SCENARIOS_FILE: &str = "/var/lib/atrios/atri/scenarios.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmartHomeScenario {
+    pub id: String,
+    pub title: String,
+    pub trigger: String,
+    pub action: String,
+    pub mode: String, // "offline" | "online"
+    pub enabled: bool,
+}
+
+pub fn load_scenarios(path: &str) -> Vec<SmartHomeScenario> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<SmartHomeScenario>>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_scenarios(path: &str, scenarios: &[SmartHomeScenario]) -> std::io::Result<()> {
+    let tmp = format!("{path}.tmp");
+    let data = serde_json::to_string_pretty(scenarios)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
+}
+
+pub fn save_sync_snapshot(path: &str, snapshot: &SmartHomeSyncSnapshot) -> std::io::Result<()> {
+    let tmp = format!("{path}.tmp");
+    let data = serde_json::to_string_pretty(snapshot)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
+}
