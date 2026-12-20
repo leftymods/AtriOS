@@ -1458,7 +1458,7 @@ static int open_bt_cmd_socket(void) {
         close(fd);
         return -1;
     }
-    chmod(BT_CMD_SOCK_PATH, 0666);
+    chmod(BT_CMD_SOCK_PATH, 0660);
     return fd;
 }
 

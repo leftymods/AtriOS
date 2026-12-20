@@ -75,6 +75,9 @@ jobs:
             -out "$ROOTFS_OVERLAY_PATH/etc/atrios/ota-public.pem"
           chmod 644 "$ROOTFS_OVERLAY_PATH/etc/atrios/ota-public.pem"
           printf '%s\n' "${RELEASE_TAG#v}" > "$ROOTFS_OVERLAY_PATH/etc/atrios-version"
+          case "${RELEASE_TAG#v}" in
+            *[!A-Za-z0-9._-]*) echo "Invalid RELEASE_TAG: $RELEASE_TAG"; exit 1 ;;
+          esac
           sed -i "s/^RELEASE_VERSION=.*/RELEASE_VERSION=\"${RELEASE_TAG#v}\"/" config/system.conf
       - name: Run local build and release regressions
         run: bash .github/scripts/run-firmware-tests.sh
