@@ -22,7 +22,7 @@ const MONO_FRAME_BYTES: usize = FRAME_SAMPLES * 2; // 1024 B
 const DUAL_FRAME_BYTES: usize = MONO_FRAME_BYTES * 2; // 2048 B interleaved (vqe_0, vqe_bnr_0)
 const PRE_ROLL_FRAMES: usize = 12; // 384 ms bounded pre-roll
 const MAX_UTTERANCE_BYTES: usize = SR * 2 * 6; // 6 s hard upper bound (192 KiB)
-const ACTIVE_WINDOW_SECS: u64 = 4;
+const ACTIVE_WINDOW_SECS: u64 = 5;
 
 const VOSK_LIB_PATHS: &[&str] = &[
     "/usr/lib/atrios/libvosk.so",
@@ -250,7 +250,7 @@ const PRIMARY_WAKES: &[&str] = &["атри", "а три", "atri", "алиса", 
 const FUZZY_WAKES: &[&str] = &[
     "атли", "отли", "отри", "атре", "атрий", "атрия", "арти", "адри", "одри", "атры",
 ];
-const STOP_WORDS: &[&str] = &["стоп", "хватит", "замолчи", "отмена", "прекрати"];
+const STOP_WORDS: &[&str] = &["стоп", "хватит", "замолчи", "отмена", "прекрати", "пока"];
 const QUICK_WORDS: &[&str] = &[
     "тише",
     "потише",
@@ -875,6 +875,7 @@ fn music_active() -> bool {
 struct ListenerPlugin {
     tts_speaking: Arc<AtomicBool>,
     stop_requested: Arc<AtomicBool>,
+    followup_requested: Arc<AtomicBool>,
 }
 
 impl AtriPlugin for ListenerPlugin {
@@ -885,12 +886,22 @@ impl AtriPlugin for ListenerPlugin {
     fn handle(&mut self, message: &AtriMessage) -> Vec<AtriMessage> {
         match message.message_type.as_str() {
             MSG_AUDIO_OUTPUT_START => {
+                self.followup_requested.store(false, Ordering::SeqCst);
                 self.tts_speaking.store(true, Ordering::SeqCst);
             }
             MSG_AUDIO_OUTPUT_END => {
                 self.tts_speaking.store(false, Ordering::SeqCst);
+                let stopped = message
+                    .data
+                    .get("stopped")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if !stopped {
+                    self.followup_requested.store(true, Ordering::SeqCst);
+                }
             }
             MSG_STOP => {
+                self.followup_requested.store(false, Ordering::SeqCst);
                 self.stop_requested.store(true, Ordering::SeqCst);
                 self.tts_speaking.store(false, Ordering::SeqCst);
             }
@@ -904,6 +915,7 @@ fn spawn_audio_loop(
     sender: BusSender,
     tts_speaking: Arc<AtomicBool>,
     stop_requested: Arc<AtomicBool>,
+    followup_requested: Arc<AtomicBool>,
 ) {
     std::thread::spawn(move || {
         let startup_settings = load_plugin_settings("atri-listener");
@@ -1022,6 +1034,7 @@ fn spawn_audio_loop(
                 const WAKE_VERIFY_RING_BYTES: usize = 32000; // 1.00s @ 16kHz S16_LE
             let mut active_until: Option<Instant> = None;
             let mut thinking_until: Option<Instant> = None;
+            let mut followup_guard_until: Option<Instant> = None;
             let mut prev_tts_speaking = false;
             let mut active_stt_gain: f32 = 1.0;
             let mut last_live_text = String::new();
@@ -1039,6 +1052,32 @@ fn spawn_audio_loop(
                     thinking_until = None;
                 }
                 prev_tts_speaking = tts_now;
+                if followup_requested.swap(false, Ordering::SeqCst)
+                    && !tts_now
+                    && !stop_requested.load(Ordering::Relaxed)
+                    && !wake_diagnostic_only
+                {
+                    thinking_until = None;
+                    speaking = false;
+                    speech_hits = 0;
+                    silence_frames = 0;
+                    peak_rms = 0.0;
+                    active_stt_gain = 1.0;
+                    utt.clear();
+                    pre_roll.clear();
+                    if let Some(vosk_engine) = vosk.as_mut() {
+                        vosk_engine.reset_full_stream();
+                    }
+                    followup_guard_until = Some(Instant::now() + Duration::from_millis(280));
+                    active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
+                    info!(secs = ACTIVE_WINDOW_SECS, "atri-listener: auto follow-up window opened");
+                    let _ = sender.emit(AtriMessage::new(
+                        MSG_RECORD_BEGIN,
+                        json!({"mode": "followup", "spotter": "auto_followup"}),
+                    ));
+                    trigger_light(&["ring", "fill", "0", "210", "130"]);
+                    trigger_light(&["screen", "eyes", "listening"]);
+                }
                 if let Some(t) = thinking_until {
                     if Instant::now() >= t {
                         thinking_until = None;
@@ -1121,6 +1160,8 @@ fn spawn_audio_loop(
                 if stop_requested.swap(false, Ordering::SeqCst) {
                     active_until = None;
                     thinking_until = None;
+                    followup_guard_until = None;
+                    followup_requested.store(false, Ordering::SeqCst);
                     speaking = false;
                     speech_hits = 0;
                     silence_frames = 0;
@@ -1445,6 +1486,12 @@ fn spawn_audio_loop(
                 }
                 if immediate_stop {
                     continue;
+                }
+                if let Some(g) = followup_guard_until {
+                    if Instant::now() < g {
+                        continue;
+                    }
+                    followup_guard_until = None;
                 }
 
                 let is_active = active_until.is_some();
@@ -1782,14 +1829,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (sender, rx) = bus_channel();
     let tts_speaking = Arc::new(AtomicBool::new(false));
     let stop_requested = Arc::new(AtomicBool::new(false));
+    let followup_requested = Arc::new(AtomicBool::new(false));
     spawn_audio_loop(
         sender,
         Arc::clone(&tts_speaking),
         Arc::clone(&stop_requested),
+        Arc::clone(&followup_requested),
     );
     let plugin = ListenerPlugin {
         tts_speaking,
         stop_requested,
+        followup_requested,
     };
     run_service_plugin(plugin, rx).await
 }
