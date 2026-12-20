@@ -15,14 +15,23 @@ use tracing::{error, info, warn};
 
 const ALARMS_FILE: &str = "/var/lib/atrios/alarms.json";
 
-fn set_volume_pct(pct: i32) {
-    let clamped = pct.clamp(5, 100).to_string();
-    let _ = Command::new("/usr/lib/atrios/audio")
-        .args(["volume", &clamped])
+fn spawn_reaped(program: &str, args: &[&str]) {
+    if let Ok(mut child) = Command::new(program)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .spawn()
+    {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
+fn set_volume_pct(pct: i32) {
+    let clamped = pct.clamp(5, 100).to_string();
+    spawn_reaped("/usr/lib/atrios/audio", &["volume", &clamped]);
 }
 
 fn adjust_volume_delta(delta: i32) {
@@ -34,12 +43,7 @@ fn adjust_volume_delta(delta: i32) {
 }
 
 fn run_ymusic(args: &[&str]) {
-    let _ = Command::new("/usr/lib/atrios/ymusic")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    spawn_reaped("/usr/lib/atrios/ymusic", args);
 }
 
 fn save_alarm(hour: i64, minute: i64) {
@@ -360,6 +364,35 @@ impl AtriPlugin for PersonaPlugin {
             }
         });
         Vec::new()
+    }
+}
+
+
+#[allow(dead_code)]
+fn apply_gemini_live_visuals(kind: atri_plugin_sdk::gemini_live::GeminiEventKind) {
+    use atri_plugin_sdk::gemini_live::GeminiEventKind;
+    match kind {
+        GeminiEventKind::Ready => {
+            let _ = std::fs::write("/var/run/atrios/screen_mode", "listening\n");
+            spawn_reaped("/usr/lib/atrios/light", &["ring", "fill", "0", "210", "130"]);
+            spawn_reaped("/usr/lib/atrios/light", &["screen", "eyes", "listening"]);
+        }
+        GeminiEventKind::UserTextDelta => {
+            let _ = std::fs::write("/var/run/atrios/screen_mode", "thinking\n");
+            spawn_reaped("/usr/lib/atrios/light", &["ring", "violet_thinking"]);
+            spawn_reaped("/usr/lib/atrios/light", &["screen", "eyes", "thinking"]);
+        }
+        GeminiEventKind::ModelTurnBegin | GeminiEventKind::ModelAudio => {
+            let _ = std::fs::write("/var/run/atrios/screen_mode", "ai\n");
+            spawn_reaped("/usr/lib/atrios/light", &["ring", "fill", "122", "90", "248"]);
+            spawn_reaped("/usr/lib/atrios/light", &["screen", "eyes", "speaking"]);
+        }
+        GeminiEventKind::Interrupted | GeminiEventKind::TurnDone | GeminiEventKind::Error | GeminiEventKind::GoingAway => {
+            let _ = std::fs::write("/var/run/atrios/screen_mode", "clock\n");
+            spawn_reaped("/usr/lib/atrios/light", &["ring", "off"]);
+            spawn_reaped("/usr/lib/atrios/light", &["screen", "clock"]);
+        }
+        GeminiEventKind::ToolCalls | GeminiEventKind::ModelTextDelta => {}
     }
 }
 
