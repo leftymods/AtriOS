@@ -1035,6 +1035,7 @@ fn spawn_audio_loop(
             let mut active_until: Option<Instant> = None;
             let mut thinking_until: Option<Instant> = None;
             let mut followup_guard_until: Option<Instant> = None;
+            let mut suppress_followup_until: Option<Instant> = None;
             let mut last_tts_ended_at: Option<Instant> = None;
             let mut prev_tts_speaking = false;
             let mut active_stt_gain: f32 = 1.0;
@@ -1057,6 +1058,7 @@ fn spawn_audio_loop(
                 if followup_requested.swap(false, Ordering::SeqCst)
                     && !tts_now
                     && !stop_requested.load(Ordering::Relaxed)
+                    && !suppress_followup_until.is_some_and(|t| Instant::now() < t)
                     && !wake_diagnostic_only
                 {
                     thinking_until = None;
@@ -1163,6 +1165,7 @@ fn spawn_audio_loop(
                     active_until = None;
                     thinking_until = None;
                     followup_guard_until = None;
+                    suppress_followup_until = Some(Instant::now() + Duration::from_secs(2));
                     followup_requested.store(false, Ordering::SeqCst);
                     speaking = false;
                     speech_hits = 0;
@@ -1462,6 +1465,7 @@ fn spawn_audio_loop(
                         active_until = None;
                         thinking_until = None;
                         followup_guard_until = None;
+                        suppress_followup_until = Some(Instant::now() + Duration::from_secs(2));
                         followup_requested.store(false, Ordering::SeqCst);
                         speaking = false;
                         speech_hits = 0;
@@ -1636,6 +1640,7 @@ fn spawn_audio_loop(
                                 active_until = None;
                                 thinking_until = None;
                                 followup_guard_until = None;
+                                suppress_followup_until = Some(Instant::now() + Duration::from_secs(2));
                                 followup_requested.store(false, Ordering::SeqCst);
                                 last_live_text.clear();
                                 stable_text_frames = 0;
@@ -1782,6 +1787,7 @@ fn spawn_audio_loop(
                     active_until = None;
                     thinking_until = None;
                     followup_guard_until = None;
+                    suppress_followup_until = Some(Instant::now() + Duration::from_secs(2));
                     followup_requested.store(false, Ordering::SeqCst);
                     last_live_text.clear();
                     stable_text_frames = 0;
