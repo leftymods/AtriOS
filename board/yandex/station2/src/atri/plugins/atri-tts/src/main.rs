@@ -197,16 +197,7 @@ fn try_piper_wav(utterance: &str, speed_i64: i64, emotion: &str, whisper: bool) 
     .find(|m| std::path::Path::new(m).is_file())?;
 
     let base_scale = (155.0f32 / (speed_i64.clamp(100, 220) as f32)).clamp(0.70, 1.45);
-    let emo_mult = if whisper || emotion == "whisper" {
-        1.06
-    } else {
-        match emotion {
-            "happy" | "excited" => 0.93,
-            "sad" => 1.12,
-            "angry" => 0.90,
-            _ => 1.00,
-        }
-    };
+    let emo_mult = if whisper || emotion == "whisper" { 1.02 } else { 1.00 };
     let length_scale = format!("{:.2}", (base_scale * emo_mult).clamp(0.68, 1.50));
     let out_path = "/tmp/atrios-piper-out.wav";
     let _ = std::fs::remove_file(out_path);

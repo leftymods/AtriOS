@@ -264,6 +264,9 @@ impl AtriPlugin for PersonaPlugin {
         let busy = Arc::clone(&self.busy);
         let cancelled = Arc::clone(&self.cancelled);
         let context = Arc::clone(&self.context);
+        let _ = std::fs::write("/var/run/atrios/screen_mode", "thinking\n");
+        spawn_reaped("/usr/lib/atrios/light", &["ring", "violet_thinking"]);
+        spawn_reaped("/usr/lib/atrios/light", &["screen", "eyes", "thinking"]);
         std::thread::spawn(move || {
             let _busy_guard = BusyGuard(busy);
             let (prompt_with_ctx, user_turn_id) = {
