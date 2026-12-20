@@ -1229,7 +1229,7 @@ fn spawn_audio_loop(
                         recent_peak_rms
                     };
                     let wake_snr_floor = if use_bnr && !is_tts {
-                        (noise_rms * 1.45).max(85.0)
+                        (noise_rms * 1.20).max(60.0)
                     } else {
                         (noise_rms * 1.15).max(55.0)
                     };
@@ -1267,7 +1267,7 @@ fn spawn_audio_loop(
                             let mut allowed = wake_vosk_allows_atri(&vosk_text);
                             // During music playback, never wake on empty/unrecognized Vosk output (pure song leakage).
                             // In quiet room (use_bnr=false), whisper empty output remains allowed!
-                            if allowed && use_bnr && vosk_text.is_empty() {
+                            if allowed && (use_bnr || is_music_playing_now()) && vosk_text.is_empty() {
                                 allowed = false;
                             }
                             info!(%vosk_text, allowed, use_bnr, "Stage-3 Vosk open-vocab wake verification");
@@ -1371,7 +1371,7 @@ fn spawn_audio_loop(
                             if command == "стоп" {
                                 (noise_rms * 1.45).max(85.0)
                             } else {
-                                (noise_rms * 1.85).max(120.0)
+                                (noise_rms * 1.35).max(75.0)
                             }
                         } else {
                             (noise_rms * 1.60).max(70.0)
