@@ -1054,6 +1054,8 @@ fun IntegrationsScreen(
             }
         }
 
+        Spacer(Modifier.height(12.dp))
+        SkillsAndRelationsSection()
         Spacer(Modifier.height(16.dp))
     }
 
