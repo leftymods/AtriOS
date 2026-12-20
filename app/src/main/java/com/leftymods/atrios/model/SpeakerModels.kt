@@ -685,6 +685,7 @@ data class YMusicStatus(
     val canPrev: Boolean = false,
     val canNext: Boolean = true,
     val ynisonEnabled: Boolean = true,
+    val provider: String = "yandex",
     val error: String? = null,
     val audioBass: Float = 0f,
     val audioMid: Float = 0f,
@@ -697,6 +698,14 @@ data class YMusicStatus(
 ) {
     val isActive: Boolean
         get() = state in setOf("loading", "playing", "paused")
+
+    val providerLabel: String
+        get() = when (provider.lowercase()) {
+            "spotify" -> "Spotify"
+            "soundcloud" -> "SoundCloud"
+            "radio" -> "Интернет-радио"
+            else -> "Яндекс Музыка"
+        }
 
     companion object {
         const val OAUTH_URL =
@@ -722,6 +731,7 @@ data class YMusicStatus(
                 uid = obj.optLong("uid", 0L),
                 state = obj.optString("state", "idle").ifBlank { "idle" },
                 mode = obj.optString("mode", "none").ifBlank { "none" },
+                provider = obj.optString("provider", obj.optString("source", "yandex")).ifBlank { "yandex" },
                 trackId = obj.optString("track_id", ""),
                 title = obj.optString("title", ""),
                 artist = obj.optString("artist", ""),
