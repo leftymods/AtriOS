@@ -149,7 +149,7 @@ impl AiClient {
             "dashscope" => (AiProvider::DashScope, DASHSCOPE_CHAT_BASE_URL, "qwen-plus"),
             "mistral" => (AiProvider::Mistral, MISTRAL_BASE_URL, "mistral-small-latest"),
             "deepseek" => (AiProvider::DeepSeek, DEEPSEEK_BASE_URL, "deepseek-chat"),
-            "gemini" | "gemini_live" => (AiProvider::Gemini, GEMINI_BASE_URL, "gemini-2.5-flash"),
+            "gemini" | "gemini_live" => (AiProvider::Gemini, GEMINI_BASE_URL, "gemini-3.5-flash-lite"),
             "openai_compat" => (AiProvider::OpenAiCompat, POLLINATIONS_CHAT_URL, "openai"),
             "atri" => (AiProvider::Atri, ATRI_BASE_URL, "atri"),
             _ => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai"),
