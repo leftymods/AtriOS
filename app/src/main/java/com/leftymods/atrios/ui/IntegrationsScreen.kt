@@ -8,6 +8,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -75,6 +76,7 @@ fun IntegrationsScreen(
 ) {
     var showYmWebView by remember { mutableStateOf(false) }
     var showYmDeviceCode by remember { mutableStateOf(false) }
+    var musicDrawerExpanded by remember { mutableStateOf(true) }
     var isRegisterMode by remember { mutableStateOf(false) }
     var confirmAccountLogout by remember { mutableStateOf(false) }
     var confirmYandexLogout by remember { mutableStateOf(false) }
@@ -339,8 +341,50 @@ fun IntegrationsScreen(
         // 2. Active Music Integration: Yandex Music (Ynison Connect)
         AtriSectionTitle(
             text = "Подключённые сервисы",
-            subtitle = "Музыкальные сервисы и синхронизация с колонкой"
+            subtitle = "Нажмите «Музыка», чтобы раскрыть все музыкальные интеграции"
         )
+
+        AtriSurfaceCard(
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(16.dp),
+            onClick = { musicDrawerExpanded = !musicDrawerExpanded }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AtriIconBadge(
+                    icon = Icons.Rounded.LibraryMusic,
+                    tint = palette.accent,
+                    containerColor = palette.accent.copy(alpha = 0.16f),
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Музыка",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Яндекс Музыка · Spotify Connect · SoundCloud · Радио · AirPlay 2",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                Icon(
+                    imageVector = if (musicDrawerExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = TypeUI.TextSecondary
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = musicDrawerExpanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
         AtriSurfaceCard(
             shape = RoundedCornerShape(TypeUI.RadiusCard),
@@ -493,6 +537,145 @@ fun IntegrationsScreen(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
+            }
+        }
+
+        // SoundCloud
+        AtriSurfaceCard(
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AtriIconBadge(
+                    icon = Icons.Rounded.CloudQueue,
+                    tint = Color(0xFFFF5500),
+                    containerColor = Color(0xFFFF5500).copy(alpha = 0.14f),
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "SoundCloud",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Поиск и тренды без входа (API встроен в SDK колонки)",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    color = Color(0xFFFF5500).copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "Встроен",
+                        color = Color(0xFFFF5500),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // Internet Radio (24 presets)
+        AtriSurfaceCard(
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AtriIconBadge(
+                    icon = Icons.Rounded.Radio,
+                    tint = Color(0xFF4DA3FF),
+                    containerColor = Color(0xFF4DA3FF).copy(alpha = 0.14f),
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Интернет-радио",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "24 станции (Европа Плюс, Record, DFM, Наше, Relax FM, Lofi и др.)",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    color = TypeUI.Success.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "24 станции",
+                        color = TypeUI.Success,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // AirPlay 2 receiver
+        AtriSurfaceCard(
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AtriIconBadge(
+                    icon = Icons.Rounded.Cast,
+                    tint = TypeUI.TextSecondary,
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "AirPlay 2",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Приёмник с iPhone/Mac (вкл/выкл скоро в настройках колонки)",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    color = TypeUI.Hairline
+                ) {
+                    Text(
+                        text = "Скоро",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
             }
         }
 
