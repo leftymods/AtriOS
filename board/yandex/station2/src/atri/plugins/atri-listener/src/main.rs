@@ -1,3 +1,4 @@
+use atri_plugin_sdk::assistant_policies::{voice_stop_target, VoiceStopTarget};
 use atri_plugin_sdk::{
     bus_channel, load_plugin_settings, run_service_plugin, BusSender, AtriMessage, AtriPlugin,
     MSG_AUDIO_OUTPUT_END, MSG_AUDIO_OUTPUT_START, MSG_RECORD_BEGIN,
@@ -1400,8 +1401,20 @@ fn spawn_audio_loop(
                         if let Some(orig) = ducked_volume.take() {
                             set_speaker_volume_async(orig);
                         }
+                        let music_now = is_music_playing_now();
+                        let stop_target = voice_stop_target(
+                            true,
+                            thinking_until.is_some(),
+                            is_tts,
+                            active_until.is_some(),
+                            false,
+                            false,
+                            true,
+                            true,
+                            music_now,
+                        );
                         let _ = sender.emit(AtriMessage::stop());
-                        if is_music_playing_now() {
+                        if music_now && matches!(stop_target, VoiceStopTarget::Music | VoiceStopTarget::Assistant) {
                             let _ = Command::new("/usr/lib/atrios/ymusic")
                                 .arg("pause")
                                 .stdin(Stdio::null())

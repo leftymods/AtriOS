@@ -1,3 +1,4 @@
+use atri_plugin_sdk::assistant_policies::{short_music_command, ShortMusicCommand};
 use atri_plugin_sdk::music_services::{
     is_valid_stream_url, match_radio_preset, BUILTIN_RADIO_PRESETS,
 };
@@ -340,6 +341,13 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     }
     if t.contains("громче") || t.contains("погромче") {
         return RoutedIntent::VolumeDelta(10);
+    }
+    match short_music_command(&t, &["атри"]) {
+        ShortMusicCommand::Pause => return RoutedIntent::Music("pause"),
+        ShortMusicCommand::Resume => return RoutedIntent::Music("play"),
+        ShortMusicCommand::Next => return RoutedIntent::Music("next"),
+        ShortMusicCommand::Stop => return RoutedIntent::Music("pause"),
+        ShortMusicCommand::None => {}
     }
     if matches!(
         t.as_str(),

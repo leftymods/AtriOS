@@ -552,3 +552,51 @@ mod tests {
         assert_eq!(mqtt_pingreq(), [0xC0, 0x00]);
     }
 }
+
+// ---------------------------------------------------------------------------
+// 7. Playback Gap Keepalive Policy (`hw/playback_gap_policy.hpp`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackGapAction {
+    DrainTail,
+    WarmIdle,
+    CloseStream,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct PlaybackKeepaliveTracker {
+    pub empty_ms: i32,
+    pub tail_reported_done: bool,
+}
+
+impl PlaybackKeepaliveTracker {
+    pub const STREAM_WARMUP_MS: i32 = 25;
+    pub const TAIL_DRAIN_MS: i32 = 200;
+    pub const WARM_KEEPALIVE_MS: i32 = 600;
+
+    pub fn on_real_audio(&mut self) {
+        self.empty_ms = 0;
+        self.tail_reported_done = false;
+    }
+
+    pub fn on_empty_step(&mut self, step_ms: i32) -> PlaybackGapAction {
+        self.empty_ms += step_ms.max(1);
+        if self.empty_ms <= Self::TAIL_DRAIN_MS {
+            PlaybackGapAction::DrainTail
+        } else if self.empty_ms <= Self::WARM_KEEPALIVE_MS {
+            PlaybackGapAction::WarmIdle
+        } else {
+            PlaybackGapAction::CloseStream
+        }
+    }
+
+    pub fn consume_tail_done_edge(&mut self) -> bool {
+        if self.empty_ms > Self::TAIL_DRAIN_MS && !self.tail_reported_done {
+            self.tail_reported_done = true;
+            true
+        } else {
+            false
+        }
+    }
+}
