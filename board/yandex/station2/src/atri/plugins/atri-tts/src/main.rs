@@ -390,7 +390,7 @@ impl TtsAudioPlugin {
                 MSG_AUDIO_OUTPUT_END,
                 if interrupted { json!({"stopped": true}) } else { json!({}) },
             ));
-            if !interrupted {
+            if interrupted {
                 set_visual_state(&["off"], &["clock"], "clock");
             }
         });

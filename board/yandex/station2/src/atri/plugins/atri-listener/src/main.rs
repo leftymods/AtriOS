@@ -876,6 +876,7 @@ struct ListenerPlugin {
     tts_speaking: Arc<AtomicBool>,
     stop_requested: Arc<AtomicBool>,
     followup_requested: Arc<AtomicBool>,
+    stop_epoch_ms: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl AtriPlugin for ListenerPlugin {
@@ -896,11 +897,24 @@ impl AtriPlugin for ListenerPlugin {
                     .get("stopped")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
-                if !stopped {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let last_stop = self.stop_epoch_ms.load(Ordering::SeqCst);
+                let recently_stopped = last_stop > 0 && now_ms.saturating_sub(last_stop) < 3000;
+                if !stopped && !recently_stopped {
                     self.followup_requested.store(true, Ordering::SeqCst);
+                } else {
+                    self.followup_requested.store(false, Ordering::SeqCst);
                 }
             }
             MSG_STOP => {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                self.stop_epoch_ms.store(now_ms, Ordering::SeqCst);
                 self.followup_requested.store(false, Ordering::SeqCst);
                 self.stop_requested.store(true, Ordering::SeqCst);
                 self.tts_speaking.store(false, Ordering::SeqCst);
@@ -1080,7 +1094,10 @@ fn spawn_audio_loop(
                         json!({"mode": "followup", "spotter": "auto_followup"}),
                     ));
                     trigger_light(&["ring", "fill", "0", "210", "130"]);
-                    trigger_light(&["screen", "eyes", "listening"]);
+                    if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
+                        let _ = sock.send_to(b"state:listening\n", "127.0.0.1:5055");
+                    }
+                    let _ = std::fs::write("/var/run/atrios/screen_mode", "ai\n");
                 }
                 if let Some(t) = thinking_until {
                     if Instant::now() >= t {
@@ -1908,6 +1925,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let tts_speaking = Arc::new(AtomicBool::new(false));
     let stop_requested = Arc::new(AtomicBool::new(false));
     let followup_requested = Arc::new(AtomicBool::new(false));
+    let stop_epoch_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
     spawn_audio_loop(
         sender,
         Arc::clone(&tts_speaking),
@@ -1918,6 +1936,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         tts_speaking,
         stop_requested,
         followup_requested,
+        stop_epoch_ms,
     };
     run_service_plugin(plugin, rx).await
 }
