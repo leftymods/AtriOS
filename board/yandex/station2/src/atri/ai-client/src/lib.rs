@@ -278,12 +278,16 @@ impl AiClient {
                 ("content", Json::Str(query.to_string())),
             ]),
         ]);
-        let payload = obj(vec![
+        let mut fields = vec![
             ("model", Json::Str(self.model.clone())),
             ("messages", messages),
             ("max_tokens", Json::Num(512.0)),
             ("temperature", Json::Num(0.7)),
-        ]);
+        ];
+        if self.provider == AiProvider::Gemini && self.model.contains("helium") {
+            fields.push(("reasoning_effort", Json::Str("none".into())));
+        }
+        let payload = obj(fields);
         let auth = self.auth_header();
         let headers: Vec<(&str, &str)> = if self.token.is_empty() {
             vec![("User-Agent", "AtriOS/1.0")]
