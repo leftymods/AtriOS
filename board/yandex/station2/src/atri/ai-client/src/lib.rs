@@ -150,7 +150,7 @@ impl AiClient {
             "dashscope" => (AiProvider::DashScope, DASHSCOPE_CHAT_BASE_URL, "qwen-plus"),
             "mistral" => (AiProvider::Mistral, MISTRAL_BASE_URL, "mistral-small-latest"),
             "deepseek" => (AiProvider::DeepSeek, DEEPSEEK_BASE_URL, "deepseek-chat"),
-            "gemini" | "gemini_live" => (AiProvider::Gemini, GEMINI_BASE_URL, "gemini-3.5-flash-lite"),
+            "gemini" | "gemini_live" => (AiProvider::Gemini, GEMINI_BASE_URL, "gemini-4-helium"),
             "openai_compat" => (AiProvider::OpenAiCompat, POLLINATIONS_CHAT_URL, "openai"),
             "atri" => (AiProvider::Atri, ATRI_BASE_URL, "atri"),
             _ => (AiProvider::Pollinations, POLLINATIONS_CHAT_URL, "openai"),
@@ -305,7 +305,7 @@ impl AiClient {
         )?;
         let raw_content = reply
             .get("choices")
-            .and_then(|c| c.as_arr())
+            .and_then(|c| match c { Json::Arr(a) => Some(a.as_slice()), _ => None })
             .and_then(|arr| arr.first())
             .and_then(|first| first.get("message"))
             .and_then(|msg| msg.get_str("content"))
@@ -652,11 +652,11 @@ impl AiClient {
         let parsed = Json::parse(body).map_err(|_| "Gemini TTS invalid JSON")?;
         let b64 = parsed
             .get("candidates")
-            .and_then(|c| c.as_arr())
+            .and_then(|c| match c { Json::Arr(a) => Some(a.as_slice()), _ => None })
             .and_then(|a| a.first())
             .and_then(|c| c.get("content"))
             .and_then(|c| c.get("parts"))
-            .and_then(|p| p.as_arr())
+            .and_then(|p| match p { Json::Arr(a) => Some(a.as_slice()), _ => None })
             .and_then(|a| a.first())
             .and_then(|p| p.get("inlineData"))
             .and_then(|d| d.get_str("data"))
