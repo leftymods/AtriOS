@@ -1,8 +1,10 @@
 use atri_ai_client::{extract_mcp_tools, AiClient};
+use atri_plugin_sdk::ai_engine::ConversationContext;
 use atri_plugin_sdk::{
     bus_channel, run_service_plugin, BusSender, AtriMessage, AtriPlugin, MSG_PERSONA_QUERY,
     MSG_PLUGIN_ERROR, MSG_SPEAK, MSG_STOP,
 };
+use std::sync::Mutex;
 use serde_json::{json, Value};
 use std::os::unix::net::UnixDatagram;
 use std::process::{Command, Stdio};
@@ -214,6 +216,7 @@ struct PersonaPlugin {
     sender: BusSender,
     busy: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
+    context: Arc<Mutex<ConversationContext>>,
 }
 
 impl AtriPlugin for PersonaPlugin {
@@ -256,11 +259,23 @@ impl AtriPlugin for PersonaPlugin {
         let tx = self.sender.clone();
         let busy = Arc::clone(&self.busy);
         let cancelled = Arc::clone(&self.cancelled);
+        let context = Arc::clone(&self.context);
         std::thread::spawn(move || {
             let _busy_guard = BusyGuard(busy);
+            let (prompt_with_ctx, user_turn_id) = {
+                let mut ctx = context.lock().unwrap_or_else(|e| e.into_inner());
+                let hist = ctx.to_prompt_context(8);
+                let tid = ctx.append("user", &utterance);
+                let prompt = if hist.is_empty() {
+                    utterance.clone()
+                } else {
+                    format!("Контекст недавнего диалога (помни предыдущие реплики и действия):\n{hist}\nТекущий запрос пользователя: {utterance}")
+                };
+                (prompt, tid)
+            };
             let result = AiClient::load().and_then(|client| {
                 let cancel = || cancelled.load(Ordering::SeqCst);
-                client.chat_cancellable(&utterance, &cancel)
+                client.chat_cancellable(&prompt_with_ctx, &cancel)
             });
             match result {
                 Ok((raw_answer, emotion)) if !cancelled.load(Ordering::SeqCst) => {
@@ -271,8 +286,21 @@ impl AtriPlugin for PersonaPlugin {
                         "atri-persona: HTTPS response received"
                     );
                     let _ = tx.emit(AtriMessage::plugin_status("atri-persona", true, ""));
-                    for (name, args) in &tools {
-                        execute_mcp_tool(name, args, &tx);
+                    {
+                        let mut ctx = context.lock().unwrap_or_else(|e| e.into_inner());
+                        for (name, args) in &tools {
+                            execute_mcp_tool(name, args, &tx);
+                            let detail = if name == "set_volume" {
+                                args.trim().trim_end_matches('%').parse::<i64>().ok()
+                                    .map(|v| json!({"volumePercent": v.clamp(5, 100)}))
+                            } else {
+                                None
+                            };
+                            ctx.attach_receipt(user_turn_id, name, true, detail.as_ref());
+                        }
+                        if !answer.is_empty() {
+                            ctx.append("assistant", &answer);
+                        }
                     }
                     let spoken = if answer.is_empty() && !tools.is_empty() {
                         "Готово.".to_string()
@@ -357,6 +385,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         sender: tx,
         busy: Arc::new(AtomicBool::new(false)),
         cancelled: Arc::new(AtomicBool::new(false)),
+        context: Arc::new(Mutex::new(ConversationContext::new())),
     };
     run_service_plugin(plugin, rx).await
 }

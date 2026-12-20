@@ -1,3 +1,4 @@
+pub mod ai_engine;
 pub mod hw_policy;
 pub mod net_policy;
 pub mod voice_dsp;
