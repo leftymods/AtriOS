@@ -9,15 +9,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,17 +43,19 @@ data class SmartHomeDeviceItem(
     val origin: String // "speaker_zigbee" | "home_assistant"
 )
 
-data class EdgeAutomationUi(
+data class SmartHomeScenarioUi(
     val id: String,
     val title: String,
-    val description: String,
+    val trigger: String,
+    val action: String,
+    val mode: String, // "offline" | "online"
     val enabled: Boolean
 )
 
 /**
  * Unified Smart Home section combining speaker-paired Telink Zigbee devices (`zb:0x...`)
  * and Home Assistant entities (`ha:...`) with bidirectional sync controls, NCP diagnostics,
- * and offline edge-automation presets.
+ * and fully configurable OFFLINE & ONLINE scenarios.
  */
 @Composable
 fun SmartHomeSection(
@@ -51,17 +64,22 @@ fun SmartHomeSection(
     haConnected: Boolean = false,
     permitJoinActive: Boolean = false,
     devices: List<SmartHomeDeviceItem> = emptyList(),
-    automations: List<EdgeAutomationUi> = listOf(
-        EdgeAutomationUi("night_motion_ring", "Ночная подсветка по движению", "Датчик движения → мягкий свет кольца /dev/fb2 ночью", false),
-        EdgeAutomationUi("door_voice_alert", "Оповещение об открытии двери", "Дверь/окно → голос + пауза музыки", false),
-        EdgeAutomationUi("zigbee_knob_control", "Кнопка / крутилка Zigbee", "Громкость, пауза, «Моя волна» и режим света", false)
+    scenarios: List<SmartHomeScenarioUi> = listOf(
+        SmartHomeScenarioUi("night_motion_ring", "Ночная подсветка по движению", "Датчик движения", "Мягкий свет кольца /dev/fb2", "offline", false),
+        SmartHomeScenarioUi("door_voice_alert", "Оповещение об открытии двери", "Дверь/окно открыты", "Голос + пауза музыки", "offline", false),
+        SmartHomeScenarioUi("zigbee_knob_control", "Кнопка / крутилка Zigbee", "Нажатие / поворот", "Громкость, пауза, «Моя волна»", "offline", false),
+        SmartHomeScenarioUi("ha_evening_scene", "Вечерняя сцена HA", "По времени 21:00", "Включить сцену HA + тихий режим", "online", false)
     ),
     onPermitJoin: () -> Unit = {},
     onSyncNow: () -> Unit = {},
     onCheckNcpFirmware: () -> Unit = {},
-    onToggleAutomation: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onToggleScenario: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onAddScenario: (SmartHomeScenarioUi) -> Unit = {},
+    onDeleteScenario: (id: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var showAddDialog by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -133,26 +151,114 @@ fun SmartHomeSection(
             }
         }
 
-        // 3. Offline Edge Automations
+        // 3. Configurable Offline & Online Scenarios
         AtriSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Локальные сценарии (без интернета)", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                automations.forEach { auto ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Сценарии (офлайн и онлайн)", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    OutlinedButton(onClick = { showAddDialog = true }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Новый")
+                    }
+                }
+                scenarios.forEach { sc ->
+                    val modeLabel = if (sc.mode == "online") "Онлайн" else "Офлайн"
+                    val modeColor = if (sc.mode == "online") Color(0xFF3B82F6) else Color(0xFF4ADE80)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(auto.title, color = Color.White, fontSize = 14.sp)
-                            Text(auto.description, color = Color(0xFF9AA3B2), fontSize = 12.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(sc.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(modeLabel, color = modeColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Text("${sc.trigger} → ${sc.action}", color = Color(0xFF9AA3B2), fontSize = 12.sp)
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Switch(checked = auto.enabled, onCheckedChange = { onToggleAutomation(auto.id, it) })
+                        IconButton(onClick = { onDeleteScenario(sc.id) }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Удалить", tint = Color(0xFF8C96A6))
+                        }
+                        Switch(checked = sc.enabled, onCheckedChange = { onToggleScenario(sc.id, it) })
                     }
                 }
             }
         }
         Spacer(Modifier.height(4.dp))
+    }
+
+    if (showAddDialog) {
+        var title by remember { mutableStateOf("") }
+        var trigger by remember { mutableStateOf("Датчик движения") }
+        var action by remember { mutableStateOf("Мягкий свет кольца /dev/fb2") }
+        var mode by remember { mutableStateOf("offline") }
+
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Новый сценарий") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = mode == "offline",
+                            onClick = { mode = "offline" },
+                            label = { Text("Офлайн (колонка)") }
+                        )
+                        FilterChip(
+                            selected = mode == "online",
+                            onClick = { mode = "online" },
+                            label = { Text("Онлайн (HA / ИИ)") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Название") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = trigger,
+                        onValueChange = { trigger = it },
+                        label = { Text("Условие (триггер)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = action,
+                        onValueChange = { action = it },
+                        label = { Text("Действие") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = title.isNotBlank() && trigger.isNotBlank() && action.isNotBlank(),
+                    onClick = {
+                        onAddScenario(
+                            SmartHomeScenarioUi(
+                                id = "sc_${System.currentTimeMillis()}",
+                                title = title.trim(),
+                                trigger = trigger.trim(),
+                                action = action.trim(),
+                                mode = mode,
+                                enabled = true
+                            )
+                        )
+                        showAddDialog = false
+                    }
+                ) { Text("Создать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) { Text("Отмена") }
+            }
+        )
     }
 }
