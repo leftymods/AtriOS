@@ -278,7 +278,7 @@ impl AiClient {
         let payload = obj(vec![
             ("model", Json::Str(self.model.clone())),
             ("messages", messages),
-            ("max_tokens", Json::Num(140.0)),
+            ("max_tokens", Json::Num(512.0)),
             ("temperature", Json::Num(0.7)),
         ]);
         let auth = self.auth_header();
