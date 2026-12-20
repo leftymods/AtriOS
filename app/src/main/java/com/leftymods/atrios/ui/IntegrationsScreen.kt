@@ -495,49 +495,103 @@ fun IntegrationsScreen(
             }
         }
 
-        // 3. Upcoming Music Integration: Spotify
+        // 3. Spotify Connect (OpenStation-style receiver + Web API Client ID)
+        var showSpotifyDialog by remember { mutableStateOf(false) }
+        var spotifyEnabled by remember { mutableStateOf(false) }
+        var spotifyClientId by remember { mutableStateOf("") }
         AtriSurfaceCard(
             shape = RoundedCornerShape(TypeUI.RadiusCard),
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = palette.cardBg,
             contentPadding = PaddingValues(16.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                AtriIconBadge(
-                    icon = Icons.Rounded.LibraryMusic,
-                    tint = Color(0xFF1DB954),
-                    size = 40.dp,
-                    iconSize = 20.dp
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Spotify",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Поддержка Spotify Connect и стриминга скоро появится",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(TypeUI.RadiusPill),
-                    color = Color(0xFF1DB954).copy(alpha = 0.16f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Скоро",
-                        color = Color(0xFF1DB954),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    AtriIconBadge(
+                        icon = Icons.Rounded.LibraryMusic,
+                        tint = Color(0xFF1DB954),
+                        containerColor = Color(0xFF1DB954).copy(alpha = 0.16f),
+                        size = 40.dp,
+                        iconSize = 20.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Spotify Connect",
+                            color = TypeUI.TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (spotifyEnabled) {
+                                "Включён · приёмник librespot (AtriStation)"
+                            } else {
+                                "Spotify Connect (librespot) + Web API PKCE"
+                            },
+                            color = if (spotifyEnabled) Color(0xFF1DB954) else TypeUI.TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                    AtriPillButton(
+                        text = if (spotifyEnabled) "Настроить" else "Подключить",
+                        accentColor = Color(0xFF1DB954),
+                        onClick = { showSpotifyDialog = true }
                     )
                 }
             }
+        }
+        if (showSpotifyDialog) {
+            AlertDialog(
+                onDismissRequest = { showSpotifyDialog = false },
+                containerColor = Color(0xFF1A1B20),
+                title = {
+                    Text(
+                        text = "Spotify Connect",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 18.sp
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Как в OpenStation: приёмник librespot + Spotify Web API (PKCE). " +
+                                "Для входа с телефона укажите свой Spotify Client ID.",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 13.sp
+                        )
+                        OutlinedTextField(
+                            value = spotifyClientId,
+                            onValueChange = { spotifyClientId = it.trim() },
+                            label = { Text("Spotify Client ID (опционально)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Включить Spotify Connect", color = Color.White, fontSize = 14.sp)
+                            AtriSwitch(
+                                checked = spotifyEnabled,
+                                onCheckedChange = { spotifyEnabled = it },
+                                accentColor = Color(0xFF1DB954)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showSpotifyDialog = false }) {
+                        Text("Готово", color = Color(0xFF1DB954))
+                    }
+                }
+            )
         }
 
         // SoundCloud
