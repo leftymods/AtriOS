@@ -1044,6 +1044,12 @@ fn spawn_audio_loop(
                     }
                 }
 
+                if !tts_now && active_until.is_none() && thinking_until.is_none() {
+                    if let Some(orig) = ducked_volume.take() {
+                        set_speaker_volume_async(orig);
+                        info!(orig, "restored music volume after TTS/turn finished");
+                    }
+                }
                 if std::path::Path::new("/var/run/atrios/assistant_button").exists() {
                     let _ = std::fs::remove_file("/var/run/atrios/assistant_button");
                     let is_assistant_active = tts_now
@@ -1051,6 +1057,10 @@ fn spawn_audio_loop(
                         || thinking_until.is_some();
                     if is_assistant_active {
                         info!("atri-listener: hardware button -> cancel/stop assistant");
+                        if let Some(orig) = ducked_volume.take() {
+                            set_speaker_volume_async(orig);
+                            info!(orig, "restored music volume on button cancel");
+                        }
                         active_until = None;
                         thinking_until = None;
                         speaking = false;
@@ -1081,6 +1091,9 @@ fn spawn_audio_loop(
                         trigger_light(&["screen", "clock"]);
                     } else {
                         info!("atri-listener: hardware button -> summon assistant");
+                        if ducked_volume.is_none() {
+                            ducked_volume = duck_music_volume();
+                        }
                         speaking = false;
                         speech_hits = 0;
                         silence_frames = 0;
@@ -1254,7 +1267,7 @@ fn spawn_audio_loop(
                             let mut allowed = wake_vosk_allows_atri(&vosk_text);
                             // During music playback, never wake on empty/unrecognized Vosk output (pure song leakage).
                             // In quiet room (use_bnr=false), whisper empty output remains allowed!
-                            if allowed && use_bnr && vosk_text.is_empty() && sustained_rms < (noise_rms * 5.0).max(1200.0) {
+                            if allowed && use_bnr && vosk_text.is_empty() {
                                 allowed = false;
                             }
                             info!(%vosk_text, allowed, use_bnr, "Stage-3 Vosk open-vocab wake verification");
