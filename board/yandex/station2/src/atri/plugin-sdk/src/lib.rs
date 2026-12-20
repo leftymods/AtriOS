@@ -1,3 +1,4 @@
+pub mod smart_home;
 pub mod zigbee;
 pub mod system_utils;
 pub mod music_services;

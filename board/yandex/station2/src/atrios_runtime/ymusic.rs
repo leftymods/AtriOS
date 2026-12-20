@@ -505,6 +505,7 @@ impl YMusicStatus {
             ("can_prev", Json::Bool(self.can_prev)),
             ("can_next", Json::Bool(self.can_next)),
             ("ynison_enabled", Json::Bool(crate::ynison::is_ynison_enabled())),
+            ("provider", Json::Str(if self.mode == "radio" { "radio".into() } else { "yandex".into() })),
             (
                 "queue_ids",
                 Json::Arr(

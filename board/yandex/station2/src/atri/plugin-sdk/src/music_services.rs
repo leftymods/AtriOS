@@ -236,3 +236,127 @@ mod tests {
         assert!(u.contains("&client_id=cid&limit=10"));
     }
 }
+
+
+/// Unified playback snapshot schema shared by Yandex Music, Spotify Connect,
+/// SoundCloud, and Internet Radio so the Android player stays in sync across providers.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnifiedPlaybackState {
+    pub provider: String, // "yandex" | "spotify" | "soundcloud" | "radio"
+    pub state: String,    // "idle" | "loading" | "playing" | "paused"
+    pub track_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub cover_url: String,
+    pub duration_ms: u64,
+    pub position_ms: u64,
+    pub liked: bool,
+    pub repeat: bool,
+    pub can_prev: bool,
+    pub can_next: bool,
+    pub updated_ms: u64,
+}
+
+impl UnifiedPlaybackState {
+    pub fn normalized_provider(provider: &str) -> &'static str {
+        match provider.trim().to_ascii_lowercase().as_str() {
+            "spotify" | "librespot" => "spotify",
+            "soundcloud" | "sc" => "soundcloud",
+            "radio" | "internet_radio" => "radio",
+            _ => "yandex",
+        }
+    }
+
+    pub fn from_external(
+        provider: &str,
+        playing: bool,
+        track_id: impl Into<String>,
+        title: impl Into<String>,
+        artist: impl Into<String>,
+        cover_url: impl Into<String>,
+        position_ms: u64,
+        duration_ms: u64,
+        updated_ms: u64,
+    ) -> Self {
+        let p = Self::normalized_provider(provider);
+        Self {
+            provider: p.to_string(),
+            state: if playing { "playing" } else { "paused" }.to_string(),
+            track_id: track_id.into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: String::new(),
+            cover_url: cover_url.into(),
+            duration_ms,
+            position_ms: position_ms.min(if duration_ms > 0 { duration_ms } else { position_ms }),
+            liked: false,
+            repeat: false,
+            can_prev: p != "radio",
+            can_next: p != "radio",
+            updated_ms,
+        }
+    }
+
+    pub fn to_status_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "provider": self.provider,
+            "source": self.provider,
+            "state": self.state,
+            "mode": self.provider,
+            "track_id": self.track_id,
+            "title": self.title,
+            "artist": self.artist,
+            "album": self.album,
+            "cover_url": self.cover_url,
+            "duration_ms": self.duration_ms,
+            "position_ms": self.position_ms,
+            "liked": self.liked,
+            "repeat": self.repeat,
+            "can_prev": self.can_prev,
+            "can_next": self.can_next,
+            "updated_ms": self.updated_ms,
+        })
+    }
+}
+
+#[cfg(test)]
+mod unified_player_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_spotify_and_soundcloud_into_player_status() {
+        let sp = UnifiedPlaybackState::from_external(
+            "librespot",
+            true,
+            "sp:123",
+            "Track A",
+            "Artist A",
+            "https://i.scdn.co/a.jpg",
+            45_000,
+            180_000,
+            1_700_000_000_000,
+        );
+        assert_eq!(sp.provider, "spotify");
+        assert_eq!(sp.state, "playing");
+        assert!(sp.can_next && sp.can_prev);
+        let js = sp.to_status_json();
+        assert_eq!(js["provider"], "spotify");
+        assert_eq!(js["position_ms"], 45_000);
+
+        let sc = UnifiedPlaybackState::from_external(
+            "sc",
+            false,
+            "999",
+            "SC Mix",
+            "DJ",
+            "",
+            999_999,
+            120_000,
+            1_700_000_000_001,
+        );
+        assert_eq!(sc.provider, "soundcloud");
+        assert_eq!(sc.state, "paused");
+        assert_eq!(sc.position_ms, 120_000);
+    }
+}
