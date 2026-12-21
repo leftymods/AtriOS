@@ -1,4 +1,4 @@
-//! Voice DSP algorithms ported from Olegu621/OPENSTATION (pure Rust, zero extra dependencies):
+//! Voice DSP algorithms ported from AtriOS (pure Rust, zero extra dependencies):
 //! - `QuietSpeech`: non-neural whisper detector (pitch autocorrelation + zero-crossings + HF energy)
 //! - `SpeakerClassifier`: local YIN F0 male/female/child classifier with hysteresis
 //! - `BargeOnsetWindow`: bounded chronological onset buffer for barge-in speech
@@ -556,7 +556,7 @@ impl SpeakerClassifier {
         }
 
         // YIN cumulative mean normalized difference (CMND) with first-dip walk
-        // and parabolic interpolation for exact OpenStation parity.
+        // and parabolic interpolation for exact AtriOS parity.
         let mut d = [0.0f32; Self::TAU_MAX + 1];
         d[0] = 1.0;
         let mut running = 0.0f32;

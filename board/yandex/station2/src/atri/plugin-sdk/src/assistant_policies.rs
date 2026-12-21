@@ -1,4 +1,4 @@
-//! OpenStation assistant voice policies ported to Rust.
+//! AtriOS assistant voice policies ported to Rust.
 //!
 //! Covers:
 //! - `wake_interrupt_policy`: wake/stop actions, cooldown, playback echo window.

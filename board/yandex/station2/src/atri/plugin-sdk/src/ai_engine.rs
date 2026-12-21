@@ -1,4 +1,4 @@
-//! Provider-agnostic AI dialogue engine ported from Olegu621/OPENSTATION
+//! Provider-agnostic AI dialogue engine ported from AtriOS
 //! (OpenAI-compatible / DeepSeek / GLM / Qwen / OpenRouter / Ollama — NO Gemini dependency):
 //! - `AiErrorKind` & HTTP status classification
 //! - `LiveEventKind` & `ToolCall` provider-neutral event types

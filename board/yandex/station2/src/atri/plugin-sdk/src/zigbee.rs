@@ -1,4 +1,4 @@
-//! Complete Zigbee stack primitives ported from Olegu621/OPENSTATION
+//! Complete Zigbee stack primitives ported from AtriOS
 //! (`zigbee_color.hpp`, `zigbee_probe_policy.hpp`, `zigbee_protocol.hpp`, `zigbee_mqtt.hpp`):
 //! - HDLC framing with CRC-16/X25 FCS + Spinel `CMD_PROP_VALUE_GET` / `PROP_NCP_VERSION`
 //! - CIE xy <-> sRGB D65 color conversions (ZCL CurrentX / CurrentY scaled by 2^16)

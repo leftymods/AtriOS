@@ -1,18 +1,12 @@
-pub mod visual_policy;
+pub mod speaker_ctrl;
 pub mod gemini_live;
 pub mod telink_hci;
 pub mod assistant_policies;
-pub mod system_media_policies;
 pub mod smart_home;
 pub mod zigbee;
-pub mod system_utils;
 pub mod music_services;
 pub mod ai_engine;
-pub mod hw_policy;
-pub mod net_policy;
 pub mod voice_dsp;
-pub mod openstation_extra;
-
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};

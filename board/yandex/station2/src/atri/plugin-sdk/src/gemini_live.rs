@@ -1,4 +1,4 @@
-//! OpenStation Gemini Live API WebSocket event parser ported to Rust
+//! AtriOS Gemini Live API WebSocket event parser ported to Rust
 //! (from `assistant/gemini_live_parser.hpp` / `.cpp`), plus `classify_gemini_close`
 //! and compact IANA timezone offset lookup for offline schedules/clocks.
 
@@ -430,7 +430,7 @@ impl GeminiLiveConfig {
 }
 
 // ---------------------------------------------------------------------------
-// Full OpenStation Gemini Live Protocol Helpers (Tools, Grounding, Audio, Retry)
+// Full AtriOS Gemini Live Protocol Helpers (Tools, Grounding, Audio, Retry)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,7 +440,7 @@ pub enum GeminiRetryAction {
     DisableGoogleSearchAndRetry,
 }
 
-/// Mirrors OpenStation's retry policy for Gemini Live close codes and error kinds.
+/// Mirrors AtriOS's retry policy for Gemini Live close codes and error kinds.
 pub fn next_gemini_retry_action(close_kind: GeminiCloseKind, google_search_enabled: bool) -> GeminiRetryAction {
     match close_kind {
         GeminiCloseKind::GeoBlocked => GeminiRetryAction::TryAlternateRoute,

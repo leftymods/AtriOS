@@ -1,4 +1,4 @@
-//! OpenStation Smart Home / Home Assistant integration helpers ported to Rust.
+//! AtriOS Smart Home / Home Assistant integration helpers ported to Rust.
 //!
 //! Covers:
 //! - Home Assistant domain/entity validation, Cyrillic-aware case-insensitive search,
@@ -87,7 +87,7 @@ pub fn ha_charset_ok(s: &str, allow_dot_digits: bool) -> bool {
     })
 }
 
-/// Lowercases ASCII and Cyrillic (`А-Я` -> `а-я`, `Ё` -> `ё`) matching OpenStation's `ha_utf8_lower`.
+/// Lowercases ASCII and Cyrillic (`А-Я` -> `а-я`, `Ё` -> `ё`) matching AtriOS's `ha_utf8_lower`.
 pub fn ha_utf8_lower(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {

@@ -1,4 +1,4 @@
-//! Music services & authentication ported from Olegu621/OPENSTATION:
+//! Music services & authentication ported from AtriOS:
 //! - `YandexDeviceAuth`: QR / Device Code OAuth flow (`https://ya.ru/device`)
 //!   (much better UX than copy-pasting raw OAuth tokens)
 //! - `InternetRadio`: 24 live-verified Russian & world stations + Russian fuzzy matching
@@ -115,7 +115,7 @@ fn url_encode(s: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Internet Radio preset catalog (24 verified stations from OpenStation)
+// 2. Internet Radio preset catalog (24 verified stations from AtriOS)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
