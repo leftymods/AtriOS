@@ -103,8 +103,6 @@ pub struct SpeakerMatch {
     pub id: String,
     pub name: String,
     pub score: f32,
-    #[allow(dead_code)]
-    pub is_new: bool,
     pub neural: bool,
 }
 
@@ -251,14 +249,14 @@ impl VoiceprintStore {
 
     pub fn identify_or_enroll_pcm(&mut self, pcm_bytes: &[u8], persist: bool) -> Option<SpeakerMatch> {
         let (emb, neural) = self.extract(pcm_bytes)?;
-        let res = self.identify_or_enroll_vec(&emb, neural);
-        if persist {
+        let (res, dirty) = self.identify_or_enroll_vec(&emb, neural);
+        if persist && dirty {
             self.save();
         }
         Some(res)
     }
 
-    pub fn identify_or_enroll_vec(&mut self, emb: &[f32], neural: bool) -> SpeakerMatch {
+    pub fn identify_or_enroll_vec(&mut self, emb: &[f32], neural: bool) -> (SpeakerMatch, bool) {
         let (match_thr, update_thr) = if neural { (0.58, 0.70) } else { (0.80, 0.88) };
         let mut best_idx: Option<usize> = None;
         let mut best_score = -1.0f32;
@@ -280,15 +278,15 @@ impl VoiceprintStore {
                     l2_normalize(&mut sp.embedding);
                 }
                 sp.samples = sp.samples.saturating_add(1);
+                let dirty = best_score >= update_thr && (sp.samples <= 3 || sp.samples % 5 == 0);
                 let m = SpeakerMatch {
                     id: sp.id.clone(),
                     name: sp.name.clone(),
                     score: best_score,
-                    is_new: false,
                     neural,
                 };
                 self.last_speaker_id = m.id.clone();
-                return m;
+                return (m, dirty);
             }
         }
         let next_num = self.next_speaker_num();
@@ -301,13 +299,15 @@ impl VoiceprintStore {
             samples: 1,
         });
         self.last_speaker_id = id.clone();
-        SpeakerMatch {
-            id,
-            name,
-            score: 1.0,
-            is_new: true,
-            neural,
-        }
+        (
+            SpeakerMatch {
+                id,
+                name,
+                score: 1.0,
+                neural,
+            },
+            true,
+        )
     }
 
     pub fn enroll_named_pcm(&mut self, pcm_bytes: &[u8], name: &str, persist: bool) -> Option<SpeakerMatch> {
@@ -332,7 +332,6 @@ impl VoiceprintStore {
                 id: sp.id.clone(),
                 name: sp.name.clone(),
                 score: 1.0,
-                is_new: false,
                 neural,
             };
             self.last_speaker_id = m.id.clone();
@@ -357,7 +356,6 @@ impl VoiceprintStore {
                     id,
                     name: name.to_string(),
                     score: 1.0,
-                    is_new: true,
                     neural,
                 };
             }
@@ -375,7 +373,6 @@ impl VoiceprintStore {
             id,
             name: name.to_string(),
             score: 1.0,
-            is_new: true,
             neural,
         }
     }

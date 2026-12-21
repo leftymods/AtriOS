@@ -943,6 +943,7 @@ fn spawn_audio_loop(
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         let mut voiceprints = VoiceprintStore::load();
+        let mut pending_name_enroll_until: Option<Instant> = None;
         let mut vosk = if startup_diagnostic_only {
             info!("wake diagnostic mode: Vosk STT is not loaded");
             None
@@ -1888,15 +1889,53 @@ fn spawn_audio_loop(
                     trigger_light(&["screen", "eyes", "thinking"]);
                     // Multi-speaker acoustic voiceprint ID (up to 5-8 sequential voices).
                     let sp_match = voiceprints.identify_or_enroll_pcm(&utt, true);
-                    let (speaker_id, speaker_name, speaker_score) = sp_match
+                    let (speaker_id, speaker_name, speaker_score, speaker_neural) = sp_match
                         .as_ref()
-                        .map(|m| (m.id.clone(), m.name.clone(), m.score))
-                        .unwrap_or_else(|| ("speaker_1".into(), "Собеседник 1".into(), 0.0));
+                        .map(|m| (m.id.clone(), m.name.clone(), m.score, m.neural))
+                        .unwrap_or_else(|| ("speaker_1".into(), "Собеседник 1".into(), 0.0, false));
                     let low_ut = active_text.to_lowercase().replace('ё', "е");
-                    let enroll_name = low_ut
+                    let low_trim = low_ut.trim().trim_matches(|c: char| !c.is_alphanumeric() && c != ' ');
+
+                    // Finish interactive "Кто я?" -> "Как тебя зовут?" enrollment flow
+                    if let Some(deadline) = pending_name_enroll_until.take() {
+                        if Instant::now() <= deadline {
+                            if matches!(low_trim, "стоп" | "отмена" | "не надо" | "нет" | "не хочу" | "потом") {
+                                let _ = sender.emit(AtriMessage::speak("Хорошо, не запоминаю.", "ru-ru", is_whisper));
+                                utt.clear();
+                                continue;
+                            }
+                            let raw_name = low_trim
+                                .strip_prefix("меня зовут ")
+                                .or_else(|| low_trim.strip_prefix("зови меня "))
+                                .or_else(|| low_trim.strip_prefix("мое имя "))
+                                .or_else(|| low_trim.strip_prefix("я "))
+                                .unwrap_or(low_trim)
+                                .trim();
+                            let words_ok = raw_name.split_whitespace().count() <= 2;
+                            if !raw_name.is_empty() && raw_name.len() <= 32 && words_ok {
+                                let cap: String = {
+                                    let mut ch = raw_name.chars();
+                                    match ch.next() {
+                                        Some(f) => f.to_uppercase().collect::<String>() + ch.as_str(),
+                                        None => String::new(),
+                                    }
+                                };
+                                let reply = if let Some(m) = voiceprints.enroll_named_pcm(&utt, &cap, true) {
+                                    format!("Приятно познакомиться, {}! Я запомнила твой голос.", m.name)
+                                } else {
+                                    format!("Хорошо, запомнила, тебя зовут {cap}!")
+                                };
+                                let _ = sender.emit(AtriMessage::speak(reply, "ru-ru", is_whisper));
+                                utt.clear();
+                                continue;
+                            }
+                        }
+                    }
+
+                    let enroll_name = low_trim
                         .strip_prefix("запомни мой голос как ")
-                        .or_else(|| low_ut.strip_prefix("запиши мой голос как "))
-                        .or_else(|| low_ut.strip_prefix("меня зовут "))
+                        .or_else(|| low_trim.strip_prefix("запиши мой голос как "))
+                        .or_else(|| low_trim.strip_prefix("меня зовут "))
                         .map(|s| s.trim().trim_matches(|c: char| !c.is_alphabetic() && c != ' '));
                     if let Some(name) = enroll_name {
                         if !name.is_empty() && name.len() <= 32 {
@@ -1917,23 +1956,25 @@ fn spawn_audio_loop(
                             continue;
                         }
                     }
-                    if matches!(low_ut.as_str(), "кто я" | "кто говорит" | "как меня зовут" | "узнай мой голос") {
+                    if matches!(low_trim, "кто я" | "кто говорит" | "как меня зовут" | "узнай мой голос" | "ты меня знаешь") {
                         let reply = if speaker_name.starts_with("Собеседник") {
-                            format!("Пока я знаю тебя как {speaker_name}. Скажи: запомни мой голос как и своё имя.")
+                            pending_name_enroll_until = Some(Instant::now() + Duration::from_secs(18));
+                            active_until = Some(Instant::now() + Duration::from_secs(18));
+                            "Я пока тебя не знаю, но я могу тебя запомнить. Как тебя зовут?".to_string()
                         } else {
-                            format!("По голосу ты {speaker_name}.")
+                            format!("По голосу ты {speaker_name}!")
                         };
                         let _ = sender.emit(AtriMessage::speak(reply, "ru-ru", is_whisper));
                         utt.clear();
                         continue;
                     }
-                    if matches!(low_ut.as_str(), "забудь мой голос" | "удали мой голос") {
+                    if matches!(low_trim, "забудь мой голос" | "удали мой голос") {
                         let _ = voiceprints.forget_speaker(&speaker_id, true);
                         let _ = sender.emit(AtriMessage::speak("Хорошо, я удалила твой голосовой профиль.", "ru-ru", is_whisper));
                         utt.clear();
                         continue;
                     }
-                    info!(text = %active_text, stt_ms, is_whisper, %speaker_id, %speaker_name, speaker_score, "atri-listener: emitting active utterance");
+                    info!(text = %active_text, stt_ms, is_whisper, %speaker_id, %speaker_name, speaker_score, speaker_neural, "atri-listener: emitting active utterance");
                     let _ = sender.emit(AtriMessage::new(
                         MSG_UTTERANCE,
                         json!({

@@ -233,7 +233,7 @@ static int run_embed(OrtSession *sess, OrtMemoryInfo *mem, const FbankCtx *ctx,
         OrtTensorTypeAndShapeInfo *info = NULL;
         size_t elem_cnt = 0;
         if (ort_check(g_ort->GetTensorTypeAndShape(t_out, &info), "GetShape") == 0) {
-            g_ort->GetTensorShapeElementCount(info, &elem_cnt);
+            if (ort_check(g_ort->GetTensorShapeElementCount(info, &elem_cnt), "GetElemCount")) elem_cnt = 0;
             g_ort->ReleaseTensorTypeAndShapeInfo(info);
         }
         float *ptr = NULL;
@@ -290,9 +290,9 @@ int main(int argc, char **argv) {
 
     if (ort_check(g_ort->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "atri_speaker", &env), "CreateEnv")) return 1;
     if (ort_check(g_ort->CreateSessionOptions(&opts), "CreateSessionOptions")) return 1;
-    g_ort->SetIntraOpNumThreads(opts, 2);
-    g_ort->SetInterOpNumThreads(opts, 1);
-    g_ort->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL);
+    if (ort_check(g_ort->SetIntraOpNumThreads(opts, 2), "IntraOp")) return 1;
+    if (ort_check(g_ort->SetInterOpNumThreads(opts, 1), "InterOp")) return 1;
+    if (ort_check(g_ort->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL), "GraphOpt")) return 1;
     if (ort_check(g_ort->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &mem), "CpuMem")) return 1;
     if (ort_check(g_ort->CreateSession(env, model_path, opts, &sess), "Load CAM++")) return 1;
 
