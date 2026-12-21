@@ -36,6 +36,59 @@ import java.util.Locale
 
 private data class WavePreset(val label: String, val mode: String, val query: String?)
 
+private data class WaveBadgeStyle(
+    val title: String,
+    val subtitle: String,
+    val color: Color,
+    val canClearSeed: Boolean
+)
+
+private fun resolveWaveBadgeStyle(
+    mode: String,
+    station: String,
+    waveLabel: String,
+    waveSeedTitle: String,
+    fallbackAccent: Color
+): WaveBadgeStyle? {
+    val st = station.lowercase()
+    val ml = mode.lowercase()
+    val isWave = ml == "wave" || ml == "station" || st.isNotBlank() || waveLabel.isNotBlank() || waveSeedTitle.isNotBlank()
+    if (!isWave) return null
+    val hasSeed = waveSeedTitle.isNotBlank() || (st.isNotBlank() && st != "user:onyourwave")
+    val (label, color) = when {
+        waveSeedTitle.isNotBlank() || st.startsWith("track:") ->
+            "по треку «${waveSeedTitle.ifBlank { st.removePrefix("track:") }}»" to Color(0xFFC084FC)
+        st.contains("calm") || st.contains("chill") || st.contains("sleep") || waveLabel.contains("спокой", true) ->
+            waveLabel.ifBlank { "Спокойно" } to Color(0xFF2DD4BF)
+        st.contains("energetic") || st.contains("run") || st.contains("workout") || st.contains("party") || waveLabel.contains("ритмич", true) || waveLabel.contains("бодр", true) ->
+            waveLabel.ifBlank { "Ритмично и бодро" } to Color(0xFFFB923C)
+        st.contains("sad") || waveLabel.contains("груст", true) ->
+            waveLabel.ifBlank { "Грустно" } to Color(0xFF818CF8)
+        st.contains("happy") || waveLabel.contains("весел", true) ->
+            waveLabel.ifBlank { "Весело" } to Color(0xFFFBBF24)
+        st.contains("romantic") || st.contains("love") || waveLabel.contains("романт", true) ->
+            waveLabel.ifBlank { "Романтично" } to Color(0xFFF472B6)
+        st.contains("driving") ->
+            waveLabel.ifBlank { "В дорогу" } to Color(0xFF38BDF8)
+        st.contains("work") ->
+            waveLabel.ifBlank { "Для работы" } to Color(0xFF60A5FA)
+        st.startsWith("genre:") ->
+            waveLabel.ifBlank { st.removePrefix("genre:").replaceFirstChar { it.uppercase() } } to Color(0xFFA78BFA)
+        ml == "likes" ->
+            "Мне нравится" to Color(0xFF34D399)
+        else ->
+            waveLabel.ifBlank { "Под ваш вкус" } to fallbackAccent
+    }
+    val sub = if (hasSeed) "Нажмите × чтобы сбросить настройку волны" else "Яндекс Музыка · персональный поток"
+    return WaveBadgeStyle(
+        title = "Моя волна · $label",
+        subtitle = sub,
+        color = color,
+        canClearSeed = hasSeed
+    )
+}
+
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AtriHomeScreen(
@@ -144,6 +197,77 @@ fun AtriHomeScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+
+
+            // Mood-colored "Моя волна" banner under Atri Station header with × clear/sync button
+            val waveBadge = resolveWaveBadgeStyle(
+                mode = ym.mode,
+                station = ym.station,
+                waveLabel = ym.waveLabel,
+                waveSeedTitle = ym.waveSeedTitle,
+                fallbackAccent = palette.accent
+            )
+            if (waveBadge != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = waveBadge.color.copy(alpha = 0.20f),
+                    border = BorderStroke(1.dp, waveBadge.color.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = if (embeddedInSpeakerView) 12.dp else 72.dp, start = 16.dp, end = 16.dp)
+                        .clickable {
+                            if (ym.loggedIn) showWaveSheet = true else onOpenIntegrations()
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = if (waveBadge.canClearSeed) 6.dp else 12.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(waveBadge.color)
+                        )
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                            Text(
+                                text = waveBadge.title,
+                                color = onSurface,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = waveBadge.subtitle,
+                                color = onSurfaceVariant,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (waveBadge.canClearSeed) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(waveBadge.color.copy(alpha = 0.25f))
+                                    .clickable { onPlayWavePreset("wave", null) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Сбросить волну по треку",
+                                    tint = onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
