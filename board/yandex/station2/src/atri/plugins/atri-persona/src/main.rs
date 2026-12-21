@@ -300,6 +300,18 @@ impl AtriPlugin for PersonaPlugin {
         let cancelled = Arc::clone(&self.cancelled);
         let context = Arc::clone(&self.context);
         let _ = std::fs::write("/var/run/atrios/screen_mode", "thinking\n");
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", "light ring"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", "light screen"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
         spawn_reaped("/usr/lib/atrios/light", &["ring", "violet_thinking"]);
         spawn_reaped("/usr/lib/atrios/light", &["screen", "eyes", "thinking"]);
         std::thread::spawn(move || {

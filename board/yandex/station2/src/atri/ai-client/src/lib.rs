@@ -910,33 +910,46 @@ impl AiClient {
                 tts_candidates.push(m);
             }
         }
+        static GEMINI_TTS_SKIP_UNTIL_MS: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let skip_gemini = now_ms < GEMINI_TTS_SKIP_UNTIL_MS.load(std::sync::atomic::Ordering::Relaxed);
+
         let mut bytes: Option<Vec<u8>> = None;
-        let mut last_err = String::from("Gemini TTS failed");
-        for tts_model in tts_candidates {
-            if cancel() {
-                return Err("request cancelled".into());
-            }
-            let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models/{tts_model}:generateContent"
-            );
-            match https::request_bytes(
-                &url,
-                Some(payload.as_bytes()),
-                &headers,
-                self.ca_file.as_deref(),
-                8,
-                MAX_AUDIO_BYTES,
-                Some(cancel),
-            ) {
-                Ok(b) => {
-                    bytes = Some(b);
-                    break;
+        let mut last_err = String::from("Gemini TTS cooldown active");
+        if !skip_gemini {
+            for tts_model in tts_candidates {
+                if cancel() {
+                    return Err("request cancelled".into());
                 }
-                Err(e) => {
-                    last_err = e;
-                    // On timeout/network errors, skip retrying other Gemini TTS endpoints and
-                    // fall straight through to instant Google Translate TTS so Atri never hangs.
-                    if !last_err.contains("429") && !last_err.contains("404") {
+                let url = format!(
+                    "https://generativelanguage.googleapis.com/v1beta/models/{tts_model}:generateContent"
+                );
+                match https::request_bytes(
+                    &url,
+                    Some(payload.as_bytes()),
+                    &headers,
+                    self.ca_file.as_deref(),
+                    3,
+                    MAX_AUDIO_BYTES,
+                    Some(cancel),
+                ) {
+                    Ok(b) => {
+                        GEMINI_TTS_SKIP_UNTIL_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+                        bytes = Some(b);
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = e;
+                        // Hard 3s ceiling: immediately trip 3-min circuit breaker and switch to
+                        // fast conversational fallback TTS instead of looping/hanging.
+                        GEMINI_TTS_SKIP_UNTIL_MS.store(
+                            now_ms.saturating_add(180_000),
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
                         break;
                     }
                 }
@@ -945,8 +958,6 @@ impl AiClient {
         let bytes = match bytes {
             Some(b) => b,
             None => {
-                // Always fall back cleanly to free Google Translate Russian MP3 TTS on ANY
-                // Gemini TTS error (429, timeout, 5xx, network) so Atri never goes mute or hangs.
                 if let Ok(mp3) = fetch_google_translate_tts_ru(text, self.ca_file.as_deref(), cancel) {
                     return Ok(mp3);
                 }
