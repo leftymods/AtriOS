@@ -72,7 +72,7 @@ fun EqualizerPanel(
             .navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 12.dp)
             .padding(bottom = 26.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -225,7 +225,7 @@ fun EqualizerPanel(
 
         // OpenStation Independent Amp Trims + Quiet Low End (night bass)
         HorizontalDivider(color = TypeUI.TextSecondary.copy(alpha = 0.14f))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

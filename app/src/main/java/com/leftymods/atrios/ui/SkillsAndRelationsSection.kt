@@ -1,25 +1,25 @@
 package com.leftymods.atrios.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.leftymods.atrios.ui.theme.AppPalette
+import com.leftymods.atrios.ui.theme.TypeUI
 
 data class AtriSkill(
     val id: String,
@@ -38,6 +38,7 @@ data class SpeakerRelation(
 
 @Composable
 fun SkillsAndRelationsSection(
+    palette: AppPalette,
     modifier: Modifier = Modifier
 ) {
     var skillsExpanded by remember { mutableStateOf(false) }
@@ -62,152 +63,147 @@ fun SkillsAndRelationsSection(
         )
     }
 
-    // 1. Skills submenu card
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF1A1D24))
-            .padding(16.dp)
-    ) {
-        Row(
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 1. Skills submenu card (unified AtriSurfaceCard style, collapsed by default)
+        AtriSurfaceCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { skillsExpanded = !skillsExpanded },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFF7A5AF8), modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("Скиллы Атри", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Icon(
-                if (skillsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = null,
-                tint = Color(0xFF9AA0AC)
-            )
-        }
-        AnimatedVisibility(visible = skillsExpanded) {
-            Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Навыки (сказки, истории с персонажами, свои сценарии) активируются по ключевым словам.",
-                    color = Color(0xFF9AA0AC),
-                    fontSize = 12.sp
-                )
-                skills.forEachIndexed { idx, sk ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF232732))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(sk.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(sk.keywords, color = Color(0xFF9AA0AC), fontSize = 11.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AtriIconBadge(
+                        icon = Icons.Rounded.AutoAwesome,
+                        tint = palette.accent,
+                        containerColor = palette.accent.copy(alpha = 0.14f),
+                        size = 36.dp,
+                        iconSize = 18.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Скиллы Атри", color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${skills.count { it.enabled }} из ${skills.size} активны", color = TypeUI.TextSecondary, fontSize = 12.sp)
+                    }
+                    Icon(
+                        imageVector = if (skillsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = TypeUI.TextSecondary
+                    )
+                }
+
+                AnimatedVisibility(visible = skillsExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        HorizontalDivider(color = TypeUI.Hairline)
+                        skills.forEachIndexed { idx, sk ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(sk.title, color = TypeUI.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text(sk.keywords, color = TypeUI.TextSecondary, fontSize = 11.sp)
+                                }
+                                Switch(
+                                    checked = sk.enabled,
+                                    onCheckedChange = { checked -> skills[idx] = sk.copy(enabled = checked) }
+                                )
+                            }
                         }
-                        Switch(
-                            checked = sk.enabled,
-                            onCheckedChange = { checked -> skills[idx] = sk.copy(enabled = checked) }
-                        )
+                        OutlinedButton(
+                            onClick = { showAddSkill = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(TypeUI.RadiusPill)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Добавить скилл", fontSize = 13.sp)
+                        }
                     }
                 }
-                OutlinedButton(
-                    onClick = { showAddSkill = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Добавить скилл", fontSize = 13.sp)
-                }
             }
         }
-    }
 
-    Spacer(Modifier.height(12.dp))
-
-    // 2. Voice emotions, whisper reply, and speaker relationship database card
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF1A1D24))
-            .padding(16.dp)
-    ) {
-        Row(
+        // 2. Voice emotions, whisper reply, and speaker relationships (unified style, collapsed by default)
+        AtriSurfaceCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { voiceRelExpanded = !voiceRelExpanded },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            containerColor = palette.cardBg,
+            contentPadding = PaddingValues(14.dp)
         ) {
-            Text("Эмоции, шёпот и отношения", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Icon(
-                if (voiceRelExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = null,
-                tint = Color(0xFF9AA0AC)
-            )
-        }
-        AnimatedVisibility(visible = voiceRelExpanded) {
-            Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Отвечать шёпотом на шёпот", color = Color.White, fontSize = 14.sp)
-                    Switch(checked = whisperReply, onCheckedChange = { whisperReply = it })
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Эмоциональный голос", color = Color.White, fontSize = 14.sp)
-                    Switch(checked = expressiveVoice, onCheckedChange = { expressiveVoice = it })
-                }
-                HorizontalDivider(color = Color(0xFF2B303C))
-                Text("Профили собеседников (по голосу)", color = Color(0xFF9AA0AC), fontSize = 12.sp)
-                relations.forEach { rel ->
-                    val moodLabel = when {
-                        rel.score <= -50 -> "Сильно обижена"
-                        rel.score <= -15 -> "Обижена"
-                        rel.score >= 25 -> "Дружелюбна"
-                        else -> "Нейтральна"
+                    AtriIconBadge(
+                        icon = Icons.Rounded.Psychology,
+                        tint = palette.accent,
+                        containerColor = palette.accent.copy(alpha = 0.14f),
+                        size = 36.dp,
+                        iconSize = 18.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Эмоции и память голосов", color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Шёпот, интонации и отношения CAM++", color = TypeUI.TextSecondary, fontSize = 12.sp)
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF232732))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("${rel.id} • $moodLabel", color = Color.White, fontSize = 13.sp)
-                        Text("${rel.score}", color = Color(0xFF7A5AF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
+                    Icon(
+                        imageVector = if (voiceRelExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = TypeUI.TextSecondary
+                    )
                 }
-                Button(
-                    onClick = {
-                        for (i in relations.indices) {
-                            relations[i] = relations[i].copy(score = 0, kindCount = 0, rudeCount = 0)
+
+                AnimatedVisibility(visible = voiceRelExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        HorizontalDivider(color = TypeUI.Hairline)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Отвечать шёпотом на шёпот", color = TypeUI.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("Мягкий тихий голос ночью", color = TypeUI.TextSecondary, fontSize = 11.sp)
+                            }
+                            Switch(checked = whisperReply, onCheckedChange = { whisperReply = it })
                         }
-                        resetMessage = "Отношения сброшены — Атри забыла прошлые обиды."
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4A252B)),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Сбросить отношения / забыть пользователей", color = Color.White, fontSize = 13.sp)
-                }
-                resetMessage?.let {
-                    Text(it, color = Color(0xFF6CE9A6), fontSize = 12.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Эмоции в голосе", color = TypeUI.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("Интонации по контексту и отношению", color = TypeUI.TextSecondary, fontSize = 11.sp)
+                            }
+                            Switch(checked = expressiveVoice, onCheckedChange = { expressiveVoice = it })
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                relations.replaceAll { it.copy(score = 0, kindCount = 0, rudeCount = 0) }
+                                resetMessage = "Отношения сброшены"
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(TypeUI.RadiusPill)
+                        ) {
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Сбросить память отношений", fontSize = 13.sp)
+                        }
+                        resetMessage?.let { msg ->
+                            Text(msg, color = TypeUI.Success, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
         }
@@ -215,7 +211,7 @@ fun SkillsAndRelationsSection(
 
     if (showAddSkill) {
         var title by remember { mutableStateOf("") }
-        var kws by remember { mutableStateOf("") }
+        var keywords by remember { mutableStateOf("") }
         var prompt by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddSkill = false },
@@ -223,25 +219,19 @@ fun SkillsAndRelationsSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Название") }, singleLine = true)
-                    OutlinedTextField(value = kws, onValueChange = { kws = it }, label = { Text("Ключевые слова через запятую") }, singleLine = true)
-                    OutlinedTextField(value = prompt, onValueChange = { prompt = it }, label = { Text("Инструкция для Атри") })
+                    OutlinedTextField(value = keywords, onValueChange = { keywords = it }, label = { Text("Ключевые слова") }, singleLine = true)
+                    OutlinedTextField(value = prompt, onValueChange = { prompt = it }, label = { Text("Инструкция") })
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (title.isNotBlank() && prompt.isNotBlank()) {
-                        skills.add(
-                            AtriSkill(
-                                id = "custom_${skills.size + 1}",
-                                title = title.trim(),
-                                keywords = kws.trim().ifBlank { title.trim().lowercase() },
-                                prompt = prompt.trim(),
-                                enabled = true
-                            )
-                        )
-                        showAddSkill = false
+                TextButton(
+                    onClick = {
+                        if (title.isNotBlank() && keywords.isNotBlank()) {
+                            skills.add(AtriSkill("custom_${skills.size}", title.trim(), keywords.trim(), prompt.trim(), true))
+                            showAddSkill = false
+                        }
                     }
-                }) { Text("Добавить") }
+                ) { Text("Сохранить") }
             },
             dismissButton = {
                 TextButton(onClick = { showAddSkill = false }) { Text("Отмена") }

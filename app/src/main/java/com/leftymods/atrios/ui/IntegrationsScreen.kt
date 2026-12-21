@@ -87,7 +87,7 @@ fun IntegrationsScreen(
 ) {
     var showYmWebView by remember { mutableStateOf(false) }
     var showYmDeviceCode by remember { mutableStateOf(false) }
-    var musicDrawerExpanded by remember { mutableStateOf(true) }
+    var musicDrawerExpanded by remember { mutableStateOf(false) }
     var atriCommandExpanded by remember { mutableStateOf(false) }
     var smartHomeExpanded by remember { mutableStateOf(false) }
     var geminiExpanded by remember { mutableStateOf(false) }
@@ -823,71 +823,6 @@ fun IntegrationsScreen(
                 }
             }
         }
-            }
-        }
-
-        // Collapsible Atri Command section (collapsed by default)
-        AtriSurfaceCard(
-            modifier = Modifier.clickable { atriCommandExpanded = !atriCommandExpanded },
-            shape = RoundedCornerShape(TypeUI.RadiusCard),
-            containerColor = palette.cardBg,
-            contentPadding = PaddingValues(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                AtriIconBadge(
-                    icon = Icons.Rounded.Terminal,
-                    tint = palette.accent,
-                    containerColor = palette.accent.copy(alpha = 0.16f),
-                    size = 40.dp,
-                    iconSize = 20.dp
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Атри Команд",
-                        color = TypeUI.TextPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Atri Command · голосовые сценарии и команды",
-                        color = TypeUI.TextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                Icon(
-                    imageVector = if (atriCommandExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = TypeUI.TextSecondary
-                )
-            }
-        }
-
-        AnimatedVisibility(visible = atriCommandExpanded) {
-            AtriSurfaceCard(
-                shape = RoundedCornerShape(TypeUI.RadiusCard),
-                containerColor = palette.cardBg,
-                contentPadding = PaddingValues(16.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Быстрые голосовые команды",
-                        color = TypeUI.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "• «Атри, включи интернет-радио Европа Плюс»\n" +
-                            "• «Атри, пауза» / «Атри, продолжить»\n" +
-                            "• «Атри, громкость сорок» / «Атри, громче на 15»",
-                        color = TypeUI.TextSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp
-                    )
-                }
             }
         }
 

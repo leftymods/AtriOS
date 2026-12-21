@@ -127,6 +127,7 @@ fun AtriHomeHubScreen(
     }
     val rememberedRooms = rememberedRoomsState.value
     var showZigbeeSheet by remember { mutableStateOf(false) }
+    var showPlusMenu by remember { mutableStateOf(false) }
     var smartHomeScenarios by remember {
         mutableStateOf(
             listOf(
@@ -311,9 +312,9 @@ fun AtriHomeHubScreen(
                         )
                         HomeHeaderIconButton(
                             icon = Icons.Rounded.Add,
-                            contentDescription = "Добавить колонку",
+                            contentDescription = "Добавить",
                             palette = palette,
-                            onClick = onOpenAddSpeaker
+                            onClick = { showPlusMenu = true }
                         )
                     }
 
@@ -461,50 +462,96 @@ fun AtriHomeHubScreen(
                         }
                     }
 
-                    // Smart Home / Zigbee quick pairing card on main Hub screen
-                    // Enabled whenever a Zigbee-capable speaker is online (no Bluetooth required).
-                    AtriSurfaceCard(
-                        shape = RoundedCornerShape(TypeUI.RadiusCard),
-                        containerColor = palette.cardBg,
-                        contentPadding = PaddingValues(16.dp)
+                }
+            }
+        }
+    }
+
+    if (showPlusMenu) {
+        ModalBottomSheet(
+            onDismissRequest = { showPlusMenu = false },
+            containerColor = palette.surfaceBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Добавить",
+                    color = TypeUI.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                AtriSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            showPlusMenu = false
+                            onOpenAddSpeaker()
+                        },
+                    shape = RoundedCornerShape(TypeUI.RadiusCard),
+                    containerColor = palette.cardBg,
+                    contentPadding = PaddingValues(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            AtriIconBadge(
-                                icon = Icons.Rounded.Router,
-                                tint = if (hasZigbeeSpeakerOnline) TypeUI.Success else TypeUI.TextSecondary,
-                                containerColor = (if (hasZigbeeSpeakerOnline) TypeUI.Success else TypeUI.TextSecondary).copy(alpha = 0.14f),
-                                size = 40.dp,
-                                iconSize = 20.dp
+                        AtriIconBadge(
+                            icon = Icons.Rounded.Speaker,
+                            tint = palette.accent,
+                            containerColor = palette.accent.copy(alpha = 0.14f),
+                            size = 38.dp,
+                            iconSize = 19.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Добавить колонку", color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Поиск и подключение AtriStation", color = TypeUI.TextSecondary, fontSize = 12.sp)
+                        }
+                    }
+                }
+                AtriSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = hasZigbeeSpeakerOnline) {
+                            showPlusMenu = false
+                            showZigbeeSheet = true
+                        },
+                    shape = RoundedCornerShape(TypeUI.RadiusCard),
+                    containerColor = palette.cardBg,
+                    contentPadding = PaddingValues(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AtriIconBadge(
+                            icon = Icons.Rounded.Router,
+                            tint = if (hasZigbeeSpeakerOnline) TypeUI.Success else TypeUI.TextSecondary,
+                            containerColor = (if (hasZigbeeSpeakerOnline) TypeUI.Success else TypeUI.TextSecondary).copy(alpha = 0.14f),
+                            size = 38.dp,
+                            iconSize = 19.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Добавить устройство Zigbee",
+                                color = if (hasZigbeeSpeakerOnline) TypeUI.TextPrimary else TypeUI.TextSecondary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Умный дом · Zigbee",
-                                    color = TypeUI.TextPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (hasZigbeeSpeakerOnline) {
-                                        "Колонка с Zigbee в сети — можно добавить устройство"
-                                    } else {
-                                        "Нужна колонка с поддержкой Zigbee в сети"
-                                    },
-                                    color = TypeUI.TextSecondary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                            AtriPillButton(
-                                text = "Добавить",
-                                accentColor = if (hasZigbeeSpeakerOnline) palette.accent else TypeUI.TextSecondary,
-                                onClick = { if (hasZigbeeSpeakerOnline) showZigbeeSheet = true }
+                            Text(
+                                if (hasZigbeeSpeakerOnline) "Датчики, лампы, кнопки и сценарии"
+                                else "Нужна колонка с Zigbee в сети",
+                                color = TypeUI.TextSecondary,
+                                fontSize = 12.sp
                             )
                         }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
             }
         }
     }

@@ -2434,7 +2434,7 @@ fun AtriOSApp(
                                                                     }
                                                                     else -> atriPlugins.forEach { plugin ->
                                                                         var expanded by remember(plugin.id) {
-                                                                            mutableStateOf(plugin.id == "atri-listener" || plugin.lastError.isNotEmpty())
+                                                                            mutableStateOf(false)
                                                                         }
                                                                         val moduleIcon = when {
                                                                             plugin.id.contains("listener") || plugin.capabilities.contains("wake_word") -> Icons.Rounded.Mic
@@ -2658,7 +2658,56 @@ fun AtriOSApp(
                                                                         }
                                                                     }
                                                                 }
-                                                                SkillsAndRelationsSection()
+                                                                SkillsAndRelationsSection(palette = palette)
+                                                                var atriCmdExpanded by remember { mutableStateOf(false) }
+                                                                AtriSurfaceCard(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .clickable { atriCmdExpanded = !atriCmdExpanded },
+                                                                    containerColor = palette.cardBg,
+                                                                    contentPadding = PaddingValues(14.dp)
+                                                                ) {
+                                                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                                        Row(
+                                                                            modifier = Modifier.fillMaxWidth(),
+                                                                            verticalAlignment = Alignment.CenterVertically,
+                                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                                        ) {
+                                                                            AtriIconBadge(
+                                                                                icon = Icons.Rounded.Terminal,
+                                                                                tint = palette.accent,
+                                                                                containerColor = palette.accent.copy(alpha = 0.14f),
+                                                                                size = 36.dp,
+                                                                                iconSize = 18.dp
+                                                                            )
+                                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                                Text("Атри Команд", color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                                                                Text("Голосовые команды и сценарии", color = TypeUI.TextSecondary, fontSize = 12.sp)
+                                                                            }
+                                                                            Icon(
+                                                                                imageVector = if (atriCmdExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                                                contentDescription = null,
+                                                                                tint = TypeUI.TextSecondary
+                                                                            )
+                                                                        }
+                                                                        AnimatedVisibility(visible = atriCmdExpanded) {
+                                                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                                HorizontalDivider(color = TypeUI.Hairline)
+                                                                                Text(
+                                                                                    "• «Атри, включи радио Европа Плюс» / «102 FM»\n" +
+                                                                                        "• «Атри, включи мою волну» / «лайковую» / «энергичную»\n" +
+                                                                                        "• «Атри, поставь лайк» / «дизлайк» / «повтори трек»\n" +
+                                                                                        "• «Атри, пауза» / «продолжи» / «далее» / «назад»\n" +
+                                                                                        "• «Атри, громкость 40» / «тише» / «громче»\n" +
+                                                                                        "• «Атри, поставь будильник на 7:30» / «таймер на 5 минут»",
+                                                                                    color = TypeUI.TextSecondary,
+                                                                                    fontSize = 12.5.sp,
+                                                                                    lineHeight = 18.sp
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
                                                                 Text(
                                                                     "Каждый модуль показывает готовность и ошибку запуска. Настройки берутся из манифеста; новые версии и плагины устанавливаются только подписанным OTA-пакетом.",
                                                                     color = TypeUI.TextSecondary,
