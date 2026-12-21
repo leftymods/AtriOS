@@ -93,6 +93,7 @@ import com.leftymods.atrios.model.AtriPluginInfo
 import com.leftymods.atrios.model.PluginSettingInfo
 import com.leftymods.atrios.ui.MusicQualityCard
 import com.leftymods.atrios.ui.RoomCard
+import com.leftymods.atrios.ui.SkillsAndRelationsSection
 import com.leftymods.atrios.ui.WeatherCard
 import com.leftymods.atrios.ui.AddSpeakerSheet
 import com.leftymods.atrios.ui.AppUpdateCard
