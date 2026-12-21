@@ -3563,10 +3563,18 @@ impl PlayerState {
             self.load_mode("track", Some(tid));
         } else if let Some(aid) = cmd.strip_prefix("play:album:") {
             self.load_mode("album", Some(aid));
+        } else if let Some(url) = cmd.strip_prefix("play:radio:") {
+            self.load_mode("radio", Some(url));
         } else if let Some(q) = cmd.strip_prefix("play:search:") {
             self.load_mode("search", Some(q));
         } else if cmd == "pause" {
             self.pending_play_at = None;
+            let _ = Command::new("/usr/bin/pkill")
+                .args(["-f", "AtriOS-Radio/1.0"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
             if self.status.state == "loading" && self.pipeline.is_none() {
                 self.bump_gen();
             }
@@ -3967,6 +3975,20 @@ fn send_or_spawn_command(cmd: &str) -> Result<(), String> {
 }
 
 pub fn trigger_play(mode: &str, query: Option<&str>) -> Result<YMusicStatus, String> {
+    if mode == "radio" {
+        let url = query.unwrap_or("").trim();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err("Invalid radio stream URL".into());
+        }
+        let wire = format!("play:radio:{url}");
+        let mut st = read_status();
+        st.mode = "radio".into();
+        st.state = "loading".into();
+        st.error = None;
+        write_status(&mut st);
+        send_or_spawn_command(&wire)?;
+        return Ok(st);
+    }
     if load_auth().is_none() {
         return Err("Not logged in to Yandex Music — sign in via AtriOS Android app".into());
     }
@@ -4152,7 +4174,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         _ => {
-            println!("Usage: atrios-runtime ymusic [status|login <token>|logout|wave|station <seed>|likes|search <query>|play|pause|next|prev|like|dislike|repeat|stop|now|daemon]");
+            println!("Usage: atrios-runtime ymusic [status|login <token>|logout|radio <url>|wave|station <seed>|likes|search <query>|play|pause|next|prev|like|dislike|repeat|stop|now|daemon]");
             1
         }
     }
