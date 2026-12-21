@@ -3038,7 +3038,7 @@ impl PlayerState {
             };
             RADIO_PRESET_IDX.store(idx, Ordering::SeqCst);
             let script = format!(
-                "import ssl, subprocess, urllib.request, sys\nctx=ssl.create_default_context()\nctx.check_hostname=False\nctx.verify_mode=ssl.CERT_NONE\nlog=open('/tmp/atrios_radio.log','w',buffering=1)\ntry:\n    req=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\n    r=urllib.request.urlopen(req, timeout=15, context=ctx)\n    log.write('HTTP %s %s\\n' % (r.status, r.headers.get('Content-Type')))\n    d=subprocess.Popen(['/usr/bin/atri-mp3dec'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)\n    a=subprocess.Popen(['/usr/bin/aplay','-q','-D','default','-t','raw','-f','S16_LE','-r','44100','-c','2'], stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=log)\n    d.stdout.close()\n    while True:\n        b=r.read(4096)\n        if not b: break\n        d.stdin.write(b)\n        d.stdin.flush()\nexcept Exception as e:\n    log.write('ERR %r\\n' % (e,))\n"
+                "import ssl, subprocess, urllib.request, sys\nctx=ssl.create_default_context()\nctx.check_hostname=False\nctx.verify_mode=ssl.CERT_NONE\nlog=open('/tmp/atrios_radio.log','w',buffering=1)\ntry:\n    req=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\n    r=urllib.request.urlopen(req, timeout=15, context=ctx)\n    ct=(r.headers.get('Content-Type') or '').lower()\n    log.write('HTTP %s %s\\n' % (r.status, ct))\n    if ('aac' in ct) or ('ogg' in ct) or ('mpeg' not in ct and 'mp3' not in ct and ct != ''):\n        log.write('NON_MP3_FALLBACK -> europaplus256.mp3\\n')\n        r.close()\n        req=urllib.request.Request('http://ep256.hostingradio.ru:8052/europaplus256.mp3', headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\n        r=urllib.request.urlopen(req, timeout=15, context=ctx)\n    d=subprocess.Popen(['/usr/bin/atri-mp3dec'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)\n    a=subprocess.Popen(['/usr/bin/aplay','-q','-D','default','-t','raw','-f','S16_LE','-r','44100','-c','2'], stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=log)\n    d.stdout.close()\n    while True:\n        b=r.read(4096)\n        if not b: break\n        d.stdin.write(b)\n        d.stdin.flush()\nexcept Exception as e:\n    log.write('ERR %r\\n' % (e,))\n"
             );
             let _ = Command::new("/usr/bin/python3")
                 .args(["-u", "-c", &script])
@@ -3665,6 +3665,12 @@ impl PlayerState {
             self.status.state = "paused".into();
             write_status(&mut self.status);
         } else if cmd == "play" || cmd == "resume" {
+            if self.mode == "radio" {
+                let idx = RADIO_PRESET_IDX.load(Ordering::SeqCst) % RADIO_PRESETS_MP3.len();
+                let url = RADIO_PRESETS_MP3[idx].1;
+                self.load_mode("radio", Some(url));
+                return;
+            }
             if let Some(ref mut p) = self.pipeline {
                 if p.paused || self.status.state == "paused" {
                     p.set_paused(false);
@@ -3746,6 +3752,9 @@ impl PlayerState {
             self.status.repeat = self.repeat_one;
             write_status(&mut self.status);
         } else if cmd.starts_with("ynison_sync:") || cmd.starts_with("ynison_sync_radio|") {
+            if self.mode == "radio" {
+                return;
+            }
             let (is_radio, radio_station, want_play, rel_idx, ids_csv) =
                 if let Some(rest) = cmd.strip_prefix("ynison_sync_radio|") {
                     let mut parts = rest.splitn(4, '|');
