@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -113,7 +114,7 @@ fun RadioSettingsSection(
         modifier = modifier,
         shape = RoundedCornerShape(TypeUI.RadiusCard),
         containerColor = palette.cardBg,
-        contentPadding = PaddingValues(16.dp)
+        contentPadding = PaddingValues(14.dp)
     ) {
         Column {
             Row(
@@ -128,14 +129,14 @@ fun RadioSettingsSection(
                     icon = Icons.Rounded.Radio,
                     tint = Color(0xFF4DA3FF),
                     containerColor = Color(0xFF4DA3FF).copy(alpha = 0.14f),
-                    size = 40.dp,
-                    iconSize = 20.dp
+                    size = 36.dp,
+                    iconSize = 18.dp
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Интернет-радио",
                         color = TypeUI.TextPrimary,
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
@@ -145,7 +146,7 @@ fun RadioSettingsSection(
                             "24 бесплатные станции + свой URL потока"
                         },
                         color = if (isRadioPlaying) TypeUI.Success else TypeUI.TextSecondary,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -174,7 +175,8 @@ fun RadioSettingsSection(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                Column(modifier = Modifier.padding(top = 14.dp)) {
+                Column(modifier = Modifier.padding(top = 8.dp)) {
+                    HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(bottom = 10.dp))
                     if (isRadioPlaying) {
                         OutlinedButton(
                             onClick = onStopRadio,

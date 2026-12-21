@@ -374,46 +374,48 @@ fun IntegrationsScreen(
         )
 
         AtriSurfaceCard(
-            modifier = Modifier.clickable { musicDrawerExpanded = !musicDrawerExpanded },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { musicDrawerExpanded = !musicDrawerExpanded },
             shape = RoundedCornerShape(TypeUI.RadiusCard),
             containerColor = palette.cardBg,
-            contentPadding = PaddingValues(16.dp)
+            contentPadding = PaddingValues(14.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                AtriIconBadge(
-                    icon = Icons.Rounded.LibraryMusic,
-                    tint = palette.accent,
-                    containerColor = palette.accent.copy(alpha = 0.16f),
-                    size = 40.dp,
-                    iconSize = 20.dp
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Музыка",
-                        color = TypeUI.TextPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AtriIconBadge(
+                        icon = Icons.Rounded.LibraryMusic,
+                        tint = palette.accent,
+                        containerColor = palette.accent.copy(alpha = 0.14f),
+                        size = 36.dp,
+                        iconSize = 18.dp
                     )
-                    Text(
-                        text = "Яндекс Музыка · Spotify Connect · SoundCloud · AirPlay 2",
-                        color = TypeUI.TextSecondary,
-                        fontSize = 12.sp
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Музыка",
+                            color = TypeUI.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Яндекс Музыка · Spotify · SoundCloud · AirPlay 2",
+                            color = TypeUI.TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Icon(
+                        imageVector = if (musicDrawerExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = TypeUI.TextSecondary
                     )
                 }
-                Icon(
-                    imageVector = if (musicDrawerExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = TypeUI.TextSecondary
-                )
-            }
-        }
-
-        AnimatedVisibility(visible = musicDrawerExpanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AnimatedVisibility(visible = musicDrawerExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        HorizontalDivider(color = TypeUI.Hairline)
 
         AtriSurfaceCard(
             modifier = Modifier.clickable { showYmDialog = true },
@@ -864,6 +866,8 @@ fun IntegrationsScreen(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
+            }
+        }
             }
         }
             }
