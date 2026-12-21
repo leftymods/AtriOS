@@ -2393,14 +2393,20 @@ fun AtriOSApp(
                                                         guardedItem {
                                                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                                                 val readyCount = atriPlugins.count { it.enabled && it.running && it.ready && it.lastError.isEmpty() }
+                                                                var servicesListExpanded by remember { mutableStateOf(false) }
                                                                 AtriActionBannerCard(
                                                                     icon = Icons.Rounded.Extension,
                                                                     title = "Службы Atri",
-                                                                    subtitle = if (atriPluginSupport) "Готовы $readyCount из ${atriPlugins.size}" else "Нет соединения с менеджером",
+                                                                    subtitle = if (atriPluginSupport) "Готовы $readyCount из ${atriPlugins.size} · нажмите, чтобы раскрыть" else "Нет соединения с менеджером",
                                                                     accentColor = palette.accent,
-                                                                    trailingIcon = Icons.Rounded.Refresh,
-                                                                    onClick = { client.requestAtriPlugins() }
+                                                                    trailingIcon = if (servicesListExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                                    onClick = {
+                                                                        servicesListExpanded = !servicesListExpanded
+                                                                        if (servicesListExpanded) client.requestAtriPlugins()
+                                                                    }
                                                                 )
+                                                                AnimatedVisibility(visible = servicesListExpanded) {
+                                                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                                                 when {
                                                                     !atriPluginSupport -> {
                                                                         AtriSurfaceCard(containerColor = palette.cardBg) {
@@ -2576,6 +2582,8 @@ fun AtriOSApp(
                                                                             }
                                                                         }
                                                                     }
+                                                                }
+                                                                }
                                                                 }
                                                                 // Moved from Integrations: AI Provider / Gemini Live API + Skills & Relationships
                                                                 var aiCardExpanded by remember { mutableStateOf(false) }

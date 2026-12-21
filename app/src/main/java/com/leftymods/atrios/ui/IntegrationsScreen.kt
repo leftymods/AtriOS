@@ -87,6 +87,7 @@ fun IntegrationsScreen(
 ) {
     var showYmWebView by remember { mutableStateOf(false) }
     var showYmDeviceCode by remember { mutableStateOf(false) }
+    var showYmDialog by remember { mutableStateOf(false) }
     var musicDrawerExpanded by remember { mutableStateOf(false) }
     var atriCommandExpanded by remember { mutableStateOf(false) }
     var smartHomeExpanded by remember { mutableStateOf(false) }
@@ -415,115 +416,145 @@ fun IntegrationsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
         AtriSurfaceCard(
+            modifier = Modifier.clickable { showYmDialog = true },
             shape = RoundedCornerShape(TypeUI.RadiusCard),
             containerColor = palette.cardBg,
             contentPadding = PaddingValues(16.dp)
         ) {
-            Column(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AtriIconBadge(
-                        icon = Icons.Rounded.MusicNote,
-                        tint = Color(0xFFFFCC00),
-                        containerColor = Color(0xFFFFCC00).copy(alpha = 0.16f),
-                        size = 40.dp,
-                        iconSize = 20.dp
+                AtriIconBadge(
+                    icon = Icons.Rounded.MusicNote,
+                    tint = Color(0xFFFFCC00),
+                    containerColor = Color(0xFFFFCC00).copy(alpha = 0.16f),
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Яндекс Музыка",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Яндекс Музыка",
-                            color = TypeUI.TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (ymStatus.loggedIn) {
-                                "Активна (${ymStatus.displayName.ifBlank { ymStatus.login }}) · AtriStation видна в ЯМ"
-                            } else {
-                                "После входа колонка появится в приложении ЯМ"
-                            },
-                            color = if (ymStatus.loggedIn) TypeUI.Success else TypeUI.TextSecondary,
-                            fontSize = 13.sp
-                        )
-                    }
-                    if (!ymStatus.loggedIn) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AtriPillButton(
-                                text = "По коду",
-                                accentColor = Color(0xFFFFCC00),
-                                onClick = { showYmDeviceCode = true }
+                    Text(
+                        text = if (ymStatus.loggedIn) {
+                            "Активна (${ymStatus.displayName.ifBlank { ymStatus.login }})"
+                        } else {
+                            "После входа колонка появится в приложении ЯМ"
+                        },
+                        color = if (ymStatus.loggedIn) TypeUI.Success else TypeUI.TextSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1
+                    )
+                }
+                AtriPillButton(
+                    text = if (ymStatus.loggedIn) "Настроить" else "Войти",
+                    accentColor = Color(0xFFFFCC00),
+                    onClick = { showYmDialog = true }
+                )
+            }
+        }
+        if (showYmDialog) {
+            AlertDialog(
+                onDismissRequest = { showYmDialog = false },
+                containerColor = palette.surfaceBg,
+                title = {
+                    Text(
+                        text = "Яндекс Музыка",
+                        color = TypeUI.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 18.sp
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (!ymStatus.loggedIn) {
+                            Text(
+                                text = "Войдите в аккаунт Яндекс, чтобы слушать «Мою волну», лайки и треки на колонке.",
+                                color = TypeUI.TextSecondary,
+                                fontSize = 13.sp
                             )
-                            AtriPillButton(
-                                text = "WebView",
-                                accentColor = Color(0xFFFFCC00).copy(alpha = 0.72f),
+                            Button(
                                 onClick = {
+                                    showYmDialog = false
+                                    showYmDeviceCode = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFCC00))
+                            ) {
+                                Text("Войти по коду (ya.ru/device)", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    showYmDialog = false
                                     if (hasSavedYandexToken && onYandexQuickReconnect != null) {
                                         onYandexQuickReconnect()
                                     } else {
                                         showYmWebView = true
                                     }
-                                }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(TypeUI.RadiusPill)
+                            ) {
+                                Text("Войти через WebView", color = TypeUI.TextPrimary)
+                            }
+                        } else {
+                            Text(
+                                text = "Аккаунт: ${ymStatus.displayName.ifBlank { ymStatus.login }}",
+                                color = TypeUI.Success,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
                             )
-                        }
-                    }
-                }
-
-                if (ymStatus.loggedIn) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = palette.cardHighBg,
-                        border = BorderStroke(1.dp, TypeUI.Hairline)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Управление из приложения Яндекс Музыка",
-                                    color = TypeUI.TextPrimary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = if (ymStatus.ynisonEnabled) "Колонка видна в списке устройств" else "Отключено — колонка скрыта в ЯМ",
-                                    color = TypeUI.TextSecondary,
-                                    fontSize = 12.sp
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Видимость в Яндекс Музыке", color = TypeUI.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        if (ymStatus.ynisonEnabled) "Колонка видна в списке устройств" else "Скрыта (не перехватывает ЯМ)",
+                                        color = TypeUI.TextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                AtriSwitch(
+                                    checked = ymStatus.ynisonEnabled,
+                                    onCheckedChange = { onToggleYnison(it) },
+                                    accentColor = palette.accent
                                 )
                             }
-                            Spacer(Modifier.width(10.dp))
-                            AtriSwitch(
-                                checked = ymStatus.ynisonEnabled,
-                                onCheckedChange = { onToggleYnison(it) },
-                                accentColor = palette.accent
-                            )
+                            OutlinedButton(
+                                onClick = {
+                                    showYmDialog = false
+                                    confirmYandexLogout = true
+                                },
+                                shape = RoundedCornerShape(TypeUI.RadiusPill),
+                                border = BorderStroke(1.dp, TypeUI.Destructive.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TypeUI.Destructive)
+                            ) {
+                                Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Выйти из Яндекс Музыки")
+                            }
                         }
                     }
-                    OutlinedButton(
-                        onClick = { confirmYandexLogout = true },
-                        shape = RoundedCornerShape(TypeUI.RadiusPill),
-                        border = BorderStroke(1.dp, TypeUI.Destructive.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TypeUI.Destructive)
-                    ) {
-                        Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Отключить и убрать AtriStation из Яндекс Музыки")
+                },
+                confirmButton = {
+                    TextButton(onClick = { showYmDialog = false }) {
+                        Text("Закрыть", color = palette.accent)
                     }
                 }
-            }
+            )
         }
 
-        // 3. Spotify Connect (OpenStation-style receiver + Web API Client ID + OAuth token)
         val spotifyConfigured = spotifyEnabled || spotifyToken.isNotBlank() || spotifyClientId.isNotBlank()
         AtriSurfaceCard(
             shape = RoundedCornerShape(TypeUI.RadiusCard),
