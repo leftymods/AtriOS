@@ -852,6 +852,15 @@ fn trigger_light(args: &[&str]) {
 ");
         }
     }
+    if args.first() == Some(&"ring") {
+        // Ensure previous ring animation terminates before starting a new one (prevents layering).
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", "/usr/lib/atrios/light ring"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
     let _ = Command::new("/usr/lib/atrios/light")
         .args(args)
         .stdin(Stdio::null())
@@ -1362,9 +1371,11 @@ fn spawn_audio_loop(
                             continue;
                         }
                     }
-                    // Always run Stage-3 Vosk open-vocab verification on wake hits so loud random
-                    // room speech never bypasses verification.
-                    if requested == "атри" && active_until.is_none() && !is_tts && wake_verify_ring.len() >= 16000 {
+                    // Strong foreground voice (>= 5x noise floor and >= 600 RMS) skips flaky
+                    // Stage-3 Vosk OOV check so real "Атри!" never gets dropped as "смотри"/"натри".
+                    // Quiet/medium sounds and music playback (use_bnr) ALWAYS pass through Stage-3 Vosk.
+                    let strong_fg_wake = !use_bnr && !is_music_playing_now() && sustained_rms >= (noise_rms * 5.0).max(600.0);
+                    if requested == "атри" && active_until.is_none() && !is_tts && !strong_fg_wake && wake_verify_ring.len() >= 16000 {
                         if let Some(vosk_engine) = vosk.as_mut() {
                             let ring_bytes: Vec<u8> = wake_verify_ring.iter().copied().collect();
                             let vosk_text = vosk_engine.verify_wake_open_vocab(&ring_bytes);

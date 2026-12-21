@@ -2,7 +2,7 @@ use atri_ai_client::{extract_mcp_tools, AiClient};
 use atri_plugin_sdk::ai_engine::ConversationContext;
 use atri_plugin_sdk::{
     bus_channel, run_service_plugin, BusSender, AtriMessage, AtriPlugin, MSG_PERSONA_QUERY,
-    MSG_PLUGIN_ERROR, MSG_SPEAK, MSG_STOP,
+    MSG_PLUGIN_ERROR, MSG_SPEAK, MSG_STOP, MSG_UTTERANCE,
 };
 use std::sync::Mutex;
 use serde_json::{json, Value};
@@ -201,7 +201,7 @@ fn execute_mcp_tool(name: &str, args: &str, tx: &BusSender) {
                 format!("включи интернет радио {q}")
             };
             let _ = tx.emit(AtriMessage::new(
-                "atri.utterance",
+                MSG_UTTERANCE,
                 json!({"utterances": [phrase], "lang": "ru-ru"}),
             ));
         }

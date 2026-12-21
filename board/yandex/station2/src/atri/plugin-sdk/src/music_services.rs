@@ -150,7 +150,7 @@ pub const BUILTIN_RADIO_PRESETS: &[RadioPreset] = &[
     RadioPreset { id: "ru_dorognoe", name: "Дорожное радио", genre: "Шансон", url: "http://dorognoe.hostingradio.ru:8000/dorognoe", codec: "MP3", bitrate: 128, aliases: "dorognoe дорожное радио в дорогу" },
     RadioPreset { id: "ru_mayak", name: "Радио Маяк", genre: "Новости", url: "http://icecast.vgtrk.cdnvideo.ru/mayakfm_mp3_192kbps", codec: "MP3", bitrate: 192, aliases: "mayak радио маяк разговорное" },
     RadioPreset { id: "ru_vesti_fm", name: "Вести FM", genre: "Новости", url: "https://icecast-vgtrk.cdnvideo.ru/vestifm_mp3_192kbps", codec: "MP3", bitrate: 192, aliases: "vesti fm вести фм новости" },
-    RadioPreset { id: "ru_humor_fm", name: "Юмор FM", genre: "Новости", url: "http://pub0101.101.ru:8000/stream/air/aac/64/102", codec: "AAC", bitrate: 64, aliases: "humor юмор фм комедия" },
+    RadioPreset { id: "ru_humor_fm", name: "Юмор FM", genre: "Новости", url: "http://pub0101.101.ru:8000/stream/air/aac/64/102", codec: "AAC", bitrate: 64, aliases: "humor юмор фм комедия 102 fm 102 фм сто два" },
     RadioPreset { id: "world_lofi", name: "Lofi 24/7", genre: "Чилл", url: "http://usa9.fastcast4u.com/proxy/jamz?mp=/1", codec: "MP3", bitrate: 128, aliases: "lofi lo-fi лоуфай учеба сон фоновая" },
     RadioPreset { id: "world_paradise", name: "Radio Paradise", genre: "Рок", url: "http://stream-uk1.radioparadise.com/mp3-192", codec: "MP3", bitrate: 192, aliases: "radio paradise инди альтернатива" },
     RadioPreset { id: "world_classic_vinyl", name: "Classic Vinyl HD", genre: "Джаз", url: "https://icecast.walmradio.com:8443/classic", codec: "MP3", bitrate: 320, aliases: "classic vinyl винил классика ретро джаз" },

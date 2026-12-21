@@ -405,6 +405,22 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
             return match_radio_preset(q);
         }
     }
+    // Also match direct FM requests like "играй 102 fm" / "включи 102 фм" / "включи европу плюс"
+    if t.contains(" fm") || t.contains(" фм") || t.contains(" эфэм") || t.contains("эф эм") {
+        let stripped = t
+            .strip_prefix("играй ")
+            .or_else(|| t.strip_prefix("включи "))
+            .or_else(|| t.strip_prefix("поставь "))
+            .or_else(|| t.strip_prefix("запусти "))
+            .unwrap_or(t)
+            .replace("сто два", "102")
+            .replace("эфэм", "fm")
+            .replace("эф эм", "fm");
+        if let Some(p) = match_radio_preset(&stripped) {
+            return Some(p);
+        }
+        return BUILTIN_RADIO_PRESETS.first();
+    }
     None
 }
 
