@@ -2128,6 +2128,14 @@ fn sync_radio_neighbors(st: &mut YMusicStatus, idx: usize) {
     let i = idx % n;
     let prev = (i + n - 1) % n;
     let next = (i + 1) % n;
+    st.track_id.clear();
+    st.album.clear();
+    st.cover_url.clear();
+    st.prev_cover_url.clear();
+    st.next_cover_url.clear();
+    st.queue_ids.clear();
+    st.queue_index = 0;
+    st.liked = false;
     st.title = RADIO_PRESETS_MP3[i].0.into();
     st.artist = "Интернет-радио".into();
     st.prev_title = RADIO_PRESETS_MP3[prev].0.into();
@@ -3042,12 +3050,23 @@ impl PlayerState {
                 .stderr(Stdio::null())
                 .spawn();
             self.mode = "radio".into();
+            self.queue.clear();
+            self.batch_id.clear();
+            self.index = 0;
+            self.current_stream_url = None;
             self.status.mode = "radio".into();
             self.status.state = "playing".into();
             self.status.station.clear();
             self.status.wave_label.clear();
             self.status.wave_seed_title.clear();
+            self.status.track_id.clear();
             self.status.album.clear();
+            self.status.cover_url.clear();
+            self.status.prev_cover_url.clear();
+            self.status.next_cover_url.clear();
+            self.status.queue_ids.clear();
+            self.status.queue_index = 0;
+            self.status.liked = false;
             self.status.duration_ms = 0;
             self.status.position_ms = 0;
             self.status.started_ts = now_unix_ms();

@@ -855,6 +855,10 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                 last_local_seek_at = Some(Instant::now());
                 last_remote_progress = Some((st.track_id.clone(), pos));
             }
+            if st.mode == "radio" {
+                last_status_push = Instant::now();
+                continue;
+            }
             if !paused && !st.track_id.is_empty() && st.mode != "ynison" {
                 let pos = position_at(&st, now_ms());
                 let is_radio_mode = st.mode == "wave" || st.mode == "station";
