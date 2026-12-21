@@ -1563,10 +1563,10 @@ fun AtriOSApp(
                                     }
                                 },
                                 onPlayRadio = { name, url ->
-                                    playWavePreset("radio", url)
+                                    dispatchYMusicPlay("radio", url)
                                     status = status.copy(ymusic = status.ymusic.copy(mode = "radio", title = name, state = "loading"))
                                 },
-                                onStopRadio = { client.ymusicControl("pause") },
+                                onStopRadio = { dispatchYMusicControl("pause") },
                                 onYandexLogout = {
                                     ymExplicitLogoutRef.set(true)
                                     storage.saveYMusicToken("")
