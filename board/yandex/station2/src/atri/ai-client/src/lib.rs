@@ -924,7 +924,7 @@ impl AiClient {
                 Some(payload.as_bytes()),
                 &headers,
                 self.ca_file.as_deref(),
-                20,
+                8,
                 MAX_AUDIO_BYTES,
                 Some(cancel),
             ) {
@@ -934,8 +934,10 @@ impl AiClient {
                 }
                 Err(e) => {
                     last_err = e;
+                    // On timeout/network errors, skip retrying other Gemini TTS endpoints and
+                    // fall straight through to instant Google Translate TTS so Atri never hangs.
                     if !last_err.contains("429") && !last_err.contains("404") {
-                        return Err(last_err);
+                        break;
                     }
                 }
             }
@@ -943,12 +945,10 @@ impl AiClient {
         let bytes = match bytes {
             Some(b) => b,
             None => {
-                // If ALL Gemini TTS models return 429 (free-tier quota exhausted),
-                // fall back cleanly to free Google Translate Russian MP3 TTS so Atri never goes mute.
-                if last_err.contains("429") {
-                    if let Ok(mp3) = fetch_google_translate_tts_ru(text, self.ca_file.as_deref(), cancel) {
-                        return Ok(mp3);
-                    }
+                // Always fall back cleanly to free Google Translate Russian MP3 TTS on ANY
+                // Gemini TTS error (429, timeout, 5xx, network) so Atri never goes mute or hangs.
+                if let Ok(mp3) = fetch_google_translate_tts_ru(text, self.ca_file.as_deref(), cancel) {
+                    return Ok(mp3);
                 }
                 return Err(last_err);
             }
