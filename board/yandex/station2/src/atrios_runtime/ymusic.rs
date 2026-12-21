@@ -2100,6 +2100,44 @@ fn id3v2_header_len(bytes: &[u8]) -> usize {
     }
 }
 
+const RADIO_PRESETS_MP3: &[(&str, &str)] = &[
+    ("Европа Плюс", "http://ep256.hostingradio.ru:8052/europaplus256.mp3"),
+    ("Русское Радио", "https://rusradio.hostingradio.ru/rusradio128.mp3"),
+    ("Хит FM", "https://hitfm.hostingradio.ru/hitfm128.mp3"),
+    ("Маруся ФМ", "https://listen.vdfm.ru:8000/marusya"),
+    ("Mixadance FM", "https://stream.mixadance.fm/mixadance"),
+    ("Наше Радио", "http://nashe1.hostingradio.ru/nashe-128.mp3"),
+    ("Русский Рок", "http://rock.volna.top/RusRock"),
+    ("Relax FM Chillout", "https://pub0101.101.ru/stream/trust/mp3/128/24"),
+    ("Relax FM Smooth Jazz", "https://pub0201.101.ru/stream/trust/mp3/128/31"),
+    ("Ретро ФМ", "http://retroserver.streamr.ru:8043/retro128"),
+    ("Радио 7 на семи холмах", "http://radio7server.streamr.ru:8040/radio7256.mp3"),
+    ("Шансон Радио", "http://chanson.hostingradio.ru:8041/chanson128.mp3"),
+    ("Дорожное радио", "http://dorognoe.hostingradio.ru:8000/dorognoe"),
+    ("Радио Маяк", "http://icecast.vgtrk.cdnvideo.ru/mayakfm_mp3_192kbps"),
+    ("Вести FM", "https://icecast-vgtrk.cdnvideo.ru/vestifm_mp3_192kbps"),
+    ("Lofi 24/7", "http://usa9.fastcast4u.com/proxy/jamz?mp=/1"),
+    ("Radio Paradise", "http://stream-uk1.radioparadise.com/mp3-192"),
+    ("Classic Vinyl HD", "https://icecast.walmradio.com:8443/classic"),
+];
+
+static RADIO_PRESET_IDX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn sync_radio_neighbors(st: &mut YMusicStatus, idx: usize) {
+    let n = RADIO_PRESETS_MP3.len();
+    let i = idx % n;
+    let prev = (i + n - 1) % n;
+    let next = (i + 1) % n;
+    st.title = RADIO_PRESETS_MP3[i].0.into();
+    st.artist = "Интернет-радио".into();
+    st.prev_title = RADIO_PRESETS_MP3[prev].0.into();
+    st.prev_artist = "Радио".into();
+    st.next_title = RADIO_PRESETS_MP3[next].0.into();
+    st.next_artist = "Радио".into();
+    st.can_prev = true;
+    st.can_next = true;
+}
+
 fn wave_label_for_station(station: &str) -> String {
     let s = station.trim();
     if s.is_empty() || s == "user:onyourwave" {
@@ -2985,15 +3023,22 @@ impl PlayerState {
 
         // Native Internet Radio mode (never requires Yandex Music login, never hijacks Ynison!)
         if mode == "radio" {
-            let url = query.unwrap_or("").trim();
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                self.status.state = "error".into();
-                self.status.error = Some("Invalid radio stream URL".into());
-                write_status(&mut self.status);
-                return;
-            }
+            let raw_url = query.unwrap_or("").trim();
+            // Match preset index if URL matches a known station; fall back to Europa Plus MP3 for AAC-only URLs
+            let mut idx = RADIO_PRESETS_MP3.iter().position(|(_, u)| *u == raw_url).unwrap_or(0);
+            let url = if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+                if raw_url.contains(".aac") || raw_url.contains("/aac/") {
+                    idx = 0;
+                    RADIO_PRESETS_MP3[0].1
+                } else {
+                    raw_url
+                }
+            } else {
+                RADIO_PRESETS_MP3[idx].1
+            };
+            RADIO_PRESET_IDX.store(idx, Ordering::SeqCst);
             let script = format!(
-                "import ssl, subprocess, urllib.request\nctx=ssl.create_default_context()\nctx.check_hostname=False\nctx.verify_mode=ssl.CERT_NONE\nreq=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\nr=urllib.request.urlopen(req, timeout=15, context=ctx)\nd=subprocess.Popen(['/usr/bin/atri-mp3dec'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)\na=subprocess.Popen(['/usr/bin/aplay','-q','-t','raw','-f','S16_LE','-r','44100','-c','2'], stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nd.stdout.close()\nwhile True:\n    b=r.read(16384)\n    if not b: break\n    d.stdin.write(b)\n"
+                "import ssl, subprocess, urllib.request, sys\nctx=ssl.create_default_context()\nctx.check_hostname=False\nctx.verify_mode=ssl.CERT_NONE\nlog=open('/tmp/atrios_radio.log','w',buffering=1)\ntry:\n    req=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\n    r=urllib.request.urlopen(req, timeout=15, context=ctx)\n    log.write('HTTP %s %s\\n' % (r.status, r.headers.get('Content-Type')))\n    d=subprocess.Popen(['/usr/bin/atri-mp3dec'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)\n    a=subprocess.Popen(['/usr/bin/aplay','-q','-D','default','-t','raw','-f','S16_LE','-r','44100','-c','2'], stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=log)\n    d.stdout.close()\n    while True:\n        b=r.read(4096)\n        if not b: break\n        d.stdin.write(b)\n        d.stdin.flush()\nexcept Exception as e:\n    log.write('ERR %r\\n' % (e,))\n"
             );
             let _ = Command::new("/usr/bin/python3")
                 .args(["-u", "-c", &script])
@@ -3007,12 +3052,12 @@ impl PlayerState {
             self.status.station.clear();
             self.status.wave_label.clear();
             self.status.wave_seed_title.clear();
-            self.status.artist = "Интернет-радио".into();
             self.status.album.clear();
             self.status.duration_ms = 0;
             self.status.position_ms = 0;
             self.status.started_ts = now_unix_ms();
             self.status.error = None;
+            sync_radio_neighbors(&mut self.status, idx);
             write_status(&mut self.status);
             return;
         }
@@ -3337,6 +3382,13 @@ impl PlayerState {
     }
 
     fn next_track(&mut self, skipped: bool) {
+        if self.mode == "radio" {
+            let n = RADIO_PRESETS_MP3.len();
+            let next = (RADIO_PRESET_IDX.load(Ordering::SeqCst) + 1) % n;
+            let url = RADIO_PRESETS_MP3[next].1;
+            self.load_mode("radio", Some(url));
+            return;
+        }
         // Natural end-of-track uses smooth crossfade; manual skip ("далее") is instant.
         PENDING_FADE_IN.store(!skipped, Ordering::SeqCst);
         let should_play = !skipped
@@ -3407,6 +3459,14 @@ impl PlayerState {
     }
 
     fn prev_track(&mut self) {
+        if self.mode == "radio" {
+            let n = RADIO_PRESETS_MP3.len();
+            let cur = RADIO_PRESET_IDX.load(Ordering::SeqCst);
+            let prev = (cur + n - 1) % n;
+            let url = RADIO_PRESETS_MP3[prev].1;
+            self.load_mode("radio", Some(url));
+            return;
+        }
         PENDING_FADE_IN.store(false, Ordering::SeqCst);
         // Hard stop at first seen track (index == 0): cannot go back further!
         if self.queue.is_empty() || self.index == 0 {
