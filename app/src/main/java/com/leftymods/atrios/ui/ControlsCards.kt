@@ -165,25 +165,21 @@ fun AudioCard(
                     )
                     Column {
                         Text(
-                            text = "Аудио и громкость",
+                            text = "Громкость",
                             color = TypeUI.TextPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-                        if (speakersDesc.isNotBlank()) {
-                            Text(
-                                text = speakersDesc,
-                                color = TypeUI.TextSecondary,
-                                fontSize = 13.sp
-                            )
-                        }
+
                     }
                 }
                 Text(
                     text = "${volume.toInt()}%",
                     color = accent,
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
             Slider(

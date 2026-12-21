@@ -1691,7 +1691,7 @@ fun AtriOSApp(
                                     activeSpeakerVolume = sliderVol.roundToInt().coerceIn(0, 100),
                                     activeSpeakerPlaying = status.ymusic.state == "playing",
                                     activeSpeakerTrack = status.ymusic.title,
-                                    hasZigbeeSpeakerOnline = connected && (status.model.contains("53") || status.model.contains("Max", ignoreCase = true) || status.model.isBlank() || status.model == "AtriOS Speaker"),
+                                    hasZigbeeSpeakerOnline = (connected || connectedMac != null),
                                     onOpenSpeaker = { speaker ->
                                         openedSpeakerMac = speaker.mac
                                         speakerTab = SpeakerTab.CONTROL
@@ -2132,20 +2132,6 @@ fun AtriOSApp(
                                                     )
                                                 }
                                                 item {
-                                                    OfflineGuardBox(
-                                                        isOnline = isOpenedSpeakerConnected,
-                                                        onOfflineTap = showOfflineSnackbar
-                                                    ) {
-                                                        AtriActionBannerCard(
-                                                            icon = Icons.Rounded.Sensors,
-                                                            title = "Проверить связь с колонкой",
-                                                            subtitle = "Если она в сети, издаст звук и мигнёт",
-                                                            accentColor = palette.accent,
-                                                            onClick = { client.audioTest() }
-                                                        )
-                                                    }
-                                                }
-                                                item {
                                                     AtriSectionTitle(
                                                         text = "Подключения и сервисы",
                                                         modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
@@ -2482,7 +2468,13 @@ fun AtriOSApp(
                                                                                     )
                                                                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                                                                         Text(
-                                                                                            plugin.name,
+                                                                                            when {
+                                                                                                plugin.id.contains("listener") -> "Голос и активация"
+                                                                                                plugin.id.contains("router") -> "Команды и сценарии"
+                                                                                                plugin.id.contains("persona") -> "Интеллект и диалог"
+                                                                                                plugin.id.contains("tts") -> "Озвучка и эмоции"
+                                                                                                else -> plugin.name
+                                                                                            },
                                                                                             color = TypeUI.TextPrimary,
                                                                                             fontWeight = FontWeight.SemiBold,
                                                                                             fontSize = 15.sp,

@@ -571,7 +571,7 @@ fun IntegrationsScreen(
                         )
                     }
                     AtriPillButton(
-                        text = if (spotifyConfigured) "Настроить" else "Подключить",
+                        text = if (spotifyConfigured) "Настроить" else "Войти",
                         accentColor = Color(0xFF1DB954),
                         onClick = { showSpotifyDialog = true }
                     )
@@ -602,6 +602,18 @@ fun IntegrationsScreen(
                             color = Color.White.copy(alpha = 0.78f),
                             fontSize = 13.sp
                         )
+                        val spCtx = androidx.compose.ui.platform.LocalContext.current
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    spCtx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://accounts.spotify.com/")))
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(TypeUI.RadiusPill)
+                        ) {
+                            Text("Войти через аккаунт Spotify", color = Color(0xFF1DB954), fontWeight = FontWeight.SemiBold)
+                        }
                         OutlinedTextField(
                             value = draftClientId,
                             onValueChange = { draftClientId = it.trim() },
