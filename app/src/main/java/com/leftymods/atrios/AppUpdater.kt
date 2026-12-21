@@ -29,7 +29,7 @@ data class AppReleaseInfo(
 )
 
 object AppUpdater {
-    private const val RELEASES_API = "https://api.github.com/repos/leftymods/AtriOS/releases?per_page=10"
+    private const val RELEASES_API = "https://api.github.com/repos/leftymods/AtriOS/releases?per_page=50"
     private const val RELEASES_HTML = "https://github.com/leftymods/AtriOS/releases"
     private const val MAX_APK_BYTES = 200L * 1024L * 1024L
 
