@@ -1690,7 +1690,7 @@ fun AtriOSApp(
                                     activeSpeakerVolume = sliderVol.roundToInt().coerceIn(0, 100),
                                     activeSpeakerPlaying = status.ymusic.state == "playing",
                                     activeSpeakerTrack = status.ymusic.title,
-                                    hasZigbeeSpeakerOnline = connected && (status.model.orEmpty().contains("53") || status.model.orEmpty().contains("Max", ignoreCase = true) || status.model.isNullOrBlank()),
+                                    hasZigbeeSpeakerOnline = connected && (status.model.contains("53") || status.model.contains("Max", ignoreCase = true) || status.model.isBlank() || status.model == "AtriOS Speaker"),
                                     onOpenSpeaker = { speaker ->
                                         openedSpeakerMac = speaker.mac
                                         speakerTab = SpeakerTab.CONTROL
