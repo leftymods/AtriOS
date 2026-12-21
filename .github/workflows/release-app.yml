@@ -74,7 +74,12 @@ jobs:
           rustc --edition=2021 --test atrios_runtime.rs -o /tmp/atrios_runtime_test
           /tmp/atrios_runtime_test
           rustc --edition=2021 -C opt-level=2 --target aarch64-unknown-linux-gnu -C linker=aarch64-linux-gnu-gcc atrios_runtime.rs -o "$GITHUB_WORKSPACE/atrios-runtime-aarch64"
-          aarch64-linux-gnu-gcc -O2 atri_mp3dec.c -lm -ldl -o "$GITHUB_WORKSPACE/atri-mp3dec-aarch64"
+          mkdir -p "$RUNNER_TEMP/faad2_obj"
+          for f in third_party/faad2/libfaad/*.c; do
+            aarch64-linux-gnu-gcc -O2 -DHAVE_CONFIG_H -Ithird_party/faad2 -Ithird_party/faad2/include -Ithird_party/faad2/libfaad -c "$f" -o "$RUNNER_TEMP/faad2_obj/$(basename "$f" .c).o"
+          done
+          aarch64-linux-gnu-ar rcs "$RUNNER_TEMP/faad2_obj/libfaad.a" "$RUNNER_TEMP/faad2_obj"/*.o
+          aarch64-linux-gnu-gcc -O2 -Ithird_party/faad2/include atri_mp3dec.c "$RUNNER_TEMP/faad2_obj/libfaad.a" -lm -ldl -o "$GITHUB_WORKSPACE/atri-mp3dec-aarch64"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
