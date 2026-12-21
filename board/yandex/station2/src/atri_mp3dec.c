@@ -267,6 +267,9 @@ static void send_aec_ref(int fd, const struct sockaddr_un *addr, const int16_t *
 /* ---- Shared DSP pipeline (EQ + Vibe 4-band envelope + ducking + stereo upmix) ---- */
 typedef struct {
     float cur_gain;
+    float fade_gain;
+    float fade_step;
+    int fade_samples_left;
     unsigned int frame_cnt;
     int ducked;
     float lp_bass, lp_mid, prev_x;
@@ -277,6 +280,16 @@ typedef struct {
 static void dsp_reset(dsp_state_t *d) {
     memset(d, 0, sizeof(*d));
     d->cur_gain = 1.0f;
+    d->fade_gain = 1.0f;
+    d->fade_step = 0.0f;
+    d->fade_samples_left = 0;
+}
+
+static void dsp_start_fade(dsp_state_t *d, float start_gain, float target_gain, int samples) {
+    if (samples < 1) samples = 1;
+    d->fade_gain = start_gain;
+    d->fade_step = (target_gain - start_gain) / (float)samples;
+    d->fade_samples_left = samples;
 }
 
 static const int16_t *dsp_process_frame(
@@ -371,14 +384,26 @@ static const int16_t *dsp_process_frame(
         d->ducked = (access(DUCK_FLAG_FILE, F_OK) == 0) ? 1 : 0;
     }
     float target = d->ducked ? 0.35f : 1.0f;
-    if (d->cur_gain != target || d->cur_gain < 0.999f) {
-        float step = (target - d->cur_gain) / (float)(total > 0 ? total : 1);
-        for (int i = 0; i < total; i++) {
-            d->cur_gain += step;
-            int32_t v = (int32_t)((float)pcm[i] * d->cur_gain);
-            if (v > 32767) v = 32767;
-            else if (v < -32768) v = -32768;
-            pcm[i] = (int16_t)v;
+    int need_duck = (d->cur_gain != target || d->cur_gain < 0.999f);
+    int need_fade = (d->fade_samples_left > 0 || d->fade_gain < 0.999f);
+    if (need_duck || need_fade) {
+        float duck_step = need_duck ? ((target - d->cur_gain) / (float)(total > 0 ? total : 1)) : 0.0f;
+        for (int i = 0; i < samples; i++) {
+            if (need_duck) d->cur_gain += duck_step;
+            if (d->fade_samples_left > 0) {
+                d->fade_gain += d->fade_step;
+                d->fade_samples_left--;
+                if (d->fade_gain < 0.0f) d->fade_gain = 0.0f;
+                else if (d->fade_gain > 1.0f) d->fade_gain = 1.0f;
+            }
+            float g = d->cur_gain * d->fade_gain;
+            for (int c = 0; c < ch; c++) {
+                int idx = i * ch + c;
+                int32_t v = (int32_t)((float)pcm[idx] * g);
+                if (v > 32767) v = 32767;
+                else if (v < -32768) v = -32768;
+                pcm[idx] = (int16_t)v;
+            }
         }
         d->cur_gain = target;
     }
@@ -505,7 +530,28 @@ static void drain_ctrl_socket(
         unsigned long gen = 0;
         unsigned long long skip = 0;
         int flag = 0;
-        if (sscanf(msg, "RESET %lu %llu", &gen, &skip) == 2) {
+        int fade_ms = 0;
+        if (sscanf(msg, "RESET_FADE %lu %llu", &gen, &skip) == 2) {
+            alsa->pcm_drop(pcm);
+            alsa->pcm_prepare(pcm);
+            mp3dec_init(mp3d);
+            eq_reset_state();
+            aec_ref_reset();
+            dsp_reset(dsp);
+            dsp_start_fade(dsp, 0.0f, 1.0f, 44100 * 18 / 10);
+            st->active = 1;
+            st->paused = 0;
+            st->eos_pending = 0;
+            st->sent_ready = 0;
+            st->active_gen = (uint32_t)gen;
+            st->skip_samples = (uint64_t)skip;
+            st->filled = 0;
+            st->need_more = 0;
+        } else if (sscanf(msg, "FADE_OUT %d", &fade_ms) == 1) {
+            if (fade_ms < 100) fade_ms = 100;
+            if (fade_ms > 8000) fade_ms = 8000;
+            dsp_start_fade(dsp, dsp->fade_gain, 0.0f, (int)((int64_t)44100 * fade_ms / 1000));
+        } else if (sscanf(msg, "RESET %lu %llu", &gen, &skip) == 2) {
             alsa->pcm_drop(pcm);
             alsa->pcm_prepare(pcm);
             mp3dec_init(mp3d);

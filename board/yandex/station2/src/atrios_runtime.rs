@@ -185,7 +185,12 @@ mod tests {
     #[test]
     fn volume_curves_match_expected_range() {
         assert_eq!(rotaryd::volume_to_raw(0, 255), 0);
+        assert_eq!(rotaryd::volume_to_raw(1, 255), 124);
+        assert_eq!(rotaryd::volume_to_raw(50, 255), 215);
         assert_eq!(rotaryd::volume_to_raw(100, 255), 255);
+        assert_eq!(rotaryd::headphone_volume_to_raw(0), 0);
+        assert_eq!(rotaryd::headphone_volume_to_raw(50), 166);
+        assert_eq!(rotaryd::headphone_volume_to_raw(100), 196);
         assert!(rotaryd::woofer_volume_to_raw(10, 255) >= rotaryd::volume_to_raw(10, 255));
         assert_eq!(rotaryd::woofer_volume_to_raw(40, 251), rotaryd::volume_to_raw(40, 251) + 10);
         assert_eq!(rotaryd::woofer_volume_to_raw(65, 251), rotaryd::volume_to_raw(65, 251) + 10);

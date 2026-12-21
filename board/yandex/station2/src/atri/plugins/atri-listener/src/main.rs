@@ -793,10 +793,22 @@ fn set_speaker_volume_async(pct: i32) {
         .spawn();
 }
 
+const YMUSIC_DUCK_FLAG: &str = "/var/run/atrios/ymusic_duck";
+
+fn set_music_dsp_duck(on: bool) {
+    if on {
+        let _ = std::fs::create_dir_all("/var/run/atrios");
+        let _ = std::fs::write(YMUSIC_DUCK_FLAG, b"1");
+    } else {
+        let _ = std::fs::remove_file(YMUSIC_DUCK_FLAG);
+    }
+}
+
 fn duck_music_volume() -> Option<i32> {
     if !is_music_playing_now() {
         return None;
     }
+    set_music_dsp_duck(true);
     let cur = std::fs::read_to_string("/var/lib/atrios/volume")
         .ok()
         .and_then(|s| s.trim().parse::<i32>().ok())
@@ -805,10 +817,10 @@ fn duck_music_volume() -> Option<i32> {
     let ducked = (cur / 2 - 5).clamp(5, cur);
     if ducked < cur {
         set_speaker_volume_async(ducked);
-        info!(cur, ducked, "ducked music volume for assistant turn");
+        info!(cur, ducked, "ducked music volume (DSP + hw) for assistant turn");
         Some(cur)
     } else {
-        None
+        Some(cur)
     }
 }
 
@@ -1123,6 +1135,7 @@ fn spawn_audio_loop(
 
                 if !tts_now && active_until.is_none() && thinking_until.is_none() {
                     if let Some(orig) = ducked_volume.take() {
+                        set_music_dsp_duck(false);
                         set_speaker_volume_async(orig);
                         info!(orig, "restored music volume after TTS/turn finished");
                     }
@@ -1135,7 +1148,8 @@ fn spawn_audio_loop(
                     if is_assistant_active {
                         info!("atri-listener: hardware button -> cancel/stop assistant");
                         if let Some(orig) = ducked_volume.take() {
-                            set_speaker_volume_async(orig);
+                            set_music_dsp_duck(false);
+                        set_speaker_volume_async(orig);
                             info!(orig, "restored music volume on button cancel");
                         }
                         active_until = None;
@@ -1312,7 +1326,7 @@ fn spawn_audio_loop(
                         .unwrap_or(recent_peak_rms);
                     let check_rms = sustained_rms;
                     let wake_snr_floor = if use_bnr && !is_tts {
-                        (noise_rms * 1.65).max(150.0)
+                        (noise_rms * 1.35).max(120.0)
                     } else if whisper_enabled {
                         (noise_rms * 1.32).max(85.0)
                     } else {
@@ -1363,28 +1377,33 @@ fn spawn_audio_loop(
                         warn!(%phrase, %requested, "ignored OEM wake event that does not match the configured wake word");
                         continue;
                     }
+                    let music_active = use_bnr || is_music_playing_now();
                     if requested == "атри" && active_until.is_none() && !is_tts && use_bnr {
-                        // Music playing: require clear foreground voice above the music bed
-                        let music_wake_floor = (noise_rms * 1.45).max(260.0);
+                        // Music playing: balanced floor so clear foreground "Атри!" wakes reliably
+                        let music_wake_floor = (noise_rms * 1.25).max(160.0);
                         if sustained_rms < music_wake_floor {
                             info!(sustained_rms, noise_rms, music_wake_floor, "ignored low-SNR wake hit during music playback");
                             continue;
                         }
                     }
-                    // Strong foreground voice (>= 5x noise floor and >= 600 RMS) skips flaky
-                    // Stage-3 Vosk OOV check so real "Атри!" never gets dropped as "смотри"/"натри".
-                    // Quiet/medium sounds and music playback (use_bnr) ALWAYS pass through Stage-3 Vosk.
-                    let strong_fg_wake = !use_bnr && !is_music_playing_now() && sustained_rms >= (noise_rms * 5.0).max(600.0);
+                    // Strong foreground voice skips flaky Stage-3 Vosk OOV check so real "Атри!"
+                    // never gets dropped as "смотри"/"натри" — including during music playback.
+                    let strong_fg_wake = if music_active {
+                        sustained_rms >= (noise_rms * 3.0).max(320.0)
+                    } else {
+                        sustained_rms >= (noise_rms * 5.0).max(600.0)
+                    };
                     if requested == "атри" && active_until.is_none() && !is_tts && !strong_fg_wake && wake_verify_ring.len() >= 16000 {
                         if let Some(vosk_engine) = vosk.as_mut() {
                             let ring_bytes: Vec<u8> = wake_verify_ring.iter().copied().collect();
                             let vosk_text = vosk_engine.verify_wake_open_vocab(&ring_bytes);
                             let mut allowed = wake_vosk_allows_atri(&vosk_text);
-                            // Reject empty/unrecognized Vosk output on room sounds or music leakage.
-                            // Only allow empty output for genuine whispered speech above floor when whisper is enabled.
+                            // Reject empty/unrecognized Vosk output on room sounds or weak leakage.
+                            // During music, neural OWW hit above 2x noise floor is accepted even when
+                            // music bed masks Vosk open-vocab decoding.
                             if allowed && vosk_text.is_empty() {
-                                if use_bnr || is_music_playing_now() {
-                                    allowed = false;
+                                if music_active {
+                                    allowed = sustained_rms >= (noise_rms * 2.0).max(200.0);
                                 } else if !whisper_enabled || sustained_rms < (noise_rms * 2.4).max(200.0) {
                                     allowed = false;
                                 }
@@ -1528,7 +1547,8 @@ fn spawn_audio_loop(
                             vosk_engine.reset_full_stream();
                         }
                         if let Some(orig) = ducked_volume.take() {
-                            set_speaker_volume_async(orig);
+                            set_music_dsp_duck(false);
+                        set_speaker_volume_async(orig);
                         }
                         let music_now = is_music_playing_now();
                         let stop_target = voice_stop_target(
@@ -1698,7 +1718,8 @@ fn spawn_audio_loop(
                                 pre_roll.clear();
                                 vosk_engine.reset_full_stream();
                                 if let Some(orig) = ducked_volume.take() {
-                                    set_speaker_volume_async(orig);
+                                    set_music_dsp_duck(false);
+                        set_speaker_volume_async(orig);
                                 }
                                 let _ = sender.emit(AtriMessage::stop());
                                 trigger_light(&["ring", "off"]);
@@ -1843,6 +1864,7 @@ fn spawn_audio_loop(
                     stable_text_frames = 0;
                     vosk_engine.reset_full_stream();
                     if let Some(orig) = ducked_volume.take() {
+                        set_music_dsp_duck(false);
                         set_speaker_volume_async(orig);
                     }
                     let _ = sender.emit(AtriMessage::stop());

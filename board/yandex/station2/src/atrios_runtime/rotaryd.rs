@@ -50,15 +50,76 @@ struct SharedState {
 /// SY6045S speaker master ceiling: 251 = -2.0 dB (prevents tweeter harshness on 20V PVDD).
 pub const SPEAKER_MAX_RAW: i32 = 251;
 
+fn interpolate_curve(pct: i32, pts: &[(i32, i32)]) -> i32 {
+    if pct <= pts[0].0 {
+        return pts[0].1;
+    }
+    let last = pts[pts.len() - 1];
+    if pct >= last.0 {
+        return last.1;
+    }
+    for w in pts.windows(2) {
+        let (x0, y0) = w[0];
+        let (x1, y1) = w[1];
+        if pct >= x0 && pct <= x1 {
+            let dx = x1 - x0;
+            if dx <= 0 {
+                return y1;
+            }
+            let t = (pct - x0) as f64 / dx as f64;
+            return (y0 as f64 + t * (y1 - y0) as f64).round() as i32;
+        }
+    }
+    last.1
+}
+
+/// OpenStation perceptual 0.5 dB-step SY6045S speaker register curve (1% = -65.5 dB, 100% = 0.0 dB).
 pub fn volume_to_raw(pct: i32, zero_db_raw: i32) -> i32 {
+    const SPEAKER_CURVE: &[(i32, i32)] = &[
+        (0, 3),
+        (1, 124),
+        (2, 134),
+        (5, 152),
+        (10, 173),
+        (20, 185),
+        (35, 200),
+        (50, 215),
+        (70, 232),
+        (85, 244),
+        (100, 255),
+    ];
     let pct = pct.clamp(0, 100);
     if pct <= 0 {
         return 0;
     }
-    // Wide -60 dB perceptual curve so 1%..5% has crisp, clearly audible steps (1% = whisper quiet)
-    let db = -60.0 * (1.0 - ((pct as f64) / 100.0).powf(0.50));
-    let raw = ((zero_db_raw as f64) + 2.0 * db).round() as i32;
-    raw.clamp(1, zero_db_raw)
+    let base = interpolate_curve(pct, SPEAKER_CURVE);
+    if zero_db_raw == 255 {
+        return base.clamp(1, 255);
+    }
+    // Preserve exact 0.5 dB slope relative to the requested ceiling (e.g. 251 = -2.0 dB).
+    let scaled = base + (zero_db_raw - 255);
+    scaled.clamp(1, zero_db_raw)
+}
+
+/// OpenStation perceptual 0.5 dB-step ES8156 headphone register curve.
+pub fn headphone_volume_to_raw(pct: i32) -> i32 {
+    const HP_CURVE: &[(i32, i32)] = &[
+        (0, 0),
+        (1, 86),
+        (5, 104),
+        (10, 118),
+        (20, 134),
+        (35, 150),
+        (50, 166),
+        (70, 181),
+        (85, 189),
+        (100, 196),
+    ];
+    let pct = pct.clamp(0, 100);
+    if pct <= 0 {
+        return 0;
+    }
+    interpolate_curve(pct, HP_CURVE).clamp(1, 196)
 }
 
 pub fn woofer_volume_to_raw(pct: i32, zero_db_raw: i32) -> i32 {
@@ -147,7 +208,7 @@ fn set_volume_i2c(last_raw: &Mutex<Option<i32>>, pct: i32, force_switches: bool)
     let pct = pct.clamp(0, 100);
     let raw = volume_to_raw(pct, SPEAKER_MAX_RAW);
     let raw_wfr = woofer_volume_to_raw(pct, SPEAKER_MAX_RAW);
-    let raw_hp = volume_to_raw(pct, 191);
+    let raw_hp = headphone_volume_to_raw(pct);
     let mute_i2c: u8 = if pct == 0 { 0x08 } else { 0x00 };
     let mute_es: u8 = if pct == 0 { 0x00 } else { 0x11 };
 

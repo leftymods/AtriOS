@@ -313,6 +313,9 @@ pub struct YMusicStatus {
     pub repeat: bool,
     pub can_prev: bool,
     pub can_next: bool,
+    pub station: String,
+    pub wave_label: String,
+    pub wave_seed_title: String,
     pub queue_ids: Vec<String>,
     pub queue_album_ids: Vec<String>,
     pub queue_index: usize,
@@ -354,6 +357,9 @@ impl YMusicStatus {
             repeat: false,
             can_prev: false,
             can_next: true,
+            station: String::new(),
+            wave_label: String::new(),
+            wave_seed_title: String::new(),
             queue_ids: Vec::new(),
             queue_album_ids: Vec::new(),
             queue_index: 0,
@@ -432,6 +438,15 @@ impl YMusicStatus {
                 .filter_map(|v| v.as_str().map(|s| s.to_string()))
                 .collect::<Vec<String>>();
         }
+        if let Some(s) = j.get_str("station") {
+            st.station = s.into();
+        }
+        if let Some(s) = j.get_str("wave_label") {
+            st.wave_label = s.into();
+        }
+        if let Some(s) = j.get_str("wave_seed_title") {
+            st.wave_seed_title = s.into();
+        }
         if let Some(n) = j.get("queue_index").and_then(|v| v.as_i64()) {
             st.queue_index = n.max(0) as usize;
         }
@@ -506,6 +521,9 @@ impl YMusicStatus {
             ("can_next", Json::Bool(self.can_next)),
             ("ynison_enabled", Json::Bool(crate::ynison::is_ynison_enabled())),
             ("provider", Json::Str(if self.mode == "radio" { "radio".into() } else { "yandex".into() })),
+            ("station", Json::Str(self.station.clone())),
+            ("wave_label", Json::Str(self.wave_label.clone())),
+            ("wave_seed_title", Json::Str(self.wave_seed_title.clone())),
             (
                 "queue_ids",
                 Json::Arr(
@@ -1796,6 +1814,8 @@ struct PersistentMp3Daemon {
 static PERSISTENT_MP3: std::sync::OnceLock<std::sync::Mutex<Option<PersistentMp3Daemon>>> =
     std::sync::OnceLock::new();
 static NEXT_MP3_GEN: AtomicU32 = AtomicU32::new(1);
+static PENDING_FADE_IN: AtomicBool = AtomicBool::new(false);
+static FADE_OUT_FOR_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn send_mp3dec_ctrl(cmd: &str) {
     if let Ok(sock) = UnixDatagram::unbound() {
@@ -2080,13 +2100,54 @@ fn id3v2_header_len(bytes: &[u8]) -> usize {
     }
 }
 
+fn wave_label_for_station(station: &str) -> String {
+    let s = station.trim();
+    if s.is_empty() || s == "user:onyourwave" {
+        return "Под ваш вкус".into();
+    }
+    match s {
+        "mood:calm" | "mood:chill" => "Спокойно".into(),
+        "mood:energetic" => "Ритмично и бодро".into(),
+        "mood:sad" => "Грустно".into(),
+        "mood:happy" => "Весело".into(),
+        "mood:love" | "mood:romantic" => "Романтично".into(),
+        "activity:party" => "Для вечеринки".into(),
+        "activity:run" | "activity:workout" => "Для тренировки".into(),
+        "activity:work-background" => "Для работы".into(),
+        "activity:sleep" => "Для сна".into(),
+        "activity:driving" => "В дорогу".into(),
+        _ => {
+            if let Some(g) = s.strip_prefix("genre:") {
+                let mut chars = g.chars();
+                match chars.next() {
+                    Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+                    None => "Волна".into(),
+                }
+            } else if let Some(t) = s.strip_prefix("track:") {
+                format!("По треку {t}")
+            } else {
+                "Моя волна".into()
+            }
+        }
+    }
+}
+
 impl ActivePipeline {
-    fn spawn_native(skip_samples: u64) -> Result<(Self, NativeAudioWriter), String> {
+    fn spawn_native_compat(skip_samples: u64) -> Result<(Self, NativeAudioWriter), String> {
+        let fade_in = PENDING_FADE_IN.swap(false, Ordering::SeqCst);
+        Self::spawn_native(skip_samples, fade_in)
+    }
+
+    fn spawn_native(skip_samples: u64, fade_in: bool) -> Result<(Self, NativeAudioWriter), String> {
         if let Ok((stdin, ready_gen, eos_gen, alive, started_at_ms)) = ensure_persistent_mp3_daemon() {
             let gen = NEXT_MP3_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1).max(1);
             let cancel = Arc::new(AtomicBool::new(false));
             started_at_ms.store(now_unix_ms().max(0) as u64, Ordering::Release);
-            send_mp3dec_ctrl(&format!("RESET {gen} {skip_samples}"));
+            if fade_in {
+                send_mp3dec_ctrl(&format!("RESET_FADE {gen} {skip_samples}"));
+            } else {
+                send_mp3dec_ctrl(&format!("RESET {gen} {skip_samples}"));
+            }
             let pipe = Self {
                 backend: PipelineBackend::Persistent { gen, ready_gen, eos_gen, alive },
                 paused: false,
@@ -2155,7 +2216,7 @@ impl ActivePipeline {
     }
 
     fn spawn_from_ram_at(bytes: Vec<u8>, point: Mp3SeekPoint) -> Result<Self, String> {
-        let (pipe, mut dec_in) = Self::spawn_native(point.skip_samples)?;
+        let (pipe, mut dec_in) = Self::spawn_native_compat(point.skip_samples)?;
         thread::spawn(move || {
             if dec_in.write_chunk(&bytes[point.byte_offset..]).is_ok() {
                 dec_in.finish();
@@ -2178,7 +2239,7 @@ impl ActivePipeline {
         if !bin_exists("atri-mp3dec") {
             return Err("Range seek requires atri-mp3dec".into());
         }
-        let (pipe, mut dec_in) = Self::spawn_native(0)?;
+        let (pipe, mut dec_in) = Self::spawn_native_compat(0)?;
         let cancel = pipe.cancel.as_ref().expect("native pipeline cancellation").clone();
         let stream_url = url.to_string();
         let shared = Arc::new((
@@ -2337,7 +2398,7 @@ impl ActivePipeline {
             return Ok(Self { backend: PipelineBackend::Legacy { decoder: dec, sink: None, ready: None }, paused: false, started_at: std::time::Instant::now(), cancel: None });
         }
         if bin_exists("atri-mp3dec") {
-            let (pipe, mut dec_in) = Self::spawn_native(0)?;
+            let (pipe, mut dec_in) = Self::spawn_native_compat(0)?;
             let cancel = pipe.cancel.as_ref().expect("native pipeline cancellation").clone();
             let stream_url = url.to_string();
             let cache_tid = track_id.to_string();
@@ -2802,6 +2863,7 @@ impl PlayerState {
 
     fn start_current_track(&mut self) {
         let gen = self.bump_gen();
+        FADE_OUT_FOR_SEQ.store(0, Ordering::SeqCst);
         self.pending_play_at = None;
         if let Some(p) = self.pipeline.take() {
             p.stop();
@@ -2931,6 +2993,9 @@ impl PlayerState {
                 });
                 self.mode = "wave".into();
                 self.active_station = "user:onyourwave".into();
+                self.status.station = "user:onyourwave".into();
+                self.status.wave_label = wave_label_for_station("user:onyourwave");
+                self.status.wave_seed_title.clear();
                 self.batch_id = bid;
                 self.wave_refill_inflight = false;
                 self.seen_track_ids.clear();
@@ -3014,6 +3079,9 @@ impl PlayerState {
                             "station_paused" => "station".into(),
                             _ => mode,
                         };
+                        self.status.station = station.clone();
+                        self.status.wave_label = wave_label_for_station(&station);
+                        if !station.starts_with("track:") { self.status.wave_seed_title.clear(); }
                         self.active_station = station;
                         if !batch_id.is_empty() {
                             self.batch_id = batch_id;
@@ -3210,6 +3278,8 @@ impl PlayerState {
     }
 
     fn next_track(&mut self, skipped: bool) {
+        // Natural end-of-track uses smooth crossfade; manual skip ("далее") is instant.
+        PENDING_FADE_IN.store(!skipped, Ordering::SeqCst);
         let should_play = !skipped
             || self.pending_play_at.is_some()
             || self.status.state == "loading"
@@ -3278,6 +3348,7 @@ impl PlayerState {
     }
 
     fn prev_track(&mut self) {
+        PENDING_FADE_IN.store(false, Ordering::SeqCst);
         // Hard stop at first seen track (index == 0): cannot go back further!
         if self.queue.is_empty() || self.index == 0 {
             self.sync_neighbors_to_status();
@@ -3760,6 +3831,20 @@ fn run_daemon() -> i32 {
             player.status.state = "playing".into();
             player.status.started_ts = now_unix_ms();
             write_status(&mut player.status);
+        }
+        // Smooth fade-out during the last ~2.8s of a track (only on natural playback, not radio/repeat-one)
+        if player.status.state == "playing"
+            && player.mode != "radio"
+            && !player.repeat_one
+            && player.status.duration_ms > 15_000
+        {
+            let cur_pos = position_at(&player.status, now_unix_ms());
+            let rem = player.status.duration_ms.saturating_sub(cur_pos);
+            let cur_key = player.status.seq.max(1);
+            if rem > 0 && rem <= 2_800 && FADE_OUT_FOR_SEQ.load(Ordering::SeqCst) != cur_key {
+                FADE_OUT_FOR_SEQ.store(cur_key, Ordering::SeqCst);
+                send_mp3dec_ctrl("FADE_OUT 2600");
+            }
         }
         let finished = player.pipeline.as_mut().is_some_and(ActivePipeline::is_finished);
         if finished {
