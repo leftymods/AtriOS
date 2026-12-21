@@ -3024,21 +3024,16 @@ impl PlayerState {
         // Native Internet Radio mode (never requires Yandex Music login, never hijacks Ynison!)
         if mode == "radio" {
             let raw_url = query.unwrap_or("").trim();
-            // Match preset index if URL matches a known station; fall back to Europa Plus MP3 for AAC-only URLs
-            let mut idx = RADIO_PRESETS_MP3.iter().position(|(_, u)| *u == raw_url).unwrap_or(0);
+            // Match preset index if URL matches a known station; atri-mp3dec now decodes both MP3 and ADTS AAC/AAC+ natively.
+            let idx = RADIO_PRESETS_MP3.iter().position(|(_, u)| *u == raw_url).unwrap_or(0);
             let url = if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
-                if raw_url.contains(".aac") || raw_url.contains("/aac/") {
-                    idx = 0;
-                    RADIO_PRESETS_MP3[0].1
-                } else {
-                    raw_url
-                }
+                raw_url
             } else {
                 RADIO_PRESETS_MP3[idx].1
             };
             RADIO_PRESET_IDX.store(idx, Ordering::SeqCst);
             let script = format!(
-                "import ssl, subprocess, urllib.request, sys\nctx=ssl.create_default_context()\nctx.check_hostname=False\nctx.verify_mode=ssl.CERT_NONE\nlog=open('/tmp/atrios_radio.log','w',buffering=1)\ntry:\n    req=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\n    r=urllib.request.urlopen(req, timeout=15, context=ctx)\n    ct=(r.headers.get('Content-Type') or '').lower()\n    log.write('HTTP %s %s\\n' % (r.status, ct))\n    if ('aac' in ct) or ('ogg' in ct) or ('mpeg' not in ct and 'mp3' not in ct and ct != ''):\n        log.write('NON_MP3_FALLBACK -> europaplus256.mp3\\n')\n        r.close()\n        req=urllib.request.Request('http://ep256.hostingradio.ru:8052/europaplus256.mp3', headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\n        r=urllib.request.urlopen(req, timeout=15, context=ctx)\n    d=subprocess.Popen(['/usr/bin/atri-mp3dec'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)\n    a=subprocess.Popen(['/usr/bin/aplay','-q','-D','default','-t','raw','-f','S16_LE','-r','44100','-c','2'], stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=log)\n    d.stdout.close()\n    while True:\n        b=r.read(4096)\n        if not b: break\n        d.stdin.write(b)\n        d.stdin.flush()\nexcept Exception as e:\n    log.write('ERR %r\\n' % (e,))\n"
+                "import ssl, subprocess, urllib.request, sys\nctx=ssl.create_default_context()\nctx.check_hostname=False\nctx.verify_mode=ssl.CERT_NONE\nlog=open('/tmp/atrios_radio.log','w',buffering=1)\ntry:\n    req=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\n    r=urllib.request.urlopen(req, timeout=15, context=ctx)\n    ct=(r.headers.get('Content-Type') or '').lower()\n    log.write('HTTP %s %s\\n' % (r.status, ct))\n    if 'ogg' in ct:\n        log.write('OGG_FALLBACK -> europaplus256.mp3\\n')\n        r.close()\n        req=urllib.request.Request('http://ep256.hostingradio.ru:8052/europaplus256.mp3', headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\n        r=urllib.request.urlopen(req, timeout=15, context=ctx)\n    d=subprocess.Popen(['/usr/bin/atri-mp3dec'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)\n    a=subprocess.Popen(['/usr/bin/aplay','-q','-D','default','-t','raw','-f','S16_LE','-r','44100','-c','2'], stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=log)\n    d.stdout.close()\n    while True:\n        b=r.read(4096)\n        if not b: break\n        d.stdin.write(b)\n        d.stdin.flush()\nexcept Exception as e:\n    log.write('ERR %r\\n' % (e,))\n"
             );
             let _ = Command::new("/usr/bin/python3")
                 .args(["-u", "-c", &script])

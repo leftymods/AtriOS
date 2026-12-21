@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define MINIMP3_IMPLEMENTATION
 #include "minimp3.h"
+#include "neaacdec.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -853,16 +854,226 @@ static int run_alsa_daemon(const char *ctrl_path) {
     return 0;
 }
 
+/* ---- ADTS AAC / HE-AAC (AAC+) decoding via vendored FAAD2 ---- */
+typedef struct {
+    double pos;
+    int16_t prev_l;
+    int16_t prev_r;
+    int has_prev;
+} aac_resamp_t;
+
+static size_t emit_pcm_44100(
+    const int16_t *in_stereo,
+    int in_samples,
+    int in_sr,
+    aac_resamp_t *rs,
+    int aec_fd,
+    const struct sockaddr_un *aec_addr
+) {
+    if (in_samples <= 0) return 0;
+    if (in_sr <= 0 || in_sr == 44100) {
+        send_aec_ref(aec_fd, aec_addr, in_stereo, (size_t)in_samples, 44100.0);
+        fwrite(in_stereo, sizeof(int16_t), (size_t)in_samples * 2, stdout);
+        return (size_t)in_samples;
+    }
+    static int16_t out_buf[8192 * 2];
+    const double step = (double)in_sr / 44100.0;
+    size_t out_n = 0;
+    while (rs->pos < (double)in_samples && out_n < 8192) {
+        int i0 = (int)floor(rs->pos);
+        double frac = rs->pos - (double)i0;
+        int16_t l0, r0, l1, r1;
+        if (i0 < 0) {
+            l0 = rs->has_prev ? rs->prev_l : in_stereo[0];
+            r0 = rs->has_prev ? rs->prev_r : in_stereo[1];
+            l1 = in_stereo[0];
+            r1 = in_stereo[1];
+        } else {
+            l0 = in_stereo[i0 * 2];
+            r0 = in_stereo[i0 * 2 + 1];
+            if (i0 + 1 < in_samples) {
+                l1 = in_stereo[(i0 + 1) * 2];
+                r1 = in_stereo[(i0 + 1) * 2 + 1];
+            } else {
+                l1 = l0;
+                r1 = r0;
+            }
+        }
+        out_buf[out_n * 2]     = (int16_t)((double)l0 + ((double)l1 - (double)l0) * frac);
+        out_buf[out_n * 2 + 1] = (int16_t)((double)r0 + ((double)r1 - (double)r0) * frac);
+        out_n++;
+        rs->pos += step;
+    }
+    rs->pos -= (double)in_samples;
+    rs->prev_l = in_stereo[(in_samples - 1) * 2];
+    rs->prev_r = in_stereo[(in_samples - 1) * 2 + 1];
+    rs->has_prev = 1;
+    if (out_n > 0) {
+        send_aec_ref(aec_fd, aec_addr, out_buf, out_n, 44100.0);
+        fwrite(out_buf, sizeof(int16_t), out_n * 2, stdout);
+    }
+    return out_n;
+}
+
+static size_t id3v2_tag_len(const uint8_t *p, size_t n) {
+    if (n >= 10 && p[0] == 'I' && p[1] == 'D' && p[2] == '3' &&
+        p[3] != 0xFF && p[4] != 0xFF &&
+        (p[6] & 0x80) == 0 && (p[7] & 0x80) == 0 &&
+        (p[8] & 0x80) == 0 && (p[9] & 0x80) == 0) {
+        size_t sz = ((size_t)p[6] << 21) | ((size_t)p[7] << 14) |
+                    ((size_t)p[8] << 7) | (size_t)p[9];
+        size_t footer = (p[3] == 4 && (p[5] & 0x10)) ? 10 : 0;
+        return 10 + sz + footer;
+    }
+    return 0;
+}
+
+/* Returns 1 if p[0..n) begins with a valid ADTS AAC frame header (layer == 00). */
+static int is_adts_header(const uint8_t *p, size_t n, size_t *out_len) {
+    if (n < 7) return 0;
+    if (p[0] != 0xFF || (p[1] & 0xF6) != 0xF0) return 0;
+    unsigned sr_idx = (p[2] >> 2) & 0x0Fu;
+    if (sr_idx >= 13u) return 0;
+    size_t flen = ((size_t)(p[3] & 0x03u) << 11) |
+                  ((size_t)p[4] << 3) |
+                  ((size_t)(p[5] >> 5) & 0x07u);
+    if (flen < 7 || flen > 8192) return 0;
+    if (n >= flen + 2) {
+        if (p[flen] != 0xFF || (p[flen + 1] & 0xF6) != 0xF0) return 0;
+    }
+    if (out_len) *out_len = flen;
+    return 1;
+}
+
+static int run_aac_stream(
+    uint8_t *buf,
+    size_t filled,
+    int eof,
+    dsp_state_t *dsp,
+    int aec_fd,
+    const struct sockaddr_un *aec_addr
+) {
+    static int16_t stereo_scratch[8192 * 2];
+    NeAACDecHandle haac = NeAACDecOpen();
+    if (!haac) {
+        fprintf(stderr, "atri-mp3dec: NeAACDecOpen failed\n");
+        return 1;
+    }
+    NeAACDecConfigurationPtr cfg = NeAACDecGetCurrentConfiguration(haac);
+    if (cfg) {
+        cfg->outputFormat = FAAD_FMT_16BIT;
+        cfg->downMatrix = 1;
+        cfg->defObjectType = LC;
+        cfg->dontUpSampleImplicitSBR = 0;
+        NeAACDecSetConfiguration(haac, cfg);
+    }
+
+    int inited = 0;
+    unsigned long sr = 44100;
+    unsigned char ch = 2;
+    int wrote_pcm = 0;
+    aac_resamp_t rs;
+    memset(&rs, 0, sizeof(rs));
+
+    while (!eof || filled > 0) {
+        if (!eof && filled < 8192) {
+            ssize_t n = read(STDIN_FILENO, buf + filled, INBUF_SZ - filled);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                perror("Reading AAC input");
+                break;
+            }
+            if (n == 0) eof = 1;
+            else filled += (size_t)n;
+            if (!eof && filled < 2048) continue;
+        }
+        if (filled == 0) break;
+
+        if (!inited) {
+            /* Resync to ADTS header before NeAACDecInit */
+            size_t skip = 0;
+            size_t flen = 0;
+            while (skip + 7 <= filled && !is_adts_header(buf + skip, filled - skip, &flen)) {
+                skip++;
+            }
+            if (skip > 0) {
+                if (skip >= filled) { filled = 0; continue; }
+                memmove(buf, buf + skip, filled - skip);
+                filled -= skip;
+            }
+            if (filled < 1024 && !eof) continue;
+            long consumed = NeAACDecInit(haac, buf, (unsigned long)filled, &sr, &ch);
+            if (consumed < 0) {
+                if (filled > 1) { memmove(buf, buf + 1, filled - 1); filled--; }
+                else filled = 0;
+                continue;
+            }
+            if ((size_t)consumed > 0) {
+                size_t c = (size_t)consumed;
+                if (c >= filled) filled = 0;
+                else { memmove(buf, buf + c, filled - c); filled -= c; }
+            }
+            if (sr < 8000 || sr > 96000) sr = 44100;
+            eq_calc_coeffs((int)sr);
+            inited = 1;
+            fprintf(stderr, "atri-mp3dec: AAC initialized (%lu Hz, %u ch)\n", sr, (unsigned)ch);
+            continue;
+        }
+
+        if (filled < 7 && !eof) continue;
+        NeAACDecFrameInfo hinfo;
+        memset(&hinfo, 0, sizeof(hinfo));
+        void *pcm_ptr = NeAACDecDecode(haac, &hinfo, buf, (unsigned long)filled);
+        size_t consume = (size_t)hinfo.bytesconsumed;
+        if (consume == 0) {
+            if (hinfo.error != 0) {
+                consume = 1;
+            } else if (!eof && filled < INBUF_SZ) {
+                ssize_t n = read(STDIN_FILENO, buf + filled, INBUF_SZ - filled);
+                if (n > 0) { filled += (size_t)n; continue; }
+                if (n == 0) { eof = 1; continue; }
+                if (errno == EINTR) continue;
+                break;
+            } else {
+                consume = 1;
+            }
+        }
+        if (consume >= filled) filled = 0;
+        else { memmove(buf, buf + consume, filled - consume); filled -= consume; }
+
+        if (hinfo.error != 0 || !pcm_ptr || hinfo.samples == 0 || hinfo.channels == 0) {
+            continue;
+        }
+        unsigned long out_sr = hinfo.samplerate ? hinfo.samplerate : sr;
+        int out_ch = (int)hinfo.channels;
+        int frame_samples = (int)(hinfo.samples / (unsigned long)out_ch);
+        if (frame_samples <= 0 || frame_samples > 8192) continue;
+
+        int16_t *pcm_i16 = (int16_t *)pcm_ptr;
+        const int16_t *out = dsp_process_frame(dsp, pcm_i16, frame_samples, out_ch, (int)out_sr, stereo_scratch);
+        emit_pcm_44100(out, frame_samples, (int)out_sr, &rs, aec_fd, aec_addr);
+        wrote_pcm = 1;
+    }
+
+    NeAACDecClose(haac);
+    unlink(AUDIO_ENV_FILE);
+    if (fflush(stdout) != 0) return 1;
+    return wrote_pcm ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--alsa-daemon") == 0) {
         return run_alsa_daemon(argv[2]);
     }
     uint64_t skip_samples = 0;
-    if (argc != 1) {
+    int force_aac = 0;
+    if (argc == 2 && strcmp(argv[1], "--aac") == 0) {
+        force_aac = 1;
+    } else if (argc != 1) {
         char *end = NULL;
         if (argc != 3 || strcmp(argv[1], "--skip-samples") != 0 ||
             argv[2][0] < '0' || argv[2][0] > '9') {
-            fprintf(stderr, "Usage: atri-mp3dec [--skip-samples N | --alsa-daemon CTRL_SOCK]\n");
+            fprintf(stderr, "Usage: atri-mp3dec [--aac | --skip-samples N | --alsa-daemon CTRL_SOCK]\n");
             return 2;
         }
         errno = 0;
@@ -888,6 +1099,58 @@ int main(int argc, char **argv) {
     int eof = 0;
     int need_more = 0;
     int wrote_pcm = 0;
+    int codec_decided = (skip_samples > 0); /* --skip-samples is always MP3 */
+
+    /* Read initial probe chunk to auto-detect ADTS AAC / HE-AAC (AAC+) vs MP3. */
+    if (!codec_decided) {
+        if (force_aac) {
+            return run_aac_stream(buf, filled, eof, &dsp, aec_fd, &aec_addr);
+        }
+        while (!eof && filled < MP3_READ_AHEAD) {
+            ssize_t n = read(STDIN_FILENO, buf + filled, INBUF_SZ - filled);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                perror("Reading audio input");
+                return 1;
+            }
+            if (n == 0) eof = 1;
+            else filled += (size_t)n;
+        }
+        /* Skip leading ID3v2 tag if present before probing sync word */
+        size_t id3_len = id3v2_tag_len(buf, filled);
+        while (id3_len > 0) {
+            if (id3_len <= filled) {
+                memmove(buf, buf + id3_len, filled - id3_len);
+                filled -= id3_len;
+                break;
+            }
+            id3_len -= filled;
+            filled = 0;
+            if (eof) break;
+            ssize_t n = read(STDIN_FILENO, buf, INBUF_SZ);
+            if (n <= 0) { eof = 1; break; }
+            filled = (size_t)n;
+        }
+        if (filled >= 7) {
+            size_t flen = 0;
+            size_t probe_lim = filled < 512 ? filled : 512;
+            for (size_t i = 0; i + 7 <= probe_lim; i++) {
+                if (is_adts_header(buf + i, filled - i, &flen)) {
+                    if (i > 0) {
+                        memmove(buf, buf + i, filled - i);
+                        filled -= i;
+                    }
+                    fprintf(stderr, "atri-mp3dec: detected ADTS AAC/AAC+ stream\n");
+                    return run_aac_stream(buf, filled, eof, &dsp, aec_fd, &aec_addr);
+                }
+                /* If we hit a valid MP3 sync first, keep MP3 decoder. */
+                if (buf[i] == 0xFF && (buf[i + 1] & 0xE0) == 0xE0 && (buf[i + 1] & 0x06) != 0x00) {
+                    break;
+                }
+            }
+        }
+        codec_decided = 1;
+    }
 
     while (!eof || filled > 0) {
         if (!eof && (need_more || filled < MP3_READ_AHEAD)) {

@@ -65,7 +65,15 @@ bash "$PROJECT_ROOT/scripts/build_audio_dsp.sh" \
 
 # 2. Build atri-mp3dec ONLY when MOD_YMUSIC=true
 if [ "${MOD_YMUSIC:-true}" = "true" ]; then
-    "$CC_BIN" -O2 "$SRC_DIR/atri_mp3dec.c" -lm -ldl -o "$STAGE_DIR/usr/bin/atri-mp3dec"
+    FAAD_OBJ_DIR="$(mktemp -d)"
+    AR_BIN="${CC_BIN%-gcc}-ar"
+    [ -x "$(command -v "$AR_BIN" 2>/dev/null || true)" ] || AR_BIN="ar"
+    for f in "$SRC_DIR/third_party/faad2/libfaad/"*.c; do
+        "$CC_BIN" -O2 -DHAVE_CONFIG_H -I"$SRC_DIR/third_party/faad2" -I"$SRC_DIR/third_party/faad2/include" -I"$SRC_DIR/third_party/faad2/libfaad" -c "$f" -o "$FAAD_OBJ_DIR/$(basename "$f" .c).o"
+    done
+    "$AR_BIN" rcs "$FAAD_OBJ_DIR/libfaad.a" "$FAAD_OBJ_DIR"/*.o
+    "$CC_BIN" -O2 -I"$SRC_DIR/third_party/faad2/include" "$SRC_DIR/atri_mp3dec.c" "$FAAD_OBJ_DIR/libfaad.a" -lm -ldl -o "$STAGE_DIR/usr/bin/atri-mp3dec"
+    rm -rf "$FAAD_OBJ_DIR"
     chmod 755 "$STAGE_DIR/usr/bin/atri-mp3dec"
     echo "[modules] built atri-mp3dec ($(stat -c %s "$STAGE_DIR/usr/bin/atri-mp3dec") bytes)"
 else
