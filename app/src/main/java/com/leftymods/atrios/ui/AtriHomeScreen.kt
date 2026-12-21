@@ -51,10 +51,20 @@ private fun resolveWaveBadgeStyle(
     station: String,
     waveLabel: String,
     waveSeedTitle: String,
+    radioTitle: String,
     fallbackAccent: Color
 ): WaveBadgeStyle? {
     val st = station.lowercase()
     val ml = mode.lowercase()
+    if (ml == "radio") {
+        val label = radioTitle.trim()
+        return WaveBadgeStyle(
+            title = if (label.isNotBlank()) "Радио · $label" else "Радио",
+            subtitle = "Нажмите × для Моей волны",
+            color = Color(0xFF4DA3FF),
+            canClearSeed = true
+        )
+    }
     val isWave = ml == "wave" || ml == "station" || st.isNotBlank() || waveLabel.isNotBlank() || waveSeedTitle.isNotBlank()
     if (!isWave) return null
     val hasSeed = waveSeedTitle.isNotBlank() || (st.isNotBlank() && st != "user:onyourwave")
@@ -151,6 +161,7 @@ fun AtriHomeScreen(
                 isPlaying = isPlaying || isLoading,
                 palette = palette,
                 coverUrl = ym.coverUrl,
+                audioColorMode = ym.mode.equals("radio", ignoreCase = true),
                 audioBass = ym.audioBass,
                 audioMid = ym.audioMid,
                 audioHigh = ym.audioHigh,
@@ -208,12 +219,14 @@ fun AtriHomeScreen(
             }
 
 
-            // Mood-colored "Моя волна" banner under Atri Station header with × clear/sync button
+            // Mood-colored "Моя волна" banner or "Радио ×" switch pill under Atri Station header
+            val isRadioMode = ym.mode.equals("radio", ignoreCase = true)
             val waveBadge = resolveWaveBadgeStyle(
                 mode = ym.mode,
                 station = ym.station,
                 waveLabel = ym.waveLabel,
                 waveSeedTitle = ym.waveSeedTitle,
+                radioTitle = ym.title,
                 fallbackAccent = palette.accent
             )
             if (waveBadge != null) {
@@ -227,7 +240,13 @@ fun AtriHomeScreen(
                         .padding(top = if (embeddedInSpeakerView) 74.dp else 80.dp, start = 16.dp, end = 16.dp)
                         .clip(RoundedCornerShape(TypeUI.RadiusPill))
                         .clickable {
-                            if (ym.loggedIn) showWaveSheet = true else onOpenIntegrations()
+                            if (isRadioMode) {
+                                onPlayWavePreset("wave", null)
+                            } else if (ym.loggedIn) {
+                                showWaveSheet = true
+                            } else {
+                                onOpenIntegrations()
+                            }
                         }
                 ) {
                     Row(
@@ -291,7 +310,7 @@ fun AtriHomeScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Сбросить волну по треку",
+                                    contentDescription = if (isRadioMode) "Переключиться на Мою волну" else "Сбросить волну по треку",
                                     tint = onSurface,
                                     modifier = Modifier.size(13.dp)
                                 )

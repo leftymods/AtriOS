@@ -219,6 +219,7 @@ fun SingleLiquidBlobShaderAura(
     isPlaying: Boolean,
     palette: AppPalette,
     coverUrl: String = "",
+    audioColorMode: Boolean = false,
     audioBass: Float = 0f,
     audioMid: Float = 0f,
     audioHigh: Float = 0f,
@@ -227,18 +228,58 @@ fun SingleLiquidBlobShaderAura(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = rememberReducedMotion()
-    var extracted by remember(coverUrl) { mutableStateOf(CoverArtCache.getColors(coverUrl)) }
-    LaunchedEffect(coverUrl) {
-        if (coverUrl.isNotBlank()) {
+    var extracted by remember(coverUrl, audioColorMode) {
+        mutableStateOf(if (audioColorMode) null else CoverArtCache.getColors(coverUrl))
+    }
+    LaunchedEffect(coverUrl, audioColorMode) {
+        if (!audioColorMode && coverUrl.isNotBlank()) {
             CoverArtCache.load(coverUrl)
             extracted = CoverArtCache.getColors(coverUrl)
         } else {
             extracted = null
         }
     }
-    val col1 by animateColorAsState(extracted?.c1 ?: palette.aura1, if (reducedMotion) snap() else tween(800), label = "bc1")
-    val col2 by animateColorAsState(extracted?.c2 ?: palette.aura2, if (reducedMotion) snap() else tween(800), label = "bc2")
-    val col3 by animateColorAsState(extracted?.c3 ?: palette.aura3, if (reducedMotion) snap() else tween(800), label = "bc3")
+
+    // Continuous smooth time counter (no jump at 2*PI so snoise3 & triNoise3D flow seamlessly forever)
+    var shaderTime by remember { mutableFloatStateOf(0f) }
+
+    // For radio (no album art), derive a rich, shifting 3-color palette directly from live audio bands.
+    val audioPalette: Triple<Color, Color, Color>? = if (audioColorMode && isPlaying) {
+        val drift = (shaderTime * 14f) % 360f
+        val energy = audioEnergy.coerceIn(0f, 1f)
+        val bass = audioBass.coerceIn(0f, 1f)
+        val mid = audioMid.coerceIn(0f, 1f)
+        val high = audioHigh.coerceIn(0f, 1f)
+        val beat = audioBeat.coerceIn(0f, 1f)
+        val h1 = (205f + drift + bass * 135f + beat * 28f) % 360f
+        val h2 = (h1 + 65f + mid * 95f) % 360f
+        val h3 = (h2 + 75f + high * 110f) % 360f
+        val sat = (0.72f + energy * 0.22f + beat * 0.06f).coerceIn(0.68f, 0.96f)
+        val valBase = (0.72f + energy * 0.22f + beat * 0.06f).coerceIn(0.70f, 0.98f)
+        Triple(
+            Color.hsv(h1, sat, valBase),
+            Color.hsv(h2, (sat - 0.05f).coerceIn(0.62f, 0.94f), (valBase - 0.04f).coerceIn(0.68f, 0.96f)),
+            Color.hsv(h3, (sat - 0.08f).coerceIn(0.58f, 0.92f), (valBase + 0.04f).coerceIn(0.74f, 1.0f))
+        )
+    } else {
+        null
+    }
+
+    val col1 by animateColorAsState(
+        audioPalette?.first ?: extracted?.c1 ?: palette.aura1,
+        if (reducedMotion) snap() else tween(if (audioColorMode) 550 else 800),
+        label = "bc1"
+    )
+    val col2 by animateColorAsState(
+        audioPalette?.second ?: extracted?.c2 ?: palette.aura2,
+        if (reducedMotion) snap() else tween(if (audioColorMode) 550 else 800),
+        label = "bc2"
+    )
+    val col3 by animateColorAsState(
+        audioPalette?.third ?: extracted?.c3 ?: palette.aura3,
+        if (reducedMotion) snap() else tween(if (audioColorMode) 550 else 800),
+        label = "bc3"
+    )
 
     val bassSmooth by animateFloatAsState(
         if (isPlaying) (audioBass + audioEnergy * 0.25f).coerceIn(0f, 1f) else 0.08f,
@@ -261,8 +302,6 @@ fun SingleLiquidBlobShaderAura(
         label = "bbt"
     )
 
-    // Continuous smooth time counter (no jump at 2*PI so snoise3 & triNoise3D flow seamlessly forever)
-    var shaderTime by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(isPlaying, reducedMotion) {
         if (reducedMotion) return@LaunchedEffect
         var lastNs = withFrameNanos { it }
