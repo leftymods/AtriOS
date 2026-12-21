@@ -172,7 +172,7 @@ private enum class SpeakerSettingsPage(val title: String, val subtitle: String, 
     SOUND("Звук и эквалайзер", "Громкость, эквалайзер, качество", Icons.Rounded.GraphicEq),
     QUALITY("Качество музыки", "Поток Яндекс Музыки для следующих треков", Icons.Rounded.MusicNote),
     LIGHTING("Экран и кольцо", "Индикация на колонке", Icons.Rounded.LightMode),
-    PLUGINS("Ассистент и плагины", "Слово активации и настройки служб", Icons.Rounded.AutoAwesome),
+    PLUGINS("Ассистент и службы", "Слово активации и настройки служб", Icons.Rounded.AutoAwesome),
     ROOM("Комната и имя", "Расположение колонки в доме", Icons.Rounded.Home),
     TIME("Регион, время и погода", "Часовой пояс, NTP и город погоды", Icons.Rounded.Schedule),
     FIRMWARE_OTA("Обновление прошивки (OTA)", "Прошивка колонки", Icons.Rounded.SystemUpdate),
@@ -2215,7 +2215,7 @@ fun AtriOSApp(
                                                                 HorizontalDivider(color = TypeUI.Hairline, modifier = Modifier.padding(start = 68.dp))
                                                                 AtriSettingsRow(
                                                                     icon = Icons.Rounded.AutoAwesome,
-                                                                    title = "Ассистент и плагины",
+                                                                    title = "Ассистент и службы",
                                                                     subtitle = if (atriPluginSupport) "Активация и ${atriPlugins.size} модулей" else "Слово активации и службы",
                                                                     accentColor = palette.accent,
                                                                     onClick = {
@@ -2419,7 +2419,7 @@ fun AtriOSApp(
                                                                     atriPlugins.isEmpty() -> {
                                                                         AtriSurfaceCard(containerColor = palette.cardBg) {
                                                                             AtriSectionTitle(
-                                                                                text = "Плагины пока не установлены",
+                                                                                text = "Службы пока не установлены",
                                                                                 subtitle = "Здесь отображаются нативные сервисы Atri: модули активации, VAD, STT, TTS и обработки намерений."
                                                                             )
                                                                         }
@@ -2636,7 +2636,7 @@ fun AtriOSApp(
                                                                     }
                                                                 }
                                                                 Text(
-                                                                    "Каждый модуль показывает готовность и ошибку запуска. Настройки берутся из манифеста; новые версии и плагины устанавливаются только подписанным OTA-пакетом.",
+                                                                    "Каждый модуль показывает готовность и ошибку запуска. Настройки берутся из манифеста; новые версии и службы устанавливаются только подписанным OTA-пакетом.",
                                                                     color = TypeUI.TextSecondary,
                                                                     fontSize = 12.sp,
                                                                     lineHeight = 17.sp
