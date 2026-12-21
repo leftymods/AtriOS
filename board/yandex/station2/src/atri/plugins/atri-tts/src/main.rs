@@ -222,7 +222,7 @@ impl TtsAudioPlugin {
         });
     }
 
-    fn speak_async(&self, utterance: String, whisper: bool, emotion: String) {
+    fn speak_async(&self, utterance: String, whisper: bool, emotion: String, no_followup: bool) {
         self.stop_playback();
         self.cancelled.store(false, Ordering::SeqCst);
         let my_gen = SPEAK_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -388,7 +388,13 @@ impl TtsAudioPlugin {
                 || SPEAK_GEN.load(Ordering::SeqCst) != my_gen;
             let _ = sender.emit(AtriMessage::new(
                 MSG_AUDIO_OUTPUT_END,
-                if interrupted { json!({"stopped": true}) } else { json!({}) },
+                if interrupted {
+                    json!({"stopped": true})
+                } else if no_followup {
+                    json!({"no_followup": true})
+                } else {
+                    json!({})
+                },
             ));
             if interrupted {
                 set_visual_state(&["off"], &["clock"], "clock");
@@ -440,7 +446,8 @@ impl AtriPlugin for TtsAudioPlugin {
                     .unwrap_or("neutral")
                     .to_string();
                 if !utterance.is_empty() {
-                    self.speak_async(utterance, whisper, emotion);
+                    let no_followup = message.data.get("no_followup").and_then(|v| v.as_bool()).unwrap_or(false);
+                self.speak_async(utterance, whisper, emotion, no_followup);
                 }
                 Vec::new()
             }

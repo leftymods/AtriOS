@@ -97,6 +97,14 @@ fn adjust_volume(delta: i32) {
 const RADIO_PID_FILE: &str = "/var/run/atrios/radio.pid";
 const RADIO_STATUS_FILE: &str = "/var/run/atrios/radio_status.json";
 
+fn speak_no_followup(text: impl Into<String>, whisper: bool) -> AtriMessage {
+    let mut m = AtriMessage::speak(text.into(), "ru-ru", whisper);
+    if let Some(obj) = m.data.as_object_mut() {
+        obj.insert("no_followup".into(), serde_json::json!(true));
+    }
+    m
+}
+
 fn stop_internet_radio() {
     if let Ok(pid_txt) = std::fs::read_to_string(RADIO_PID_FILE) {
         let pid = pid_txt.trim();
@@ -109,6 +117,12 @@ fn stop_internet_radio() {
                 .status();
         }
     }
+    let _ = Command::new("/usr/bin/pkill")
+        .args(["-f", "AtriOS-Radio/1.0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
     let _ = std::fs::remove_file(RADIO_PID_FILE);
     let _ = std::fs::remove_file(RADIO_STATUS_FILE);
 }
@@ -132,9 +146,23 @@ fn play_internet_radio(id: &'static str, name: &'static str, url: &'static str) 
     });
     let _ = std::fs::create_dir_all("/var/run/atrios");
     let _ = std::fs::write(RADIO_STATUS_FILE, status.to_string());
+    // Use native speaker stack (python3 HTTP stream -> /usr/bin/atri-mp3dec -> /usr/bin/aplay)
+    // because ffmpeg/mpg123 are not installed on the AtriOS rootfs.
     let child = if std::path::Path::new("/usr/bin/ffmpeg").is_file() {
         Command::new("/usr/bin/ffmpeg")
             .args(["-nostdin", "-loglevel", "quiet", "-i", url, "-f", "alsa", "default"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    } else if std::path::Path::new("/usr/bin/atri-mp3dec").is_file()
+        && std::path::Path::new("/usr/bin/python3").is_file()
+    {
+        let script = format!(
+            "import ssl, subprocess, urllib.request\nctx=ssl.create_default_context()\nctx.check_hostname=False\nctx.verify_mode=ssl.CERT_NONE\nreq=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\nr=urllib.request.urlopen(req, timeout=15, context=ctx)\nd=subprocess.Popen(['/usr/bin/atri-mp3dec'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)\na=subprocess.Popen(['/usr/bin/aplay','-q','-t','raw','-f','S16_LE','-r','44100','-c','2'], stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nd.stdout.close()\nwhile True:\n    b=r.read(16384)\n    if not b: break\n    d.stdin.write(b)\n"
+        );
+        Command::new("/usr/bin/python3")
+            .args(["-u", "-c", &script])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -420,7 +448,12 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
         "ретро фм", "радио 7", "шансон", "дорожное радио", "радио маяк", "вести фм", "юмор фм",
         "лоуфай", "lofi", "радио парадайз", "classic vinyl",
     ];
-    if RADIO_TRIGGERS.iter().any(|kw| t.contains(kw)) || t == "радио" {
+    if RADIO_TRIGGERS.iter().any(|kw| t.contains(kw))
+        || (t.contains("радио")
+            && !t.contains("про радио")
+            && !t.contains("что такое радио")
+            && !t.contains("расскажи"))
+    {
         let normalized = t
             .replace("сто втором", "102")
             .replace("сто два", "102")
@@ -692,7 +725,7 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
             url: preset.url,
         };
     }
-    if t.contains("мою волну") || t.contains("моя волна") {
+    if t.contains("мою волну") || t.contains("моя волна") || t.contains("твою волну") || t == "включи волну" || t == "играй волну" || t == "поставь волну" {
         if t.contains("лайков") || t.contains("лайкнут") || t.contains("из лайков") || t.contains("любим") {
             return RoutedIntent::Music("likes");
         }
@@ -811,7 +844,7 @@ impl AtriPlugin for IntentRouterPlugin {
                 match cmd {
                     "like" => vec![AtriMessage::speak("Поставила лайк!", "ru-ru", whisper)],
                     "dislike" => vec![AtriMessage::speak("Дизлайк, пропускаю трек.", "ru-ru", whisper)],
-                    "wave" => vec![AtriMessage::speak("Включаю Мою волну!", "ru-ru", whisper)],
+                    "wave" => vec![speak_no_followup("Включаю Мою волну!", whisper)],
                     "likes" => vec![AtriMessage::speak("Включаю твои лайки!", "ru-ru", whisper)],
                     "repeat" => vec![AtriMessage::speak("Переключила повтор трека.", "ru-ru", whisper)],
                     _ => Vec::new(),
@@ -836,7 +869,7 @@ impl AtriPlugin for IntentRouterPlugin {
                 }
                 play_internet_radio(id, name, url);
                 reset_visual_to_clock();
-                vec![AtriMessage::speak(format!("Включаю радио {name}"), "ru-ru", whisper)]
+                vec![speak_no_followup(format!("Включаю радио {name}"), whisper)]
             }
             RoutedIntent::RadioStep(delta) => {
                 control_ymusic("stop");
@@ -850,7 +883,7 @@ impl AtriPlugin for IntentRouterPlugin {
                 let _ = std::fs::write("/var/run/atrios/radio_idx", format!("{next}\n"));
                 play_internet_radio(p.id, p.name, p.url);
                 reset_visual_to_clock();
-                vec![AtriMessage::speak(format!("Переключаю на {0}", p.name), "ru-ru", whisper)]
+                vec![speak_no_followup(format!("Переключаю на {0}", p.name), whisper)]
             }
             RoutedIntent::RadioList => {
                 vec![AtriMessage::speak(
@@ -1077,6 +1110,16 @@ mod tests {
                 url: BUILTIN_RADIO_PRESETS[0].url,
             }
         );
-        assert_eq!(route_russian_utterance("привет", false), RoutedIntent::SpeakStatic("Привет! Я на связи."));
+        assert_eq!(route_russian_utterance("привет", false), RoutedIntent::Fallback);
+        assert!(matches!(route_russian_utterance("включи радио", false), RoutedIntent::Radio { .. }));
+        assert!(matches!(route_russian_utterance("включи мне радио", false), RoutedIntent::Radio { .. }));
+        assert!(matches!(route_russian_utterance("сто два эфэм", false), RoutedIntent::Radio { id: "ru_humor_fm", .. }));
+        assert_eq!(route_russian_utterance("включи мою волну", false), RoutedIntent::Music("wave"));
+        assert_eq!(route_russian_utterance("включи твою волну", false), RoutedIntent::Music("wave"));
+        assert_eq!(route_russian_utterance("включи волну", false), RoutedIntent::Music("wave"));
+        assert_eq!(route_russian_utterance("выключи радио", false), RoutedIntent::StopRadio);
+        assert_eq!(route_russian_utterance("поставь будильник на 7 30", false), RoutedIntent::SetAlarm { hour: 7, minute: 30 });
+        assert_eq!(route_russian_utterance("какие будильники", false), RoutedIntent::ListAlarms);
+        assert_eq!(route_russian_utterance("отмени будильник", false), RoutedIntent::CancelAlarm);
     }
 }

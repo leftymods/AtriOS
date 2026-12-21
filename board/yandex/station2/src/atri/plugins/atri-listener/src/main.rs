@@ -927,8 +927,13 @@ impl AtriPlugin for ListenerPlugin {
                     .unwrap_or(0);
                 self.tts_ended_epoch_ms.store(now_ms, Ordering::SeqCst);
                 let last_stop = self.stop_epoch_ms.load(Ordering::SeqCst);
+                let no_followup = message
+                    .data
+                    .get("no_followup")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let recently_stopped = last_stop > 0 && now_ms.saturating_sub(last_stop) < 3000;
-                if !stopped && !recently_stopped {
+                if !stopped && !recently_stopped && !no_followup {
                     self.followup_requested.store(true, Ordering::SeqCst);
                 } else {
                     self.followup_requested.store(false, Ordering::SeqCst);
