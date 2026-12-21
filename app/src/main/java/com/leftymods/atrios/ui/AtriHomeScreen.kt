@@ -218,51 +218,74 @@ fun AtriHomeScreen(
             )
             if (waveBadge != null) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = waveBadge.color.copy(alpha = 0.20f),
-                    border = BorderStroke(1.dp, waveBadge.color.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    color = palette.cardBg.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, waveBadge.color.copy(alpha = 0.42f)),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .statusBarsPadding()
-                        .padding(top = if (embeddedInSpeakerView) 76.dp else 82.dp, start = 16.dp, end = 16.dp)
+                        .padding(top = if (embeddedInSpeakerView) 74.dp else 80.dp, start = 16.dp, end = 16.dp)
+                        .clip(RoundedCornerShape(TypeUI.RadiusPill))
                         .clickable {
                             if (ym.loggedIn) showWaveSheet = true else onOpenIntegrations()
                         }
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 11.dp, end = if (waveBadge.canClearSeed) 6.dp else 11.dp, top = 6.dp, bottom = 6.dp),
+                        modifier = Modifier.padding(
+                            start = 10.dp,
+                            end = if (waveBadge.canClearSeed) 5.dp else 12.dp,
+                            top = 6.dp,
+                            bottom = 6.dp
+                        ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
+                        // Subtle glowing indicator dot
                         Box(
                             modifier = Modifier
-                                .size(9.dp)
+                                .size(16.dp)
                                 .clip(CircleShape)
-                                .background(waveBadge.color)
+                                .background(waveBadge.color.copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(waveBadge.color)
+                            )
+                        }
+                        Text(
+                            text = waveBadge.title,
+                            color = onSurface,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                        if (waveBadge.subtitle.isNotBlank()) {
                             Text(
-                                text = waveBadge.title,
-                                color = onSurface,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "·",
+                                color = waveBadge.color.copy(alpha = 0.8f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = waveBadge.subtitle,
-                                color = onSurfaceVariant,
-                                fontSize = 10.5.sp,
+                                color = waveBadge.color.copy(alpha = 0.92f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                         }
                         if (waveBadge.canClearSeed) {
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(22.dp)
                                     .clip(CircleShape)
-                                    .background(waveBadge.color.copy(alpha = 0.25f))
+                                    .background(waveBadge.color.copy(alpha = 0.22f))
                                     .clickable { onPlayWavePreset("wave", null) },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -270,7 +293,7 @@ fun AtriHomeScreen(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Сбросить волну по треку",
                                     tint = onSurface,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(13.dp)
                                 )
                             }
                         }

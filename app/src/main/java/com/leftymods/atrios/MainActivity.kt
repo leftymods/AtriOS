@@ -2216,7 +2216,7 @@ fun AtriOSApp(
                                                                 AtriSettingsRow(
                                                                     icon = Icons.Rounded.AutoAwesome,
                                                                     title = "Ассистент и службы",
-                                                                    subtitle = if (atriPluginSupport) "Активация и ${atriPlugins.size} модулей" else "Слово активации и службы",
+                                                                    subtitle = if (atriPluginSupport) "Активация и ${atriPlugins.size} служб" else "Слово активации и службы",
                                                                     accentColor = palette.accent,
                                                                     onClick = {
                                                                         speakerSettingsPage = SpeakerSettingsPage.PLUGINS
@@ -2394,25 +2394,53 @@ fun AtriOSApp(
                                                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                                                 val readyCount = atriPlugins.count { it.enabled && it.running && it.ready && it.lastError.isEmpty() }
                                                                 var servicesListExpanded by remember { mutableStateOf(false) }
-                                                                AtriActionBannerCard(
-                                                                    icon = Icons.Rounded.Extension,
-                                                                    title = "Службы Atri",
-                                                                    subtitle = if (atriPluginSupport) "Готовы $readyCount из ${atriPlugins.size} · нажмите, чтобы раскрыть" else "Нет соединения с менеджером",
-                                                                    accentColor = palette.accent,
-                                                                    trailingIcon = if (servicesListExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                                                    onClick = {
-                                                                        servicesListExpanded = !servicesListExpanded
-                                                                        if (servicesListExpanded) client.requestAtriPlugins()
-                                                                    }
-                                                                )
+                                                                AtriSurfaceCard(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .clickable {
+                                                                            servicesListExpanded = !servicesListExpanded
+                                                                            if (servicesListExpanded) client.requestAtriPlugins()
+                                                                        },
+                                                                    shape = RoundedCornerShape(TypeUI.RadiusCard),
+                                                                    containerColor = palette.cardBg,
+                                                                    contentPadding = PaddingValues(14.dp)
+                                                                ) {
+                                                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                                        Row(
+                                                                            modifier = Modifier.fillMaxWidth(),
+                                                                            verticalAlignment = Alignment.CenterVertically,
+                                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                                        ) {
+                                                                            AtriIconBadge(
+                                                                                icon = Icons.Rounded.Extension,
+                                                                                tint = palette.accent,
+                                                                                containerColor = palette.accent.copy(alpha = 0.14f),
+                                                                                size = 36.dp,
+                                                                                iconSize = 18.dp
+                                                                            )
+                                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                                Text("Службы Atri", color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                                                                Text(
+                                                                                    if (atriPluginSupport) "Готовы $readyCount из ${atriPlugins.size}" else "Нет соединения с менеджером",
+                                                                                    color = TypeUI.TextSecondary,
+                                                                                    fontSize = 12.sp
+                                                                                )
+                                                                            }
+                                                                            Icon(
+                                                                                imageVector = if (servicesListExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                                                contentDescription = null,
+                                                                                tint = TypeUI.TextSecondary
+                                                                            )
+                                                                        }
                                                                 AnimatedVisibility(visible = servicesListExpanded) {
-                                                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                                                HorizontalDivider(color = TypeUI.Hairline)
                                                                 when {
                                                                     !atriPluginSupport -> {
                                                                         AtriSurfaceCard(containerColor = palette.cardBg) {
                                                                             AtriSectionTitle(
                                                                                 text = "Atri Runtime не найден",
-                                                                                subtitle = "Установите прошивку Atri с локальной шиной и менеджером модулей. Исполняемый код поступает только в подписанных OTA-обновлениях."
+                                                                                subtitle = "Установите прошивку Atri с локальной шиной и менеджером служб. Исполняемый код поступает только в подписанных OTA-обновлениях."
                                                                             )
                                                                         }
                                                                     }
@@ -2420,7 +2448,7 @@ fun AtriOSApp(
                                                                         AtriSurfaceCard(containerColor = palette.cardBg) {
                                                                             AtriSectionTitle(
                                                                                 text = "Службы пока не установлены",
-                                                                                subtitle = "Здесь отображаются нативные сервисы Atri: модули активации, VAD, STT, TTS и обработки намерений."
+                                                                                subtitle = "Здесь отображаются нативные сервисы Atri: службы активации, VAD, STT, TTS и обработки намерений."
                                                                             )
                                                                         }
                                                                     }
@@ -2585,6 +2613,8 @@ fun AtriOSApp(
                                                                 }
                                                                 }
                                                                 }
+                                                                    }
+                                                                }
                                                                 SkillsAndRelationsSection(palette = palette)
                                                                 var atriCmdExpanded by remember { mutableStateOf(false) }
                                                                 AtriSurfaceCard(
@@ -2636,7 +2666,7 @@ fun AtriOSApp(
                                                                     }
                                                                 }
                                                                 Text(
-                                                                    "Каждый модуль показывает готовность и ошибку запуска. Настройки берутся из манифеста; новые версии и службы устанавливаются только подписанным OTA-пакетом.",
+                                                                    "Каждая служба показывает готовность и ошибку запуска. Настройки берутся из манифеста; новые версии и службы устанавливаются только подписанным OTA-пакетом.",
                                                                     color = TypeUI.TextSecondary,
                                                                     fontSize = 12.sp,
                                                                     lineHeight = 17.sp
