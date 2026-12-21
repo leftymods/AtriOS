@@ -543,7 +543,7 @@ fun AtriHomeHubScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                if (hasZigbeeSpeakerOnline) "Датчики, лампы, кнопки и сценарии"
+                                if (hasZigbeeSpeakerOnline) "Датчики, лампы и кнопки"
                                 else "Нужна колонка с Zigbee в сети",
                                 color = TypeUI.TextSecondary,
                                 fontSize = 12.sp
