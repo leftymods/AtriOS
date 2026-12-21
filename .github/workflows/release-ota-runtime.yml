@@ -69,6 +69,10 @@ jobs:
           install -m 644 board/yandex/station2/src/atri/messagebus/UPSTREAM.md "$STAGE/usr/share/doc/atrios/atri/UPSTREAM.md"
           aarch64-linux-gnu-gcc -O2 -Wall -o "$STAGE/usr/lib/atrios/atri-oww-host" board/yandex/station2/src/atri_oww_host.c -ldl -lm
           chmod 755 "$STAGE/usr/lib/atrios/atri-oww-host"
+          aarch64-linux-gnu-gcc -O2 -Wall -o "$STAGE/usr/lib/atrios/atri-speaker-host" board/yandex/station2/src/atri_speaker_host.c -ldl -lm
+          chmod 755 "$STAGE/usr/lib/atrios/atri-speaker-host"
+          mkdir -p "$STAGE/usr/share/atrios/models/speaker"
+          curl -fL --retry 3 -o "$STAGE/usr/share/atrios/models/speaker/campplus.onnx"             "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_CAM%2B%2B_LM.onnx"
           mkdir -p "$STAGE/usr/share/atrios/models/oww"
           cp -a board/yandex/station2/rootfs_overlay/usr/share/atrios/models/oww/. "$STAGE/usr/share/atrios/models/oww/"
           bash scripts/stage_station_command_spotter.sh --stage-dir "$STAGE" --host-binary "$RUNNER_TEMP/atri-spotter-host" --vqe-host-binary "$RUNNER_TEMP/atri-vqe-host"

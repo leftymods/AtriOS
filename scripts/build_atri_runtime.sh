@@ -56,6 +56,15 @@ if [ -f "$PROJECT_ROOT/board/yandex/station2/src/atri_oww_host.c" ]; then
   "$CC_BIN" -O2 -Wall -o "$STAGE_DIR/usr/lib/atrios/atri-oww-host"     "$PROJECT_ROOT/board/yandex/station2/src/atri_oww_host.c" -ldl -lm
   chmod 755 "$STAGE_DIR/usr/lib/atrios/atri-oww-host"
 fi
+# Build native CAM++ ONNX speaker-embedding host (atri-speaker-host)
+if [ -f "$PROJECT_ROOT/board/yandex/station2/src/atri_speaker_host.c" ]; then
+  "$CC_BIN" -O2 -Wall -o "$STAGE_DIR/usr/lib/atrios/atri-speaker-host"     "$PROJECT_ROOT/board/yandex/station2/src/atri_speaker_host.c" -ldl -lm
+  chmod 755 "$STAGE_DIR/usr/lib/atrios/atri-speaker-host"
+fi
+if [ -d "$PROJECT_ROOT/board/yandex/station2/rootfs_overlay/usr/share/atrios/models/speaker" ]; then
+  mkdir -p "$STAGE_DIR/usr/share/atrios/models/speaker"
+  cp -a "$PROJECT_ROOT/board/yandex/station2/rootfs_overlay/usr/share/atrios/models/speaker/."     "$STAGE_DIR/usr/share/atrios/models/speaker/"
+fi
 if [ -d "$PROJECT_ROOT/board/yandex/station2/rootfs_overlay/usr/share/atrios/models/oww" ]; then
   cp -a "$PROJECT_ROOT/board/yandex/station2/rootfs_overlay/usr/share/atrios/models/oww/."     "$STAGE_DIR/usr/share/atrios/models/oww/"
 fi
