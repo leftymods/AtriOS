@@ -1690,6 +1690,7 @@ fun AtriOSApp(
                                     activeSpeakerVolume = sliderVol.roundToInt().coerceIn(0, 100),
                                     activeSpeakerPlaying = status.ymusic.state == "playing",
                                     activeSpeakerTrack = status.ymusic.title,
+                                    hasZigbeeSpeakerOnline = connected && (status.model.orEmpty().contains("53") || status.model.orEmpty().contains("Max", ignoreCase = true) || status.model.isNullOrBlank()),
                                     onOpenSpeaker = { speaker ->
                                         openedSpeakerMac = speaker.mac
                                         speakerTab = SpeakerTab.CONTROL
@@ -1836,6 +1837,11 @@ fun AtriOSApp(
                                                         status = status.copy(ymusic = status.ymusic.copy(state = "loading"))
                                                         dispatchYMusicPlay(mode, query)
                                                     },
+                                                    onPlayRadio = { name, url ->
+                                                        dispatchYMusicPlay("radio", url)
+                                                        status = status.copy(ymusic = status.ymusic.copy(mode = "radio", title = name, state = "loading"))
+                                                    },
+                                                    onStopRadio = { dispatchYMusicControl("pause") },
                                                     onOpenVolume = { showVolumeSheet = true },
                                                     onOpenEq = { showEqSheet = true },
                                                     onOpenIntegrations = { selectedTab = AppTab.INTEGRATIONS },
@@ -2578,6 +2584,80 @@ fun AtriOSApp(
                                                                         }
                                                                     }
                                                                 }
+                                                                // Moved from Integrations: AI Provider / Gemini Live API + Skills & Relationships
+                                                                var aiCardExpanded by remember { mutableStateOf(false) }
+                                                                var geminiLiveEnabled by remember { mutableStateOf(false) }
+                                                                var geminiKeyInput by remember { mutableStateOf("") }
+                                                                AtriSurfaceCard(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .clickable { aiCardExpanded = !aiCardExpanded },
+                                                                    containerColor = palette.cardBg,
+                                                                    contentPadding = PaddingValues(16.dp)
+                                                                ) {
+                                                                    Row(
+                                                                        modifier = Modifier.fillMaxWidth(),
+                                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                                        verticalAlignment = Alignment.CenterVertically
+                                                                    ) {
+                                                                        Column(modifier = Modifier.weight(1f)) {
+                                                                            Text(
+                                                                                text = "ИИ-провайдер и Gemini Live",
+                                                                                color = TypeUI.TextPrimary,
+                                                                                fontSize = 15.sp,
+                                                                                fontWeight = FontWeight.SemiBold
+                                                                            )
+                                                                            Text(
+                                                                                text = if (geminiLiveEnabled && geminiKeyInput.isNotBlank()) {
+                                                                                    "Gemini Live включён · Aoede"
+                                                                                } else {
+                                                                                    "API-ключ, Gemini Live, выбор провайдера"
+                                                                                },
+                                                                                color = TypeUI.TextSecondary,
+                                                                                fontSize = 12.sp
+                                                                            )
+                                                                        }
+                                                                        Text(
+                                                                            text = if (aiCardExpanded) "Скрыть" else "Настроить",
+                                                                            color = palette.accent,
+                                                                            fontSize = 13.sp,
+                                                                            fontWeight = FontWeight.Medium
+                                                                        )
+                                                                    }
+                                                                }
+                                                                AnimatedVisibility(visible = aiCardExpanded) {
+                                                                    AtriSurfaceCard(
+                                                                        containerColor = palette.cardBg,
+                                                                        contentPadding = PaddingValues(16.dp)
+                                                                    ) {
+                                                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                                            OutlinedTextField(
+                                                                                value = geminiKeyInput,
+                                                                                onValueChange = { geminiKeyInput = it },
+                                                                                label = { Text("Gemini API Key (AI Studio)") },
+                                                                                singleLine = true,
+                                                                                modifier = Modifier.fillMaxWidth()
+                                                                            )
+                                                                            Text(
+                                                                                text = "Модель: gemini-2.5-flash-native-audio-preview · голос Aoede",
+                                                                                color = TypeUI.TextSecondary,
+                                                                                fontSize = 12.sp
+                                                                            )
+                                                                            Row(
+                                                                                modifier = Modifier.fillMaxWidth(),
+                                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                                verticalAlignment = Alignment.CenterVertically
+                                                                            ) {
+                                                                                Text("Включить Gemini Live", color = TypeUI.TextPrimary, fontSize = 14.sp)
+                                                                                Switch(
+                                                                                    checked = geminiLiveEnabled,
+                                                                                    onCheckedChange = { geminiLiveEnabled = it }
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                SkillsAndRelationsSection()
                                                                 Text(
                                                                     "Каждый модуль показывает готовность и ошибку запуска. Настройки берутся из манифеста; новые версии и плагины устанавливаются только подписанным OTA-пакетом.",
                                                                     color = TypeUI.TextSecondary,

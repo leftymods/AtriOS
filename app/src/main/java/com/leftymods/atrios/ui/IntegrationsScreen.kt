@@ -398,7 +398,7 @@ fun IntegrationsScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Яндекс Музыка · Spotify Connect · SoundCloud · Радио · AirPlay 2",
+                        text = "Яндекс Музыка · Spotify Connect · SoundCloud · AirPlay 2",
                         color = TypeUI.TextSecondary,
                         fontSize = 12.sp
                     )
@@ -779,14 +779,6 @@ fun IntegrationsScreen(
             )
         }
 
-        // Internet Radio (interactive 24-station picker + custom URL)
-        RadioSettingsSection(
-            ymStatus = ymStatus,
-            palette = palette,
-            onPlayRadio = onPlayRadio,
-            onStopRadio = onStopRadio
-        )
-
         // AirPlay 2 receiver
         AtriSurfaceCard(
             shape = RoundedCornerShape(TypeUI.RadiusCard),
@@ -899,126 +891,6 @@ fun IntegrationsScreen(
             }
         }
 
-        // Collapsible Smart Home (Zigbee <-> Home Assistant + Offline/Online Scenarios)
-        AtriSurfaceCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { smartHomeExpanded = !smartHomeExpanded },
-            shape = RoundedCornerShape(TypeUI.RadiusCard),
-            containerColor = palette.cardBg,
-            contentPadding = PaddingValues(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Умный дом · Zigbee ↔ HA",
-                        color = TypeUI.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Telink NCP · двусторонняя синхронизация · сценарии",
-                        color = TypeUI.TextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                Text(
-                    text = if (smartHomeExpanded) "Скрыть" else "Открыть",
-                    color = Color(0xFF3B82F6),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-        AnimatedVisibility(visible = smartHomeExpanded) {
-            SmartHomeSection(
-                scenarios = smartHomeScenarios,
-                onToggleScenario = { id, enabled ->
-                    smartHomeScenarios = smartHomeScenarios.map {
-                        if (it.id == id) it.copy(enabled = enabled) else it
-                    }
-                },
-                onAddScenario = { newSc ->
-                    smartHomeScenarios = smartHomeScenarios + newSc
-                },
-                onDeleteScenario = { id ->
-                    smartHomeScenarios = smartHomeScenarios.filterNot { it.id == id }
-                }
-            )
-        }
-
-        // Collapsible Gemini Live API configuration
-        AtriSurfaceCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { geminiExpanded = !geminiExpanded },
-            shape = RoundedCornerShape(TypeUI.RadiusCard),
-            containerColor = palette.cardBg,
-            contentPadding = PaddingValues(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Gemini Live API",
-                        color = TypeUI.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (geminiEnabled && geminiApiKey.isNotBlank()) "Включён · native audio 24 кГц" else "WebSocket · Aoede · живой диалог",
-                        color = TypeUI.TextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                Text(
-                    text = if (geminiExpanded) "Скрыть" else "Настроить",
-                    color = Color(0xFF3B82F6),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-        AnimatedVisibility(visible = geminiExpanded) {
-            AtriSurfaceCard(
-                shape = RoundedCornerShape(TypeUI.RadiusCard),
-                containerColor = palette.cardBg,
-                contentPadding = PaddingValues(16.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = geminiApiKey,
-                        onValueChange = { geminiApiKey = it },
-                        label = { Text("Gemini API Key (AI Studio)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = "Модель: gemini-2.5-flash-native-audio-preview-09-2025 · голос Aoede",
-                        color = TypeUI.TextSecondary,
-                        fontSize = 12.sp
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Включить Gemini Live", color = TypeUI.TextPrimary, fontSize = 14.sp)
-                        Switch(checked = geminiEnabled, onCheckedChange = { geminiEnabled = it })
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        SkillsAndRelationsSection()
         Spacer(Modifier.height(16.dp))
     }
 

@@ -13,6 +13,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -106,6 +109,8 @@ fun AtriHomeScreen(
     onNext: () -> Unit,
     onSeek: (Long) -> Unit = {},
     onPlayWavePreset: (mode: String, query: String?) -> Unit = { _, _ -> },
+    onPlayRadio: (name: String, url: String) -> Unit = { _, _ -> },
+    onStopRadio: () -> Unit = {},
     onOpenVolume: () -> Unit,
     onOpenEq: () -> Unit,
     onOpenIntegrations: () -> Unit,
@@ -119,6 +124,7 @@ fun AtriHomeScreen(
     val hasTrack = ym.title.isNotBlank()
     val accountDisplay = if (accountState.username.contains("@")) accountState.username else "@${accountState.username}"
     var showWaveSheet by remember { mutableStateOf(false) }
+    var showRadioSheet by remember { mutableStateOf(false) }
     val reducedMotion = rememberReducedMotion()
 
     val bgColor = MaterialTheme.colorScheme.background
@@ -511,7 +517,45 @@ fun AtriHomeScreen(
                             if (ym.loggedIn) showWaveSheet = true else onOpenIntegrations()
                         }
                     )
+                    DockControlPill(
+                        icon = Icons.Rounded.Radio,
+                        label = "Радио",
+                        iconTint = if (ym.mode == "radio" && isPlaying) TypeUI.Success else Color(0xFF4DA3FF),
+                        modifier = Modifier.weight(1f),
+                        onClick = { showRadioSheet = true }
+                    )
                 }
+            }
+        }
+    }
+
+    if (showRadioSheet) {
+        val radioSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showRadioSheet = false },
+            sheetState = radioSheetState,
+            containerColor = palette.surfaceBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .navigationBarsPadding()
+            ) {
+                RadioSettingsSection(
+                    ymStatus = ym,
+                    palette = palette,
+                    inSheet = true,
+                    onPlayRadio = { name, url ->
+                        onPlayRadio(name, url)
+                        showRadioSheet = false
+                    },
+                    onStopRadio = {
+                        onStopRadio()
+                    }
+                )
+                Spacer(Modifier.height(16.dp))
             }
         }
     }

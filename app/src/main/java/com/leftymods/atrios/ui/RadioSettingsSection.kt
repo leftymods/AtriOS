@@ -96,9 +96,10 @@ fun RadioSettingsSection(
     palette: AppPalette,
     onPlayRadio: (name: String, url: String) -> Unit,
     onStopRadio: () -> Unit,
+    inSheet: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(inSheet) { mutableStateOf(inSheet) }
     var selectedGenre by remember { mutableStateOf("Все") }
     var customUrl by remember { mutableStateOf("") }
     val genres = remember { listOf("Все") + BUILTIN_RADIO_PRESETS_UI.map { it.genre }.distinct() }
@@ -119,7 +120,7 @@ fun RadioSettingsSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { expanded = !expanded },
+                    .clickable(enabled = !inSheet) { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -169,7 +170,7 @@ fun RadioSettingsSection(
             }
 
             AnimatedVisibility(
-                visible = expanded,
+                visible = expanded || inSheet,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {

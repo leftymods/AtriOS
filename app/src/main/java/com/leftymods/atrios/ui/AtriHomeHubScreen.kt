@@ -98,6 +98,7 @@ fun AtriHomeHubScreen(
     onToggleConnectSpeaker: (SavedSpeaker) -> Unit,
     onOpenActiveSpeaker: () -> Unit,
     onOpenAddSpeaker: () -> Unit,
+    hasZigbeeSpeakerOnline: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val dedupedSpeakers = remember(savedSpeakers) {
@@ -118,6 +119,17 @@ fun AtriHomeHubScreen(
         }
     }
     val rememberedRooms = rememberedRoomsState.value
+    var showZigbeeSheet by remember { mutableStateOf(false) }
+    var smartHomeScenarios by remember {
+        mutableStateOf(
+            listOf(
+                SmartHomeScenarioUi("night_motion_ring", "Ночная подсветка по движению", "Датчик движения", "Мягкий свет кольца /dev/fb2", "offline", false),
+                SmartHomeScenarioUi("door_voice_alert", "Оповещение об открытии двери", "Дверь/окно открыты", "Голос + пауза музыки", "offline", false),
+                SmartHomeScenarioUi("zigbee_knob_control", "Кнопка / крутилка Zigbee", "Нажатие / поворот", "Громкость, пауза, «Моя волна»", "offline", false),
+                SmartHomeScenarioUi("ha_evening_scene", "Вечерняя сцена HA", "По времени 21:00", "Включить сцену HA + тихий режим", "online", false)
+            )
+        )
+    }
 
     val deviceItems = remember(
         dedupedSpeakers,
@@ -441,7 +453,89 @@ fun AtriHomeHubScreen(
                             }
                         }
                     }
+
+                    // Smart Home / Zigbee quick pairing card on main Hub screen
+                    // Enabled whenever a Zigbee-capable speaker is online (no Bluetooth required).
+                    AtriSurfaceCard(
+                        shape = RoundedCornerShape(TypeUI.RadiusCard),
+                        containerColor = palette.cardBg,
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AtriIconBadge(
+                                icon = Icons.Rounded.Router,
+                                tint = if (hasZigbeeSpeakerOnline) TypeUI.Success else TypeUI.TextSecondary,
+                                containerColor = (if (hasZigbeeSpeakerOnline) TypeUI.Success else TypeUI.TextSecondary).copy(alpha = 0.14f),
+                                size = 40.dp,
+                                iconSize = 20.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Умный дом · Zigbee",
+                                    color = TypeUI.TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (hasZigbeeSpeakerOnline) {
+                                        "Колонка с Zigbee в сети — можно добавить устройство"
+                                    } else {
+                                        "Нужна колонка с поддержкой Zigbee в сети"
+                                    },
+                                    color = TypeUI.TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            AtriPillButton(
+                                text = "Добавить",
+                                accentColor = if (hasZigbeeSpeakerOnline) palette.accent else TypeUI.TextSecondary,
+                                onClick = { if (hasZigbeeSpeakerOnline) showZigbeeSheet = true }
+                            )
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    if (showZigbeeSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showZigbeeSheet = false },
+            containerColor = palette.surfaceBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Умный дом и устройства Zigbee",
+                    color = TypeUI.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                SmartHomeSection(
+                    scenarios = smartHomeScenarios,
+                    onToggleScenario = { id, enabled ->
+                        smartHomeScenarios = smartHomeScenarios.map {
+                            if (it.id == id) it.copy(enabled = enabled) else it
+                        }
+                    },
+                    onAddScenario = { newSc ->
+                        smartHomeScenarios = smartHomeScenarios + newSc
+                    },
+                    onDeleteScenario = { id ->
+                        smartHomeScenarios = smartHomeScenarios.filterNot { it.id == id }
+                    }
+                )
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
