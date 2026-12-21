@@ -4196,6 +4196,19 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
+        "radio" => {
+            let url = args.get(1).map(|s| s.as_str()).unwrap_or("");
+            match trigger_play("radio", Some(url)) {
+                Ok(st) => {
+                    println!("{}", st.to_json().to_string_pretty());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("[ymusic] {e}");
+                    1
+                }
+            }
+        }
         "wave" => match trigger_play("wave", None) {
             Ok(st) => {
                 println!("{}", st.to_json().to_string_pretty());
