@@ -160,6 +160,25 @@ fn control_ymusic(arg: &str) {
         .spawn();
 }
 
+fn control_ymusic_args(args: &[&str]) {
+    let _ = Command::new("/usr/lib/atrios/ymusic")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+fn set_volume_exact(pct: i32) {
+    let clamped = pct.clamp(0, 100);
+    let _ = Command::new("/usr/lib/atrios/audio")
+        .args(["volume", &clamped.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
 fn control_bluetooth(enable: bool) {
     std::thread::spawn(move || {
         if !enable {
@@ -275,17 +294,81 @@ pub fn parse_timer_seconds(text: &str) -> Option<u64> {
 pub enum RoutedIntent {
     Stop,
     VolumeDelta(i32),
+    VolumeSet(i32),
     Music(&'static str),
+    MusicStation {
+        seed: &'static str,
+        label: &'static str,
+    },
+    MusicSearch(String),
     Radio {
         id: &'static str,
         name: &'static str,
         url: &'static str,
     },
+    StopRadio,
     Bluetooth(bool),
     SpeakTime,
     SetTimer(u64),
+    CancelTimer,
     SpeakStatic(&'static str),
     Fallback,
+}
+
+fn match_wave_mood(t: &str) -> Option<(&'static str, &'static str)> {
+    const TABLE: &[(&[&str], &str, &str)] = &[
+        (&["энергич", "бодр", "драйв", "пободрее", "повеселее", "весел", "радост", "позитив"], "mood:energetic", "энергичную"),
+        (&["грустн", "печаль", "лирич", "меланхол", "тоск"], "mood:sad", "грустную"),
+        (&["лайтов", "лайт", "спокойн", "чиллаут", "чилл", "релакс", "тихо", "отдых", "мягк"], "mood:calm", "спокойную"),
+        (&["романт", "любв", "нежно", "влюблен"], "mood:love", "романтичную"),
+        (&["вечерин", "танцев", "тусов", "диско", "клуб"], "activity:party", "для вечеринки"),
+        (&["бег", "трениров", "спорт", "зал", "фитнес", "воркаут"], "activity:run", "для тренировки"),
+        (&["работ", "учеб", "фокус", "фон", "концентрац"], "activity:work-background", "для работы"),
+        (&["для сна", "перед сном", "колыбель", "заснут", "спат"], "activity:sleep", "для сна"),
+        (&["дорог", "машин", "поездк", "рул"], "activity:driving", "в дорогу"),
+        (&["рок", "rock"], "genre:rock", "рок"),
+        (&["поп", "pop"], "genre:pop", "поп"),
+        (&["рэп", "реп", "хип хоп", "rap"], "genre:rap", "рэп"),
+        (&["электрон", "техно", "хаус", "electronic"], "genre:electronic", "электронную"),
+        (&["джаз", "jazz"], "genre:jazz", "джаз"),
+        (&["классик", "classical"], "genre:classical", "классику"),
+        (&["лоуфай", "лофай", "lofi"], "genre:lofi", "лоуфай"),
+        (&["инди", "indie"], "genre:indie", "инди"),
+        (&["метал", "metal"], "genre:metal", "метал"),
+    ];
+    for (kws, seed, label) in TABLE {
+        if kws.iter().any(|kw| t.contains(kw)) {
+            return Some((seed, label));
+        }
+    }
+    None
+}
+
+fn parse_exact_volume(t: &str) -> Option<i32> {
+    if matches!(t, "выключи звук" | "без звука" | "убери звук" | "звук на ноль") {
+        return Some(0);
+    }
+    let prefixes = [
+        "громкость на ",
+        "поставь громкость на ",
+        "поставь громкость ",
+        "сделай громкость на ",
+        "сделай громкость ",
+        "громкость ",
+        "звук на ",
+        "звук ",
+    ];
+    for p in prefixes {
+        if let Some(rest) = t.strip_prefix(p) {
+            let tok = rest.split_whitespace().next()?;
+            if let Ok(n) = tok.trim_end_matches('%').parse::<i32>() {
+                if (0..=100).contains(&n) {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_services::RadioPreset> {
@@ -293,6 +376,7 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
         "включи интернет радио",
         "поставь интернет радио",
         "запусти интернет радио",
+        "играй интернет радио",
         "интернет радио",
     ];
     for prefix in INTERNET_PREFIXES {
@@ -309,6 +393,8 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
         "включи радио",
         "поставь радио",
         "запусти радио",
+        "играй радио",
+        "радио",
     ];
     for prefix in PLAIN_PREFIXES {
         if let Some(rest) = t.strip_prefix(prefix) {
@@ -369,11 +455,32 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     if t == "назад" || t == "предыдущий" {
         return RoutedIntent::Music("prev");
     }
-    if matches!(t.as_str(), "лайк" | "лайкни" | "нравится" | "мне нравится" | "поставь лайк") {
+    if matches!(
+        t.as_str(),
+        "лайк" | "лайкни" | "нравится" | "мне нравится" | "поставь лайк" | "классный трек" | "крутой трек" | "классная песня"
+    ) {
         return RoutedIntent::Music("like");
     }
-    if matches!(t.as_str(), "дизлайк" | "не нравится" | "плохой трек") {
+    if matches!(
+        t.as_str(),
+        "дизлайк" | "дизлайкни" | "не нравится" | "плохой трек" | "поставь дизлайк" | "убери из рекомендаций"
+    ) {
         return RoutedIntent::Music("dislike");
+    }
+    if matches!(
+        t.as_str(),
+        "повтор" | "на повтор" | "повтори трек" | "включи повтор" | "еще раз эту песню"
+    ) {
+        return RoutedIntent::Music("repeat");
+    }
+    if matches!(
+        t.as_str(),
+        "что сейчас играет" | "что играет" | "какой трек" | "что за песня" | "кто поет"
+    ) {
+        return RoutedIntent::Music("now");
+    }
+    if let Some(vol) = parse_exact_volume(&t) {
+        return RoutedIntent::VolumeSet(vol);
     }
     if matches!(t.as_str(), "включи блютуз" | "блютуз включи") {
         return RoutedIntent::Bluetooth(true);
@@ -384,12 +491,41 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     if quick_only {
         return RoutedIntent::Fallback;
     }
+    if matches!(t.as_str(), "выключи радио" | "останови радио" | "стоп радио") {
+        return RoutedIntent::StopRadio;
+    }
     if let Some(preset) = match_radio_command(&t) {
         return RoutedIntent::Radio {
             id: preset.id,
             name: preset.name,
             url: preset.url,
         };
+    }
+    if t.contains("мою волну") || t.contains("моя волна") {
+        if t.contains("лайков") || t.contains("лайкнут") || t.contains("из лайков") || t.contains("любим") {
+            return RoutedIntent::Music("likes");
+        }
+        if let Some((seed, label)) = match_wave_mood(&t) {
+            return RoutedIntent::MusicStation { seed, label };
+        }
+        return RoutedIntent::Music("wave");
+    }
+    if matches!(
+        t.as_str(),
+        "мои лайки" | "любимые треки" | "включи любимое" | "включи мне нравится" | "играй мне нравится" | "включи лайки" | "играй лайки"
+    ) {
+        return RoutedIntent::Music("likes");
+    }
+    for prefix in ["включи песню ", "поставь песню ", "включи трек ", "поставь трек ", "найди песню ", "сыграй песню ", "сыграй "] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            let q = rest.trim();
+            if !q.is_empty() && q.len() <= 140 {
+                return RoutedIntent::MusicSearch(q.to_string());
+            }
+        }
+    }
+    if matches!(t.as_str(), "отмени таймер" | "удали таймер" | "выключи таймер" | "сбрось таймер") {
+        return RoutedIntent::CancelTimer;
     }
     if t.contains("который час") || t.contains("сколько времени") || t == "время" {
         return RoutedIntent::SpeakTime;
@@ -434,6 +570,16 @@ impl AtriPlugin for IntentRouterPlugin {
             .get("quick_command")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let speaker_id = message
+            .data
+            .get("speaker_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("speaker_1");
+        let speaker_name = message
+            .data
+            .get("speaker_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Собеседник 1");
 
         let intent = route_russian_utterance(utterance, quick);
         if quick && quick_preference(&intent).is_some_and(|key| !voice_preference_enabled(key)) {
@@ -452,18 +598,53 @@ impl AtriPlugin for IntentRouterPlugin {
                 adjust_volume(d);
                 Vec::new()
             }
+            RoutedIntent::VolumeSet(vol) => {
+                set_volume_exact(vol);
+                vec![AtriMessage::speak(format!("Громкость {vol} процентов"), "ru-ru", whisper)]
+            }
             RoutedIntent::Music(cmd) => {
-                if matches!(cmd, "play" | "pause" | "next" | "prev" | "stop") {
+                if matches!(cmd, "play" | "pause" | "next" | "prev" | "stop" | "wave" | "likes") {
                     stop_internet_radio();
                 }
                 control_ymusic(cmd);
                 reset_visual_to_clock();
-                Vec::new()
+                match cmd {
+                    "like" => vec![AtriMessage::speak("Поставила лайк!", "ru-ru", whisper)],
+                    "dislike" => vec![AtriMessage::speak("Дизлайк, пропускаю трек.", "ru-ru", whisper)],
+                    "wave" => vec![AtriMessage::speak("Включаю Мою волну!", "ru-ru", whisper)],
+                    "likes" => vec![AtriMessage::speak("Включаю твои лайки!", "ru-ru", whisper)],
+                    "repeat" => vec![AtriMessage::speak("Переключила повтор трека.", "ru-ru", whisper)],
+                    _ => Vec::new(),
+                }
+            }
+            RoutedIntent::MusicStation { seed, label } => {
+                stop_internet_radio();
+                control_ymusic_args(&["station", seed]);
+                reset_visual_to_clock();
+                vec![AtriMessage::speak(format!("Включаю Мою волну: {label}!"), "ru-ru", whisper)]
+            }
+            RoutedIntent::MusicSearch(q) => {
+                stop_internet_radio();
+                control_ymusic_args(&["search", &q]);
+                reset_visual_to_clock();
+                vec![AtriMessage::speak(format!("Ищу и включаю {q}"), "ru-ru", whisper)]
             }
             RoutedIntent::Radio { id, name, url } => {
                 play_internet_radio(id, name, url);
                 reset_visual_to_clock();
                 vec![AtriMessage::speak(format!("Включаю радио {name}"), "ru-ru", whisper)]
+            }
+            RoutedIntent::StopRadio => {
+                stop_internet_radio();
+                reset_visual_to_clock();
+                vec![AtriMessage::speak("Радио выключено.", "ru-ru", whisper)]
+            }
+            RoutedIntent::CancelTimer => {
+                self.timer_cancel.store(true, Ordering::SeqCst);
+                let _ = std::fs::remove_file("/var/run/atrios/timers.json");
+                let _ = std::fs::remove_file("/var/run/atrios/timer_display.json");
+                let _ = Command::new("/usr/lib/atrios/light").args(["screen", "timer_off"]).spawn();
+                vec![AtriMessage::speak("Таймер отменён.", "ru-ru", whisper)]
             }
             RoutedIntent::Bluetooth(enable) => {
                 control_bluetooth(enable);
@@ -540,6 +721,8 @@ impl AtriPlugin for IntentRouterPlugin {
                             "utterance": utterance,
                             "lang": "ru-ru",
                             "whisper": whisper,
+                            "speaker_id": speaker_id,
+                            "speaker_name": speaker_name,
                         }),
                     )]
                 }

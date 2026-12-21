@@ -3957,6 +3957,19 @@ pub fn run(args: &[String]) -> i32 {
             println!("{}", logout().to_json().to_string_pretty());
             0
         }
+        "station" if args.len() >= 2 => {
+            let st_seed = args[1..].join(" ");
+            match trigger_play("station", Some(&st_seed)) {
+                Ok(st) => {
+                    println!("{}", st.to_json().to_string_pretty());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("[ymusic] {e}");
+                    1
+                }
+            }
+        }
         "wave" => match trigger_play("wave", None) {
             Ok(st) => {
                 println!("{}", st.to_json().to_string_pretty());
@@ -3990,7 +4003,7 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
-        "play" | "pause" | "toggle" | "next" | "prev" | "like" | "dislike" | "stop" => {
+        "play" | "pause" | "toggle" | "next" | "prev" | "like" | "dislike" | "repeat" | "stop" => {
             match trigger_control(cmd) {
                 Ok(st) => {
                     println!("{}", st.to_json().to_string_pretty());
@@ -4007,7 +4020,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         _ => {
-            println!("Usage: atrios-runtime ymusic [status|login <token>|logout|wave|likes|search <query>|play|pause|next|prev|like|dislike|stop|now|daemon]");
+            println!("Usage: atrios-runtime ymusic [status|login <token>|logout|wave|station <seed>|likes|search <query>|play|pause|next|prev|like|dislike|repeat|stop|now|daemon]");
             1
         }
     }

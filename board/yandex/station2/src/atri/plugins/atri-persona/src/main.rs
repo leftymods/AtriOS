@@ -171,6 +171,12 @@ fn execute_mcp_tool(name: &str, args: &str, tx: &BusSender) {
             }
         }
         "ymusic_wave" => run_ymusic(&["wave"]),
+        "ymusic_station" => {
+            let st = args.trim();
+            if !st.is_empty() && st.len() <= 64 {
+                run_ymusic(&["station", st]);
+            }
+        }
         "ymusic_likes" => run_ymusic(&["likes"]),
         "ymusic_search" => {
             let q = args.trim();
@@ -182,10 +188,27 @@ fn execute_mcp_tool(name: &str, args: &str, tx: &BusSender) {
             let act = args.trim().to_ascii_lowercase();
             if matches!(
                 act.as_str(),
-                "play" | "pause" | "toggle" | "next" | "prev" | "like" | "dislike" | "stop"
+                "play" | "pause" | "toggle" | "next" | "prev" | "like" | "dislike" | "repeat" | "stop" | "now"
             ) {
                 run_ymusic(&[act.as_str()]);
             }
+        }
+        "play_radio" => {
+            let q = args.trim();
+            let phrase = if q.is_empty() {
+                "включи радио".to_string()
+            } else {
+                format!("включи интернет радио {q}")
+            };
+            let _ = tx.emit(AtriMessage::new(
+                "atri.utterance",
+                json!({"utterances": [phrase], "lang": "ru-ru"}),
+            ));
+        }
+        "cancel_timer" => {
+            let _ = std::fs::remove_file("/var/run/atrios/timers.json");
+            let _ = std::fs::remove_file("/var/run/atrios/timer_display.json");
+            spawn_reaped("/usr/lib/atrios/light", &["screen", "timer_off"]);
         }
         "set_alarm" => {
             let parts: Vec<&str> = args
@@ -259,6 +282,18 @@ impl AtriPlugin for PersonaPlugin {
             .get("whisper")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let speaker_id = message
+            .data
+            .get("speaker_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("speaker_1")
+            .to_string();
+        let speaker_name = message
+            .data
+            .get("speaker_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Собеседник 1")
+            .to_string();
         self.cancelled.store(false, Ordering::SeqCst);
         let tx = self.sender.clone();
         let busy = Arc::clone(&self.busy);
@@ -282,7 +317,7 @@ impl AtriPlugin for PersonaPlugin {
             };
             let result = AiClient::load().and_then(|client| {
                 let cancel = || cancelled.load(Ordering::SeqCst);
-                client.chat_cancellable(&prompt_with_ctx, &cancel)
+                client.chat_cancellable_for_speaker(&prompt_with_ctx, &speaker_id, &speaker_name, &cancel)
             });
             match result {
                 Ok((raw_answer, emotion)) if !cancelled.load(Ordering::SeqCst) => {

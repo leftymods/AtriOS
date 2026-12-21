@@ -92,16 +92,22 @@ fn classify_sentiment_delta(query: &str) -> i64 {
     0
 }
 
-fn update_and_describe_relationship(query: &str) -> String {
+fn update_and_describe_relationship(query: &str, speaker_id: &str, speaker_name: &str) -> String {
     let delta = classify_sentiment_delta(query);
     let _ = fs::create_dir_all("/var/lib/atrios/atri");
-    let mut active_id = String::from("speaker_1");
+    let mut active_id = if !speaker_id.trim().is_empty() {
+        speaker_id.trim().to_string()
+    } else {
+        String::from("speaker_1")
+    };
     let mut score_map: Vec<(String, i64, u64, u64)> = Vec::new();
     if let Ok(raw) = fs::read_to_string(RELATIONSHIPS_FILE) {
         if let Ok(parsed) = Json::parse(&raw) {
-            if let Some(a) = parsed.get_str("active_speaker") {
-                if !a.trim().is_empty() {
-                    active_id = a.trim().to_string();
+            if speaker_id.trim().is_empty() {
+                if let Some(a) = parsed.get_str("active_speaker") {
+                    if !a.trim().is_empty() {
+                        active_id = a.trim().to_string();
+                    }
                 }
             }
             if let Some(Json::Arr(speakers)) = parsed.get("speakers") {
@@ -152,24 +158,25 @@ fn update_and_describe_relationship(query: &str) -> String {
         ]);
         let _ = fs::write(RELATIONSHIPS_FILE, doc.to_string_compact());
     }
+    let disp = if !speaker_name.trim().is_empty() { speaker_name.trim() } else { active_id.as_str() };
     if cur_score <= -50 || all_rude {
         format!(
-            "Отношение ({active_id}, mood={cur_score}): пользователь постоянно тебя обижает. \
+            "Отношение ({disp}, mood={cur_score}): пользователь постоянно тебя обижает. \
              Отвечай с заметной обидой и возмущением, но СТРОГО БЕЗ МАТА (например: «Извини, но ты постоянно меня задеваешь, мне это неприятно»). \
              Используй [emotion:angry]."
         )
     } else if cur_score <= -15 {
         format!(
-            "Отношение ({active_id}, mood={cur_score}): пользователь недавно был груб. \
+            "Отношение ({disp}, mood={cur_score}): пользователь недавно был груб. \
              Отвечай слегка обиженно и прохладно. Используй [emotion:sad]."
         )
     } else if cur_score >= 25 {
         format!(
-            "Отношение ({active_id}, mood={cur_score}): пользователь добр к тебе. \
+            "Отношение ({disp}, mood={cur_score}): пользователь добр к тебе. \
              Отвечай тепло и радостно. Используй [emotion:happy]."
         )
     } else {
-        format!("Отношение ({active_id}, mood={cur_score}): нейтральное, дружелюбное.")
+        format!("Отношение ({disp}, mood={cur_score}): нейтральное, дружелюбное.")
     }
 }
 
@@ -228,12 +235,15 @@ fn build_system_prompt_ru() -> String {
          - [tool:set_volume(число 5..100)] — поставить точную громкость\n\
          - [tool:adjust_volume(дельта -50..50)] — сделать громче (+15) или тише (-15)\n\
          - [tool:ymusic_wave()] — включить Мою волну в Яндекс Музыке\n\
+         - [tool:ymusic_station(mood:energetic|mood:sad|mood:calm|mood:love|activity:party|activity:run|activity:work-background|activity:sleep|activity:driving|genre:rock|genre:pop|genre:rap|genre:electronic|genre:jazz|genre:classical|genre:lofi|genre:indie|genre:metal)] — Моя волна по настроению/жанру\n\
          - [tool:ymusic_likes()] — включить треки Мне нравится\n\
          - [tool:ymusic_search(название или исполнитель)] — найти и включить песню\n\
-         - [tool:ymusic_control(play|pause|next|prev|like|dislike|stop)] — управление плеером\n\
+         - [tool:ymusic_control(play|pause|next|prev|like|dislike|repeat|stop|now)] — управление плеером\n\
+         - [tool:play_radio(название станции или пусто)] — включить интернет-радио\n\
          - [tool:set_alarm(час,минута)] — поставить будильник (например [tool:set_alarm(7,30)])\n\
          - [tool:cancel_alarms()] — выключить все будильники\n\
          - [tool:set_timer(секунды)] — поставить таймер (например 5 минут = [tool:set_timer(300)])\n\
+         - [tool:cancel_timer()] — отменить таймер\n\
          - [tool:set_bluetooth(on|off)] — включить или выключить Bluetooth-колонку\n\
          Пример: [emotion:happy] [tool:set_volume(60)] [tool:ymusic_wave()] Ставлю громкость 60 и включаю Мою волну!"
     )
@@ -427,22 +437,34 @@ impl AiClient {
         utterance: &str,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(String, String), String> {
+        self.chat_cancellable_for_speaker(utterance, "speaker_1", "", cancel)
+    }
+
+    pub fn chat_cancellable_for_speaker(
+        &self,
+        utterance: &str,
+        speaker_id: &str,
+        speaker_name: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<(String, String), String> {
         let query = utterance.trim();
         if query.is_empty() || query.len() > MAX_TEXT_BYTES {
             return Err("recognized request is empty or too long".into());
         }
         match self.provider {
             AiProvider::Atri => self.chat_atri_legacy(query, cancel),
-            _ => self.chat_openai_compat(query, cancel),
+            _ => self.chat_openai_compat(query, speaker_id, speaker_name, cancel),
         }
     }
 
     fn chat_openai_compat(
         &self,
         query: &str,
+        speaker_id: &str,
+        speaker_name: &str,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(String, String), String> {
-        let rel_note = update_and_describe_relationship(query);
+        let rel_note = update_and_describe_relationship(query, speaker_id, speaker_name);
         let (skill_prompt, is_skill_long) = match_active_skill_prompt(query);
         let mut sys = format!("{}\n{}", build_system_prompt_ru(), rel_note);
         if let Some(sp) = skill_prompt {

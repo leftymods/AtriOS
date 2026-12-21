@@ -1,4 +1,6 @@
+mod speaker_id;
 use atri_plugin_sdk::assistant_policies::{voice_stop_target, VoiceStopTarget};
+use speaker_id::VoiceprintStore;
 use atri_plugin_sdk::{
     bus_channel, load_plugin_settings, run_service_plugin, BusSender, AtriMessage, AtriPlugin,
     MSG_AUDIO_OUTPUT_END, MSG_AUDIO_OUTPUT_START, MSG_RECORD_BEGIN,
@@ -59,8 +61,8 @@ impl StationCommandSpotter {
         let oww_th_pct = settings
             .get("oww_threshold")
             .and_then(|v| v.as_i64())
-            .unwrap_or(30)
-            .clamp(20, 75);
+            .unwrap_or(42)
+            .clamp(25, 85);
         let oww_th_str = format!("{:.2}", (oww_th_pct as f32) / 100.0);
         let use_oww = model_dir == STATION_ATRI_WAKE_MODEL_DIR
             && std::path::Path::new(OWW_SPOTTER_BIN).is_file()
@@ -940,6 +942,7 @@ fn spawn_audio_loop(
             .get("wake_diagnostic_only")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let mut voiceprints = VoiceprintStore::load();
         let mut vosk = if startup_diagnostic_only {
             info!("wake diagnostic mode: Vosk STT is not loaded");
             None
@@ -1295,15 +1298,14 @@ fn spawn_audio_loop(
                         .get(3)
                         .copied()
                         .unwrap_or(recent_peak_rms);
-                    let check_rms = if use_bnr && !is_tts {
-                        sustained_rms
-                    } else {
-                        recent_peak_rms
-                    };
+                    // Always use sustained vocal energy (128ms) to reject room clicks/thuds/coughs.
+                    let check_rms = sustained_rms;
                     let wake_snr_floor = if use_bnr && !is_tts {
-                        (noise_rms * 1.28).max(75.0)
+                        (noise_rms * 1.80).max(160.0)
+                    } else if whisper_enabled {
+                        (noise_rms * 1.45).max(95.0)
                     } else {
-                        (noise_rms * 1.28).max(70.0)
+                        (noise_rms * 1.85).max(120.0)
                     };
                     if is_tts {
                         // Zero self-interruption: never wake on own TTS playback/echo.
@@ -1358,18 +1360,23 @@ fn spawn_audio_loop(
                             continue;
                         }
                     }
-                    let clear_foreground_wake = sustained_rms >= (noise_rms * 2.5).max(400.0);
-                    if requested == "атри" && active_until.is_none() && !is_tts && !clear_foreground_wake && wake_verify_ring.len() >= 16000 {
+                    // Always run Stage-3 Vosk open-vocab verification on wake hits so loud random
+                    // room speech never bypasses verification.
+                    if requested == "атри" && active_until.is_none() && !is_tts && wake_verify_ring.len() >= 16000 {
                         if let Some(vosk_engine) = vosk.as_mut() {
                             let ring_bytes: Vec<u8> = wake_verify_ring.iter().copied().collect();
                             let vosk_text = vosk_engine.verify_wake_open_vocab(&ring_bytes);
                             let mut allowed = wake_vosk_allows_atri(&vosk_text);
-                            // During music playback, never wake on empty/unrecognized Vosk output (pure song leakage).
-                            // In quiet room (use_bnr=false), whisper empty output remains allowed!
-                            if allowed && (use_bnr || is_music_playing_now()) && vosk_text.is_empty() {
-                                allowed = false;
+                            // Reject empty/unrecognized Vosk output on room sounds or music leakage.
+                            // Only allow empty output for genuine whispered speech above floor when whisper is enabled.
+                            if allowed && vosk_text.is_empty() {
+                                if use_bnr || is_music_playing_now() {
+                                    allowed = false;
+                                } else if !whisper_enabled || sustained_rms < (noise_rms * 2.1).max(160.0) {
+                                    allowed = false;
+                                }
                             }
-                            info!(%vosk_text, allowed, use_bnr, "Stage-3 Vosk open-vocab wake verification");
+                            info!(%vosk_text, allowed, sustained_rms, noise_rms, use_bnr, "Stage-3 Vosk open-vocab wake verification");
                             if !allowed {
                                 continue;
                             }
@@ -1879,7 +1886,54 @@ fn spawn_audio_loop(
                     ));
                     trigger_light(&["ring", "violet_thinking", "30"]);
                     trigger_light(&["screen", "eyes", "thinking"]);
-                    info!(text = %active_text, stt_ms, is_whisper, "atri-listener: emitting active utterance");
+                    // Multi-speaker acoustic voiceprint ID (up to 5-8 sequential voices).
+                    let sp_match = voiceprints.identify_or_enroll_pcm(&utt, true);
+                    let (speaker_id, speaker_name, speaker_score) = sp_match
+                        .as_ref()
+                        .map(|m| (m.id.clone(), m.name.clone(), m.score))
+                        .unwrap_or_else(|| ("speaker_1".into(), "Собеседник 1".into(), 0.0));
+                    let low_ut = active_text.to_lowercase().replace('ё', "е");
+                    let enroll_name = low_ut
+                        .strip_prefix("запомни мой голос как ")
+                        .or_else(|| low_ut.strip_prefix("запиши мой голос как "))
+                        .or_else(|| low_ut.strip_prefix("меня зовут "))
+                        .map(|s| s.trim().trim_matches(|c: char| !c.is_alphabetic() && c != ' '));
+                    if let Some(name) = enroll_name {
+                        if !name.is_empty() && name.len() <= 32 {
+                            let cap: String = {
+                                let mut ch = name.chars();
+                                match ch.next() {
+                                    Some(f) => f.to_uppercase().collect::<String>() + ch.as_str(),
+                                    None => String::new(),
+                                }
+                            };
+                            let reply = if let Some(m) = voiceprints.enroll_named_pcm(&utt, &cap, true) {
+                                format!("Запомнила твой голос, {}!", m.name)
+                            } else {
+                                "Скажи фразу чуть длиннее, чтобы я запомнила голос.".into()
+                            };
+                            let _ = sender.emit(AtriMessage::speak(reply, "ru-ru", is_whisper));
+                            utt.clear();
+                            continue;
+                        }
+                    }
+                    if matches!(low_ut.as_str(), "кто я" | "кто говорит" | "как меня зовут" | "узнай мой голос") {
+                        let reply = if speaker_name.starts_with("Собеседник") {
+                            format!("Пока я знаю тебя как {speaker_name}. Скажи: запомни мой голос как и своё имя.")
+                        } else {
+                            format!("По голосу ты {speaker_name}.")
+                        };
+                        let _ = sender.emit(AtriMessage::speak(reply, "ru-ru", is_whisper));
+                        utt.clear();
+                        continue;
+                    }
+                    if matches!(low_ut.as_str(), "забудь мой голос" | "удали мой голос") {
+                        let _ = voiceprints.forget_speaker(&speaker_id, true);
+                        let _ = sender.emit(AtriMessage::speak("Хорошо, я удалила твой голосовой профиль.", "ru-ru", is_whisper));
+                        utt.clear();
+                        continue;
+                    }
+                    info!(text = %active_text, stt_ms, is_whisper, %speaker_id, %speaker_name, speaker_score, "atri-listener: emitting active utterance");
                     let _ = sender.emit(AtriMessage::new(
                         MSG_UTTERANCE,
                         json!({
@@ -1889,6 +1943,9 @@ fn spawn_audio_loop(
                             "stt_ms": stt_ms,
                             "peak_rms": peak_rms,
                             "noise_rms": noise_rms,
+                            "speaker_id": speaker_id,
+                            "speaker_name": speaker_name,
+                            "speaker_score": speaker_score,
                         }),
                     ));
                     utt.clear();
