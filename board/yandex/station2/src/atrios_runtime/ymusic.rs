@@ -3054,6 +3054,18 @@ impl PlayerState {
                 return;
             }
         }
+        if mode == "station" {
+            let st_now = query.unwrap_or("user:onyourwave").trim();
+            self.active_station = st_now.into();
+            self.status.station = st_now.into();
+            self.status.wave_label = wave_label_for_station(st_now);
+            if !st_now.starts_with("track:") {
+                self.status.wave_seed_title.clear();
+            }
+            if let Ok(mut g) = self.wave_warm_cache.lock() {
+                *g = None;
+            }
+        }
         self.mode = mode.into();
         self.status.mode = mode.into();
         self.status.state = "loading".into();
