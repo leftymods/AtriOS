@@ -1295,18 +1295,19 @@ fn spawn_audio_loop(
                     let recent_peak_rms = sorted_rms.first().copied().unwrap_or(rms);
                     // 4th-highest frame out of 16 (~128ms sustained vocal energy) rejects single-frame
                     // kick-drum / snare / bass transients during music while passing real speech.
+                    // Use 2nd-highest frame (~64ms) so the silent 'т' closure in "Ат-ри"
+                    // never drops real fast normal-voice wakes while still rejecting 1-frame clicks.
                     let sustained_rms = sorted_rms
-                        .get(3)
+                        .get(1)
                         .copied()
                         .unwrap_or(recent_peak_rms);
-                    // Always use sustained vocal energy (128ms) to reject room clicks/thuds/coughs.
                     let check_rms = sustained_rms;
                     let wake_snr_floor = if use_bnr && !is_tts {
-                        (noise_rms * 1.80).max(160.0)
+                        (noise_rms * 1.65).max(150.0)
                     } else if whisper_enabled {
-                        (noise_rms * 1.45).max(95.0)
+                        (noise_rms * 1.32).max(85.0)
                     } else {
-                        (noise_rms * 1.85).max(120.0)
+                        (noise_rms * 1.40).max(100.0)
                     };
                     if is_tts {
                         // Zero self-interruption: never wake on own TTS playback/echo.
@@ -1373,7 +1374,7 @@ fn spawn_audio_loop(
                             if allowed && vosk_text.is_empty() {
                                 if use_bnr || is_music_playing_now() {
                                     allowed = false;
-                                } else if !whisper_enabled || sustained_rms < (noise_rms * 2.1).max(160.0) {
+                                } else if !whisper_enabled || sustained_rms < (noise_rms * 2.4).max(200.0) {
                                     allowed = false;
                                 }
                             }

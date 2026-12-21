@@ -249,15 +249,16 @@ impl VoiceprintStore {
 
     pub fn identify_or_enroll_pcm(&mut self, pcm_bytes: &[u8], persist: bool) -> Option<SpeakerMatch> {
         let (emb, neural) = self.extract(pcm_bytes)?;
-        let (res, dirty) = self.identify_or_enroll_vec(&emb, neural);
+        let allow_new = pcm_bytes.len() >= 16000 * 2 * 9 / 10; // >= 0.9s to auto-create new profile
+        let (res, dirty) = self.identify_or_enroll_vec(&emb, neural, allow_new);
         if persist && dirty {
             self.save();
         }
         Some(res)
     }
 
-    pub fn identify_or_enroll_vec(&mut self, emb: &[f32], neural: bool) -> (SpeakerMatch, bool) {
-        let (match_thr, update_thr) = if neural { (0.58, 0.70) } else { (0.80, 0.88) };
+    pub fn identify_or_enroll_vec(&mut self, emb: &[f32], neural: bool, allow_new: bool) -> (SpeakerMatch, bool) {
+        let (match_thr, update_thr) = if neural { (0.46, 0.62) } else { (0.76, 0.86) };
         let mut best_idx: Option<usize> = None;
         let mut best_score = -1.0f32;
         for (idx, sp) in self.speakers.iter().enumerate() {
@@ -268,7 +269,7 @@ impl VoiceprintStore {
             }
         }
         if let Some(idx) = best_idx {
-            if best_score >= match_thr || self.speakers.len() >= AUTO_ENROLL_LIMIT {
+            if best_score >= match_thr || !allow_new || self.speakers.len() >= AUTO_ENROLL_LIMIT {
                 let sp = &mut self.speakers[idx];
                 if best_score >= update_thr {
                     let alpha = (1.0 / (sp.samples.min(16) as f32 + 1.0)).clamp(0.06, 0.25);
