@@ -669,13 +669,13 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     }
     if matches!(
         t.as_str(),
-        "лайк" | "лайкни" | "нравится" | "мне нравится" | "поставь лайк" | "классный трек" | "крутой трек" | "классная песня"
+        "лайк" | "лайкни" | "нравится" | "мне нравится" | "мне это нравится" | "поставь лайк" | "поставь лайк этому треку" | "добавь в любимые" | "добавь в избранное" | "классный трек" | "крутой трек" | "классная песня" | "супер трек"
     ) {
         return RoutedIntent::Music("like");
     }
     if matches!(
         t.as_str(),
-        "дизлайк" | "дизлайкни" | "не нравится" | "плохой трек" | "поставь дизлайк" | "убери из рекомендаций"
+        "дизлайк" | "дизлайкни" | "не нравится" | "мне не нравится" | "не нравится эта песня" | "не нравится этот трек" | "плохой трек" | "поставь дизлайк" | "убери из рекомендаций" | "убери лайк"
     ) {
         return RoutedIntent::Music("dislike");
     }
@@ -842,11 +842,11 @@ impl AtriPlugin for IntentRouterPlugin {
                 control_ymusic(cmd);
                 reset_visual_to_clock();
                 match cmd {
-                    "like" => vec![AtriMessage::speak("Поставила лайк!", "ru-ru", whisper)],
-                    "dislike" => vec![AtriMessage::speak("Дизлайк, пропускаю трек.", "ru-ru", whisper)],
+                    "like" => vec![speak_no_followup("Поставила лайк!", whisper)],
+                    "dislike" => vec![speak_no_followup("Дизлайк, пропускаю трек.", whisper)],
                     "wave" => vec![speak_no_followup("Включаю Мою волну!", whisper)],
-                    "likes" => vec![AtriMessage::speak("Включаю твои лайки!", "ru-ru", whisper)],
-                    "repeat" => vec![AtriMessage::speak("Переключила повтор трека.", "ru-ru", whisper)],
+                    "likes" => vec![speak_no_followup("Включаю твои лайки!", whisper)],
+                    "repeat" => vec![speak_no_followup("Переключила повтор трека.", whisper)],
                     _ => Vec::new(),
                 }
             }
@@ -854,13 +854,13 @@ impl AtriPlugin for IntentRouterPlugin {
                 stop_internet_radio();
                 control_ymusic_args(&["station", seed]);
                 reset_visual_to_clock();
-                vec![AtriMessage::speak(format!("Включаю Мою волну: {label}!"), "ru-ru", whisper)]
+                vec![speak_no_followup(format!("Включаю Мою волну: {label}!"), whisper)]
             }
             RoutedIntent::MusicSearch(q) => {
                 stop_internet_radio();
                 control_ymusic_args(&["search", &q]);
                 reset_visual_to_clock();
-                vec![AtriMessage::speak(format!("Ищу и включаю {q}"), "ru-ru", whisper)]
+                vec![speak_no_followup(format!("Ищу и включаю {q}"), whisper)]
             }
             RoutedIntent::Radio { id, name, url } => {
                 control_ymusic("stop");
@@ -1121,5 +1121,10 @@ mod tests {
         assert_eq!(route_russian_utterance("поставь будильник на 7 30", false), RoutedIntent::SetAlarm { hour: 7, minute: 30 });
         assert_eq!(route_russian_utterance("какие будильники", false), RoutedIntent::ListAlarms);
         assert_eq!(route_russian_utterance("отмени будильник", false), RoutedIntent::CancelAlarm);
+        assert_eq!(route_russian_utterance("поставь лайк", false), RoutedIntent::Music("like"));
+        assert_eq!(route_russian_utterance("добавь в любимые", false), RoutedIntent::Music("like"));
+        assert_eq!(route_russian_utterance("поставь дизлайк", false), RoutedIntent::Music("dislike"));
+        assert_eq!(route_russian_utterance("убери лайк", false), RoutedIntent::Music("dislike"));
+        assert_eq!(route_russian_utterance("повтори трек", false), RoutedIntent::Music("repeat"));
     }
 }
