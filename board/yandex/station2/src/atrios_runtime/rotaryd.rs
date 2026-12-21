@@ -122,6 +122,105 @@ pub fn headphone_volume_to_raw(pct: i32) -> i32 {
     interpolate_curve(pct, HP_CURVE).clamp(1, 196)
 }
 
+const AUDIO_TRIMS_FILE: &str = "/var/lib/atrios/audio_trims.json";
+const QUIET_FLOOR_DB_MIN: i32 = -48;
+const QUIET_FLOOR_DB_MAX: i32 = -6;
+const QUIET_BLEND_PCT_MIN: i32 = 15;
+const QUIET_BLEND_PCT_MAX: i32 = 100;
+
+#[derive(Debug, Clone, Copy)]
+pub struct AudioTrims {
+    pub woofer_trim: i32,    // -40..=40 (0.5 dB steps)
+    pub tweeters_trim: i32,  // -40..=40 (0.5 dB steps)
+    pub headphone_trim: i32, // -40..=40 (0.5 dB steps)
+    pub quiet_enabled: bool,
+    pub quiet_floor_db: i32, // -48..=-6 dB
+    pub quiet_blend_pct: i32,// 15..=100 %
+}
+
+impl Default for AudioTrims {
+    fn default() -> Self {
+        Self {
+            woofer_trim: 0,
+            tweeters_trim: 0,
+            headphone_trim: 0,
+            quiet_enabled: false,
+            quiet_floor_db: -24,
+            quiet_blend_pct: 50,
+        }
+    }
+}
+
+/// Extra attenuation in 0.5 dB register steps (<= 0) for OpenStation Quiet Low End night mode.
+pub fn quiet_low_end_extra_steps(pct: i32, trims: AudioTrims) -> i32 {
+    if !trims.quiet_enabled || pct <= 0 {
+        return 0;
+    }
+    let floor_db = trims.quiet_floor_db.clamp(QUIET_FLOOR_DB_MIN, QUIET_FLOOR_DB_MAX);
+    let blend_pct = trims.quiet_blend_pct.clamp(QUIET_BLEND_PCT_MIN, QUIET_BLEND_PCT_MAX);
+    if pct >= blend_pct {
+        return 0;
+    }
+    let span = (blend_pct - 1).max(1) as f64;
+    let frac = ((blend_pct - pct) as f64 / span).clamp(0.0, 1.0);
+    let db = (floor_db as f64) * frac * frac;
+    (db * 2.0).round() as i32
+}
+
+pub fn load_audio_trims() -> AudioTrims {
+    let mut t = AudioTrims::default();
+    let Ok(txt) = fs::read_to_string(AUDIO_TRIMS_FILE) else { return t };
+    let Ok(j) = Json::parse(&txt) else { return t };
+    if let Some(v) = j.get("woofer_trim").and_then(|x| x.as_i64()) {
+        t.woofer_trim = (v as i32).clamp(-40, 40);
+    }
+    if let Some(v) = j.get("tweeters_trim").and_then(|x| x.as_i64()) {
+        t.tweeters_trim = (v as i32).clamp(-40, 40);
+    }
+    if let Some(v) = j.get("headphone_trim").and_then(|x| x.as_i64()) {
+        t.headphone_trim = (v as i32).clamp(-40, 40);
+    }
+    if let Some(b) = j.get("quiet_enabled").and_then(|x| x.as_bool()) {
+        t.quiet_enabled = b;
+    }
+    if let Some(v) = j.get("quiet_floor_db").and_then(|x| x.as_i64()) {
+        t.quiet_floor_db = (v as i32).clamp(QUIET_FLOOR_DB_MIN, QUIET_FLOOR_DB_MAX);
+    }
+    if let Some(v) = j.get("quiet_blend_pct").and_then(|x| x.as_i64()) {
+        t.quiet_blend_pct = (v as i32).clamp(QUIET_BLEND_PCT_MIN, QUIET_BLEND_PCT_MAX);
+    }
+    t
+}
+
+pub fn save_audio_trims(t: AudioTrims) -> Result<(), String> {
+    let body = obj(vec![
+        ("woofer_trim", Json::Num(t.woofer_trim.clamp(-40, 40) as f64)),
+        ("tweeters_trim", Json::Num(t.tweeters_trim.clamp(-40, 40) as f64)),
+        ("headphone_trim", Json::Num(t.headphone_trim.clamp(-40, 40) as f64)),
+        ("quiet_enabled", Json::Bool(t.quiet_enabled)),
+        ("quiet_floor_db", Json::Num(t.quiet_floor_db.clamp(QUIET_FLOOR_DB_MIN, QUIET_FLOOR_DB_MAX) as f64)),
+        ("quiet_blend_pct", Json::Num(t.quiet_blend_pct.clamp(QUIET_BLEND_PCT_MIN, QUIET_BLEND_PCT_MAX) as f64)),
+    ])
+    .to_string_compact();
+    atomic_write_bytes(Path::new(AUDIO_TRIMS_FILE), body.as_bytes(), 0o644, false).map_err(|e| e.to_string())
+}
+
+/// Apply OpenStation independent Woofer / Tweeters / Headphone trims + Quiet Low End.
+pub fn compute_trimmed_regs(pct: i32, zero_db_raw: i32, trims: AudioTrims) -> (i32, i32, i32) {
+    let p = pct.clamp(0, 100);
+    if p <= 0 {
+        return (0, 0, 0);
+    }
+    let extra = quiet_low_end_extra_steps(p, trims).min(0);
+    let base_wfr = woofer_volume_to_raw(p, zero_db_raw) + extra;
+    let base_twt = volume_to_raw(p, zero_db_raw) + extra;
+    let base_hp = headphone_volume_to_raw(p) + extra;
+    let woo = (base_wfr + trims.woofer_trim.clamp(-40, 40)).clamp(1, zero_db_raw);
+    let twe = (base_twt + trims.tweeters_trim.clamp(-40, 40)).clamp(1, zero_db_raw);
+    let hp = (base_hp + trims.headphone_trim.clamp(-40, 40)).clamp(1, 196);
+    (woo, twe, hp)
+}
+
 pub fn woofer_volume_to_raw(pct: i32, zero_db_raw: i32) -> i32 {
     let pct = pct.clamp(0, 100);
     if pct <= 0 {
@@ -206,9 +305,8 @@ pub(crate) fn apply_volume_i2c_smooth(pct: i32, force_switches: bool) {
 
 fn set_volume_i2c(last_raw: &Mutex<Option<i32>>, pct: i32, force_switches: bool) {
     let pct = pct.clamp(0, 100);
-    let raw = volume_to_raw(pct, SPEAKER_MAX_RAW);
-    let raw_wfr = woofer_volume_to_raw(pct, SPEAKER_MAX_RAW);
-    let raw_hp = headphone_volume_to_raw(pct);
+    let trims = load_audio_trims();
+    let (raw_wfr, raw, raw_hp) = compute_trimmed_regs(pct, SPEAKER_MAX_RAW, trims);
     let mute_i2c: u8 = if pct == 0 { 0x08 } else { 0x00 };
     let mute_es: u8 = if pct == 0 { 0x00 } else { 0x11 };
 
@@ -264,8 +362,8 @@ fn set_volume_full(
     let pct = pct.clamp(0, 100);
     set_volume_i2c(last_raw, pct, force_switches);
     let _g = alsa_lock.lock().unwrap();
-    let raw = volume_to_raw(pct, SPEAKER_MAX_RAW);
-    let raw_wfr = woofer_volume_to_raw(pct, SPEAKER_MAX_RAW);
+    let trims = load_audio_trims();
+    let (raw_wfr, raw, _) = compute_trimmed_regs(pct, SPEAKER_MAX_RAW, trims);
     let sw = if pct == 0 { "0" } else { "1" };
     let master_sw = if pct == 0 { "0" } else { "3" };
     for card in [CARD, "0"] {
@@ -838,8 +936,8 @@ fn run_daemon() -> i32 {
                     let lr = Arc::clone(&last_raw);
                     thread::spawn(move || set_volume_full(&al, &lr, saved, force_sw));
                 } else if let Some((act_wfr, act_twt)) = read_alsa_controls() {
-                    let exp_wfr = woofer_volume_to_raw(cur_vol, SPEAKER_MAX_RAW);
-                    let exp_twt = volume_to_raw(cur_vol, SPEAKER_MAX_RAW);
+                    let trims = load_audio_trims();
+                    let (exp_wfr, exp_twt, _) = compute_trimmed_regs(cur_vol, SPEAKER_MAX_RAW, trims);
                     if (act_wfr - exp_wfr).abs() > 1 || (act_twt - exp_twt).abs() > 1 {
                         let al = Arc::clone(&alsa_lock);
                         let lr = Arc::clone(&last_raw);
@@ -1132,6 +1230,31 @@ fn cmd_input_monitor() -> i32 {
     }
 }
 
+fn cmd_trims(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("set") && args.len() >= 7 {
+        let trims = AudioTrims {
+            woofer_trim: args[1].parse::<i32>().unwrap_or(0).clamp(-40, 40),
+            tweeters_trim: args[2].parse::<i32>().unwrap_or(0).clamp(-40, 40),
+            headphone_trim: args[3].parse::<i32>().unwrap_or(0).clamp(-40, 40),
+            quiet_enabled: matches!(args[4].as_str(), "1" | "true" | "on"),
+            quiet_floor_db: args[5].parse::<i32>().unwrap_or(-24).clamp(QUIET_FLOOR_DB_MIN, QUIET_FLOOR_DB_MAX),
+            quiet_blend_pct: args[6].parse::<i32>().unwrap_or(50).clamp(QUIET_BLEND_PCT_MIN, QUIET_BLEND_PCT_MAX),
+        };
+        if let Err(e) = save_audio_trims(trims) {
+            eprintln!("{e}");
+            return 1;
+        }
+        let vol = read_state_volume().unwrap_or(DEFAULT_VOLUME);
+        apply_volume_i2c_smooth(vol, false);
+    }
+    let t = load_audio_trims();
+    println!(
+        "{{\"woofer_trim\":{},\"tweeters_trim\":{},\"headphone_trim\":{},\"quiet_enabled\":{},\"quiet_floor_db\":{},\"quiet_blend_pct\":{}}}",
+        t.woofer_trim, t.tweeters_trim, t.headphone_trim, t.quiet_enabled, t.quiet_floor_db, t.quiet_blend_pct
+    );
+    0
+}
+
 pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("init-amps") => cmd_init_amps(),
@@ -1140,6 +1263,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("wifi-power-ioctl") => cmd_wifi_power_ioctl(),
         Some("volume-raw") => cmd_volume_raw(&args[1..]),
         Some("woofer-raw") => cmd_woofer_raw(&args[1..]),
+        Some("trims") => cmd_trims(&args[1..]),
         Some("input-monitor") => cmd_input_monitor(),
         Some("sys-reboot") => unsafe {
             sync();

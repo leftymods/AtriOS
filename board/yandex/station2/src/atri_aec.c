@@ -399,6 +399,157 @@ static long g_ref_last_pos = -1;    /* monotonic pos of last received ref packet
 static float g_racc = 0.f;
 static int g_rcnt = 0;
 
+/* ---- OpenStation RenderAlignment: align playback ref to mic acoustic echo lag ---- */
+#define RA_MASK      8191
+#define RA_WINDOW    480    /* 30 ms @ 16 kHz */
+#define RA_MAX_LAG   (16 * 320) /* 320 ms max search */
+#define RA_HEADROOM  (16 * 12)  /* 12 ms safety headroom so causal AEC stays stable */
+#define RA_BINS      (RA_WINDOW / 4)
+#define RA_EXPIRY    (16 * 2500 - RA_MAX_LAG - RA_WINDOW - 160)
+
+static float g_ra_render[RA_MASK + 1];
+static float g_ra_cap[512];
+static size_t g_ra_pos = 0, g_ra_valid = 0, g_ra_hop = 0, g_ra_live = 0, g_ra_shift = 0;
+static int g_ra_cand = -1, g_ra_locked = -1, g_ra_stable = 0;
+
+static void ra_reset(void) {
+    g_ra_pos = g_ra_valid = g_ra_hop = g_ra_live = g_ra_shift = 0;
+    g_ra_cand = g_ra_locked = -1;
+    g_ra_stable = 0;
+}
+
+static float ra_fine_score(size_t lag) {
+    float dot = 0.0f, xx = 0.0f, yy = 0.0f;
+    for (int i = -(int)RA_WINDOW; i < 0; i++) {
+        size_t ci = (g_ra_pos + (size_t)i) & 511u;
+        size_t cp = (g_ra_pos + (size_t)(i - 1)) & 511u;
+        size_t ri = (g_ra_pos + (size_t)i - lag) & RA_MASK;
+        size_t rp = (g_ra_pos + (size_t)(i - 1) - lag) & RA_MASK;
+        float x = g_ra_cap[ci] - 0.9f * g_ra_cap[cp];
+        float y = g_ra_render[ri] - 0.9f * g_ra_render[rp];
+        dot += x * y;
+        xx += x * x;
+        yy += y * y;
+    }
+    if (xx < (float)(9 * RA_WINDOW) || yy < (float)(100 * RA_WINDOW)) return 0.0f;
+    return fabsf(dot) / sqrtf(xx * yy);
+}
+
+static void ra_estimate(void) {
+    if (g_ra_locked >= 0 && ra_fine_score((size_t)g_ra_locked) > 0.38f) {
+        g_ra_cand = -1;
+        return;
+    }
+    size_t max_dist = (g_ra_valid - RA_WINDOW - 4);
+    if (max_dist > RA_MAX_LAG) max_dist = RA_MAX_LAG;
+    size_t dist = max_dist / 4;
+    float x[RA_BINS];
+    static float y[RA_BINS + RA_MAX_LAG / 4];
+    float xx = 0.0f;
+    for (size_t i = 0; i < RA_BINS; i++) {
+        float acc = 0.0f;
+        int base = -(int)RA_WINDOW + (int)(4 * i);
+        for (int j = 0; j < 4; j++) {
+            size_t idx = (g_ra_pos + (size_t)(base + j)) & 511u;
+            size_t prv = (g_ra_pos + (size_t)(base + j - 4)) & 511u;
+            acc += g_ra_cap[idx] - 0.9f * g_ra_cap[prv];
+        }
+        x[i] = acc * 0.25f;
+        xx += x[i] * x[i];
+    }
+    if (xx < (float)(RA_BINS * 9)) { g_ra_cand = -1; return; }
+    size_t ylen = RA_BINS + dist;
+    for (size_t i = 0; i < ylen; i++) {
+        float acc = 0.0f;
+        int base = -(int)RA_WINDOW + 4 * ((int)i - (int)dist);
+        for (int j = 0; j < 4; j++) {
+            size_t idx = (g_ra_pos + (size_t)(base + j)) & RA_MASK;
+            size_t prv = (g_ra_pos + (size_t)(base + j - 4)) & RA_MASK;
+            acc += g_ra_render[idx] - 0.9f * g_ra_render[prv];
+        }
+        y[i] = acc * 0.25f;
+    }
+    float best = 0.0f, other = 0.0f;
+    int lag = -1;
+    double yy = 0.0;
+    for (size_t j = 0; j < RA_BINS; j++) {
+        double v = (double)y[dist + j];
+        yy += v * v;
+    }
+    for (size_t d = 0; d <= dist; d++) {
+        size_t b = dist - d;
+        if (d > 0) {
+            double v0 = (double)y[b];
+            double vb = (double)y[b + RA_BINS];
+            yy += v0 * v0 - vb * vb;
+        }
+        if (yy < (double)(RA_BINS * 100)) continue;
+        float xy = 0.0f;
+        for (size_t j = 0; j < RA_BINS; j++) xy += x[j] * y[b + j];
+        float score = (xy * xy) / (xx * (float)yy);
+        int cur_lag = (int)(4 * d);
+        if (score > best) {
+            if (cur_lag - lag > 32) other = best;
+            best = score;
+            lag = cur_lag;
+        } else if (cur_lag - lag > 32 && score > other) {
+            other = score;
+        }
+    }
+    if (best < 0.25f || other > best * 0.94f || lag < 0) { g_ra_cand = -1; return; }
+    int lo = lag - 4; if (lo < 0) lo = 0;
+    int hi = lag + 4; if (hi > (int)(4 * dist)) hi = (int)(4 * dist);
+    float peak = 0.0f;
+    int chosen = lag;
+    for (int d = lo; d <= hi; d++) {
+        float s = ra_fine_score((size_t)d);
+        if (s > peak) { peak = s; chosen = d; }
+    }
+    if (peak < 0.44f || (g_ra_locked >= 0 && abs(chosen - g_ra_locked) < 32)) {
+        g_ra_cand = -1;
+        return;
+    }
+    if (g_ra_cand >= 0 && abs(chosen - g_ra_cand) <= 4) {
+        g_ra_locked = chosen;
+        g_ra_stable = 0;
+        g_ra_shift = (chosen > RA_HEADROOM) ? (size_t)(chosen - RA_HEADROOM) : 0;
+        g_ra_cand = -1;
+    } else {
+        g_ra_cand = chosen;
+    }
+}
+
+static float ra_align_sample(float mic_s16, float ref_s16) {
+    if (fabsf(ref_s16) > 4.0f) g_ra_live = 16 * 2500;
+    if (g_ra_live == 0) {
+        if (g_ra_valid > 0) ra_reset();
+        return ref_s16;
+    }
+    g_ra_live--;
+    g_ra_render[g_ra_pos & RA_MASK] = ref_s16;
+    g_ra_cap[g_ra_pos & 511u] = mic_s16;
+    float out = (g_ra_valid >= g_ra_shift)
+        ? g_ra_render[(g_ra_pos - g_ra_shift) & RA_MASK]
+        : 0.0f;
+    g_ra_pos = (g_ra_pos + 1) & RA_MASK;
+    if (g_ra_valid < RA_MASK) g_ra_valid++;
+    if (++g_ra_hop == 320) {
+        g_ra_hop = 0;
+        if (g_ra_live > RA_EXPIRY && g_ra_valid >= RA_WINDOW + 4) {
+            if (g_ra_stable < 10) g_ra_stable++;
+            ra_estimate();
+        } else {
+            g_ra_cand = -1;
+            g_ra_stable = 0;
+        }
+    }
+    return out;
+}
+
+static int ra_delay_ms(void) {
+    return (g_ra_locked >= 0) ? ((g_ra_locked + 8) / 16) : 0;
+}
+
 static void ref_drain(int fd) {
     static uint8_t buf[65536];
     for (;;) {
@@ -407,7 +558,7 @@ static void ref_drain(int fd) {
         long np = now_pos();
         /* Only resync g_wp after a genuine silence gap (> 1.5s) or huge overflow (> 3s).
          * Never wipe buffered playback bursts (ALSA/pipe pre-fill is normally 100..600 ms). */
-        if (g_ref_last_pos < 0 || np - g_ref_last_pos > 24000 || g_wp < np - 16000 || g_wp > np + 48000) {
+        if (g_ref_last_pos < 0 || np - g_ref_last_pos > 16000 || g_wp < np - 8000 || g_wp > np + 16000) {
             long from = g_wp, to = np;
             if (to - from > RING) from = to - RING;
             if (from < 0) from = 0;
@@ -529,7 +680,7 @@ static void write_stat(double ratio_db, int active) {
     FILE *jf = fopen(VQE_JSON ".tmp", "w");
     if (jf) {
         fprintf(jf,
-                "{\"erle_db\":%.1f,\"snr_db\":%.1f,\"lag_ms\":%ld,\"best_mic\":%d,\"barge_in\":%s,\"ref_active\":%s,"
+                "{\"erle_db\":%.1f,\"snr_db\":%.1f,\"lag_ms\":%ld,\"align_ms\":%d,\"best_mic\":%d,\"barge_in\":%s,\"ref_active\":%s,"
                 "\"modules\":{\"dev\":\"%s\",\"ch\":%d,\"mics\":%d,\"aec\":\"%s\",\"ns\":\"%s\",\"kalman\":%s},"
                 "\"gtcrn\":{\"enabled\":%s,\"active\":%s,\"mode\":\"%s\",\"hops\":%llu,"
                 "\"infer_ms_last\":%.3f,\"infer_ms_avg\":%.3f,\"infer_ms_max\":%.3f,"
@@ -537,7 +688,7 @@ static void write_stat(double ratio_db, int active) {
                 "\"mic_chooser\":{\"mode\":\"HEALTHIEST\",\"selected\":%d,\"health_model\":\"atri_local_proxy\","
                 "\"actual_yandex_confidence\":false,\"broken_mic_rms_ratio_threshold\":%.2f,"
                 "\"broken_mic_windows\":%u,\"rms_window_samples\":%u,\"switch_score_delta\":%.2f,\"health\":[",
-                ratio_db, g_snr_speech_db, lag_ms, g_best_mic,
+                ratio_db, g_snr_speech_db, lag_ms, ra_delay_ms(), g_best_mic,
                 g_barge_active ? "true" : "false",
                 active ? "true" : "false",
                 ATRIOS_CAP_DEV, CAP_CH, VQE_MICS, g_vqe_active ? "yandex_vqe" : ATRIOS_AEC_NAME, g_vqe_active ? "stereo_kalman" : ATRIOS_NS_NAME,
@@ -794,6 +945,10 @@ int main(int argc, char **argv) {
                 float r = 0.0f;
                 if (mp >= 0 && mp < g_wp && mp > g_wp - RING) {
                     r = (float)g_ring[mp & RMASK] * (1.0f / 32768.0f);
+                }
+                {
+                    float r_aligned = ra_align_sample(vqe_mics_buf[vqe_pos * OEM_VQE_MICS] * 32768.0f, r * 32768.0f) * (1.0f / 32768.0f);
+                    r = r_aligned;
                 }
                 if (fabsf(r) > 0.001f) ref_active_cnt++;
                 vqe_ref_buf[vqe_pos] = r;

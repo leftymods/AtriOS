@@ -16,6 +16,7 @@ use tracing::info;
 struct IntentRouterPlugin {
     sender: BusSender,
     timer_cancel: Arc<AtomicBool>,
+    alarm_cancel: Arc<AtomicBool>,
 }
 
 fn reset_visual_to_clock() {
@@ -313,6 +314,9 @@ pub enum RoutedIntent {
     SpeakTime,
     SetTimer(u64),
     CancelTimer,
+    SetAlarm { hour: u32, minute: u32 },
+    ListAlarms,
+    CancelAlarm,
     SpeakStatic(&'static str),
     Fallback,
 }
@@ -442,6 +446,147 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
     None
 }
 
+const ALARMS_FILE: &str = "/var/lib/atrios/atri/alarms.json";
+
+#[derive(Debug, Clone)]
+struct AlarmEntry {
+    hour: u32,
+    minute: u32,
+    last_fired_day: u64,
+}
+
+fn load_alarms() -> Vec<AlarmEntry> {
+    let Ok(txt) = std::fs::read_to_string(ALARMS_FILE) else { return Vec::new() };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else { return Vec::new() };
+    let Some(arr) = v.as_array() else { return Vec::new() };
+    arr.iter()
+        .filter_map(|item| {
+            let h = item.get("hour")?.as_u64()? as u32;
+            let m = item.get("minute")?.as_u64()? as u32;
+            let d = item.get("last_fired_day").and_then(|x| x.as_u64()).unwrap_or(0);
+            if h < 24 && m < 60 { Some(AlarmEntry { hour: h, minute: m, last_fired_day: d }) } else { None }
+        })
+        .collect()
+}
+
+fn save_alarms(alarms: &[AlarmEntry]) {
+    let _ = std::fs::create_dir_all("/var/lib/atrios/atri");
+    let arr: Vec<serde_json::Value> = alarms
+        .iter()
+        .map(|a| serde_json::json!({ "hour": a.hour, "minute": a.minute, "last_fired_day": a.last_fired_day }))
+        .collect();
+    if let Ok(s) = serde_json::to_string_pretty(&arr) {
+        let _ = std::fs::write(ALARMS_FILE, s);
+    }
+}
+
+fn generate_alarm_chime_wav(path: &str) {
+    // Pleasant 2-second rising harmonic chime (C5-E5-G5-C6, 16kHz mono PCM WAV)
+    let sr: u32 = 16000;
+    let total = sr * 2;
+    let notes: &[(f32, f32, f32)] = &[
+        (0.00, 0.45, 523.25),
+        (0.40, 0.45, 659.25),
+        (0.80, 0.45, 783.99),
+        (1.20, 0.80, 1046.50),
+    ];
+    let mut pcm = Vec::with_capacity((total as usize) * 2);
+    for i in 0..total {
+        let t = i as f32 / sr as f32;
+        let mut s = 0.0f32;
+        for &(start, dur, freq) in notes {
+            if t >= start && t <= start + dur {
+                let dt = t - start;
+                let env = (dt / 0.015).min(1.0) * (-dt * 4.5).exp();
+                s += env * (0.7 * (2.0 * std::f32::consts::PI * freq * dt).sin()
+                    + 0.3 * (2.0 * std::f32::consts::PI * freq * 2.0 * dt).sin());
+            }
+        }
+        let sample = (s.clamp(-1.0, 1.0) * 22000.0) as i16;
+        pcm.extend_from_slice(&sample.to_le_bytes());
+    }
+    let data_len = pcm.len() as u32;
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&sr.to_le_bytes());
+    wav.extend_from_slice(&(sr * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    let _ = std::fs::write(path, wav);
+}
+
+fn play_alarm_sound_file() {
+    let sound_id = std::fs::read_to_string("/var/lib/atrios/alert_sounds.json")
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("alarm").and_then(serde_json::Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "crystal_pulse".into());
+    let custom_wav = format!("/usr/share/atrios/sounds/{sound_id}.wav");
+    let wav = if std::path::Path::new(&custom_wav).is_file() {
+        custom_wav
+    } else {
+        let fb = "/tmp/atrios_alarm_chime.wav".to_string();
+        if !std::path::Path::new(&fb).is_file() {
+            generate_alarm_chime_wav(&fb);
+        }
+        fb
+    };
+    let _ = Command::new("/usr/bin/aplay")
+        .args(["-q", "-D", "default", &wav])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn local_hm_and_day() -> (u32, u32, u64) {
+    let out = Command::new("date").args(["+%H %M %j"]).output().ok();
+    if let Some(o) = out {
+        let s = String::from_utf8_lossy(&o.stdout);
+        let parts: Vec<u32> = s.split_whitespace().filter_map(|p| p.parse::<u32>().ok()).collect();
+        if parts.len() == 3 {
+            return (parts[0], parts[1], parts[2] as u64);
+        }
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let day = secs / 86400;
+    let tod = secs % 86400;
+    (((tod / 3600) % 24) as u32, ((tod % 3600) / 60) as u32, day)
+}
+
+fn parse_alarm_hh_mm(t: &str) -> Option<(u32, u32)> {
+    let prefixes = [
+        "поставь будильник на ",
+        "установи будильник на ",
+        "заведи будильник на ",
+        "будильник на ",
+        "разбуди меня в ",
+        "разбуди в ",
+    ];
+    let rest = prefixes.iter().find_map(|p| t.strip_prefix(p))?.trim();
+    let nums: Vec<u32> = rest
+        .split_whitespace()
+        .filter_map(|tok| tok.parse::<u32>().ok())
+        .collect();
+    if nums.is_empty() {
+        return None;
+    }
+    let h = nums[0];
+    let m = nums.get(1).copied().unwrap_or(0);
+    if h < 24 && m < 60 { Some((h, m)) } else { None }
+}
+
 pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     let t: String = text
         .trim()
@@ -569,6 +714,15 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
                 return RoutedIntent::MusicSearch(q.to_string());
             }
         }
+    }
+    if matches!(t.as_str(), "отмени будильник" | "удали будильник" | "выключи будильник" | "сбрось будильник" | "удали все будильники") {
+        return RoutedIntent::CancelAlarm;
+    }
+    if matches!(t.as_str(), "какие будильники" | "список будильников" | "мои будильники" | "на когда будильник") {
+        return RoutedIntent::ListAlarms;
+    }
+    if let Some((hour, minute)) = parse_alarm_hh_mm(&t) {
+        return RoutedIntent::SetAlarm { hour, minute };
     }
     if matches!(t.as_str(), "отмени таймер" | "удали таймер" | "выключи таймер" | "сбрось таймер") {
         return RoutedIntent::CancelTimer;
@@ -712,6 +866,7 @@ impl AtriPlugin for IntentRouterPlugin {
             }
             RoutedIntent::CancelTimer => {
                 self.timer_cancel.store(true, Ordering::SeqCst);
+                self.alarm_cancel.store(true, Ordering::SeqCst);
                 let _ = std::fs::remove_file("/var/run/atrios/timers.json");
                 let _ = std::fs::remove_file("/var/run/atrios/timer_display.json");
                 let _ = Command::new("/usr/lib/atrios/light").args(["screen", "timer_off"]).spawn();
@@ -781,6 +936,28 @@ impl AtriPlugin for IntentRouterPlugin {
                 };
                 vec![AtriMessage::speak(reply, "ru-ru", whisper)]
             }
+            RoutedIntent::SetAlarm { hour, minute } => {
+                let mut alarms = load_alarms();
+                alarms.retain(|a| !(a.hour == hour && a.minute == minute));
+                alarms.push(AlarmEntry { hour, minute, last_fired_day: 0 });
+                save_alarms(&alarms);
+                vec![AtriMessage::speak(format!("Будильник установлен на {:02}:{:02}", hour, minute), "ru-ru", whisper)]
+            }
+            RoutedIntent::ListAlarms => {
+                let alarms = load_alarms();
+                let reply = if alarms.is_empty() {
+                    "Активных будильников нет.".to_string()
+                } else {
+                    let list = alarms.iter().map(|a| format!("{:02}:{:02}", a.hour, a.minute)).collect::<Vec<_>>().join(", ");
+                    format!("Будильники установлены на: {list}.")
+                };
+                vec![AtriMessage::speak(reply, "ru-ru", whisper)]
+            }
+            RoutedIntent::CancelAlarm => {
+                self.alarm_cancel.store(true, Ordering::SeqCst);
+                save_alarms(&[]);
+                vec![AtriMessage::speak("Будильники отменены.", "ru-ru", whisper)]
+            }
             RoutedIntent::SpeakStatic(s) => vec![AtriMessage::speak(s, "ru-ru", whisper)],
             RoutedIntent::Fallback => {
                 if quick {
@@ -810,9 +987,43 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         )
         .init();
     let (sender, rx) = bus_channel();
+    let alarm_cancel = Arc::new(AtomicBool::new(false));
+    let alarm_tx = sender.clone();
+    let alarm_cancel_bg = Arc::clone(&alarm_cancel);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(15));
+        let (h, m, day) = local_hm_and_day();
+        let mut alarms = load_alarms();
+        let mut fired = None;
+        for a in &mut alarms {
+            if a.hour == h && a.minute == m && a.last_fired_day != day {
+                a.last_fired_day = day;
+                fired = Some((a.hour, a.minute));
+            }
+        }
+        if let Some((fh, fm)) = fired {
+            save_alarms(&alarms);
+            alarm_cancel_bg.store(false, Ordering::SeqCst);
+            control_ymusic("pause");
+            stop_internet_radio();
+            let _ = alarm_tx.emit(AtriMessage::speak(
+                format!("Доброе утро! Сейчас {:02}:{:02}, сработал будильник.", fh, fm),
+                "ru-ru",
+                false,
+            ));
+            for _ in 0..6 {
+                if alarm_cancel_bg.load(Ordering::SeqCst) {
+                    break;
+                }
+                play_alarm_sound_file();
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    });
     let plugin = IntentRouterPlugin {
         sender,
         timer_cancel: Arc::new(AtomicBool::new(false)),
+        alarm_cancel,
     };
     run_service_plugin(plugin, rx).await
 }
