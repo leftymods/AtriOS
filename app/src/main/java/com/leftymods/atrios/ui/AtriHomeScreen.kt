@@ -216,15 +216,15 @@ fun AtriHomeScreen(
                     color = waveBadge.color.copy(alpha = 0.20f),
                     border = BorderStroke(1.dp, waveBadge.color.copy(alpha = 0.55f)),
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
+                        .align(Alignment.TopStart)
                         .statusBarsPadding()
-                        .padding(top = if (embeddedInSpeakerView) 12.dp else 72.dp, start = 16.dp, end = 16.dp)
+                        .padding(top = if (embeddedInSpeakerView) 76.dp else 82.dp, start = 16.dp, end = 16.dp)
                         .clickable {
                             if (ym.loggedIn) showWaveSheet = true else onOpenIntegrations()
                         }
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 12.dp, end = if (waveBadge.canClearSeed) 6.dp else 12.dp, top = 7.dp, bottom = 7.dp),
+                        modifier = Modifier.padding(start = 11.dp, end = if (waveBadge.canClearSeed) 6.dp else 11.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -275,7 +275,7 @@ fun AtriHomeScreen(
             // Clean center overlay positioned in the upper-middle visual sweet spot
             Column(
                 modifier = Modifier.padding(
-                    top = 56.dp,
+                    top = if (waveBadge != null) 118.dp else 56.dp,
                     bottom = if (hasTrack) 190.dp else 110.dp
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally,
