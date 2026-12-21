@@ -39,12 +39,19 @@ private val BAND_LABELS = listOf("60 Гц", "230 Гц", "910 Гц", "3.6 кГц"
 fun EqualizerPanel(
     eq: EqStatus,
     palette: AppPalette,
-    onApplyEq: (enabled: Boolean, preset: String, bands: List<Float>) -> Unit
+    onApplyEq: (enabled: Boolean, preset: String, bands: List<Float>) -> Unit,
+    onApplyTrims: (woofer: Int, tweeters: Int, headphone: Int, quietEnabled: Boolean, quietFloorDb: Int, quietBlendPct: Int) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     var enabled by remember { mutableStateOf(eq.enabled) }
     var preset by remember { mutableStateOf(eq.preset) }
     var bands by remember { mutableStateOf(if (eq.bands.size == 5) eq.bands else listOf(0f, 0f, 0f, 0f, 0f)) }
     val lastLiveSent = remember { java.util.concurrent.atomic.AtomicLong(0L) }
+    var wooferTrim by remember { mutableStateOf(0) }
+    var tweetersTrim by remember { mutableStateOf(0) }
+    var headphoneTrim by remember { mutableStateOf(0) }
+    var quietEnabled by remember { mutableStateOf(false) }
+    var quietFloorDb by remember { mutableStateOf(-24) }
+    var quietBlendPct by remember { mutableStateOf(50) }
 
     LaunchedEffect(eq.enabled, eq.preset, eq.bands) {
         if (System.currentTimeMillis() - lastLiveSent.get() > 1500L) {
@@ -212,6 +219,126 @@ fun EqualizerPanel(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+            }
+        }
+
+        // OpenStation Independent Amp Trims + Quiet Low End (night bass)
+        HorizontalDivider(color = TypeUI.TextSecondary.copy(alpha = 0.14f))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Триммеры усилителя (0.5 дБ/шаг)",
+                    color = TypeUI.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                TextButton(
+                    onClick = {
+                        wooferTrim = 0
+                        tweetersTrim = 0
+                        headphoneTrim = 0
+                        quietEnabled = false
+                        quietFloorDb = -24
+                        quietBlendPct = 50
+                        onApplyTrims(0, 0, 0, false, -24, 50)
+                    }
+                ) {
+                    Text("Сброс", color = palette.accent, fontSize = 12.sp)
+                }
+            }
+
+            listOf(
+                Triple("Вуфер", wooferTrim) { v: Int -> wooferTrim = v },
+                Triple("Твитеры", tweetersTrim) { v: Int -> tweetersTrim = v },
+                Triple("Наушники", headphoneTrim) { v: Int -> headphoneTrim = v }
+            ).forEach { (label, value, setter) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(label, color = TypeUI.TextSecondary, fontSize = 12.sp, modifier = Modifier.width(68.dp))
+                    Slider(
+                        value = value.toFloat(),
+                        onValueChange = { setter(it.toInt()) },
+                        onValueChangeFinished = {
+                            onApplyTrims(wooferTrim, tweetersTrim, headphoneTrim, quietEnabled, quietFloorDb, quietBlendPct)
+                        },
+                        valueRange = -40f..40f,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.accent,
+                            activeTrackColor = palette.accent,
+                            inactiveTrackColor = TypeUI.SwitchTrackOff
+                        )
+                    )
+                    Text(
+                        text = "%+.1f".format(value * 0.5f),
+                        color = if (value != 0) palette.accent else TypeUI.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.width(42.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Quiet Low End (ночной бас)", color = TypeUI.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Плавное ослабление низов на тихой громкости", color = TypeUI.TextSecondary, fontSize = 11.sp)
+                }
+                Switch(
+                    checked = quietEnabled,
+                    onCheckedChange = {
+                        quietEnabled = it
+                        onApplyTrims(wooferTrim, tweetersTrim, headphoneTrim, it, quietFloorDb, quietBlendPct)
+                    }
+                )
+            }
+
+            if (quietEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Глубина", color = TypeUI.TextSecondary, fontSize = 12.sp, modifier = Modifier.width(68.dp))
+                    Slider(
+                        value = quietFloorDb.toFloat(),
+                        onValueChange = { quietFloorDb = it.toInt() },
+                        onValueChangeFinished = {
+                            onApplyTrims(wooferTrim, tweetersTrim, headphoneTrim, quietEnabled, quietFloorDb, quietBlendPct)
+                        },
+                        valueRange = -48f..-6f,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("${quietFloorDb} дБ", color = palette.accent, fontSize = 12.sp, modifier = Modifier.width(48.dp))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Граница", color = TypeUI.TextSecondary, fontSize = 12.sp, modifier = Modifier.width(68.dp))
+                    Slider(
+                        value = quietBlendPct.toFloat(),
+                        onValueChange = { quietBlendPct = it.toInt() },
+                        onValueChangeFinished = {
+                            onApplyTrims(wooferTrim, tweetersTrim, headphoneTrim, quietEnabled, quietFloorDb, quietBlendPct)
+                        },
+                        valueRange = 15f..100f,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("${quietBlendPct}%", color = palette.accent, fontSize = 12.sp, modifier = Modifier.width(48.dp))
                 }
             }
         }

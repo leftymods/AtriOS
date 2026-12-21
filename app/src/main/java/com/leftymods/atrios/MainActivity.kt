@@ -3689,6 +3689,10 @@ fun AtriOSApp(
                         pendingEqUntilRef.set(System.currentTimeMillis() + 2500L)
                         status = status.copy(eq = status.eq.copy(enabled = en, preset = pr, bands = b))
                         client.setEq(en, pr, b)
+                    },
+                    onApplyTrims = { woo, twe, hp, qEn, qFloor, qBlend ->
+                        val qFlag = if (qEn) "1" else "0"
+                        client.termE2eeExec("/usr/lib/atrios/rotaryd trims set $woo $twe $hp $qFlag $qFloor $qBlend")
                     }
                 )
             }
