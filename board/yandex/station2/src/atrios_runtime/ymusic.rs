@@ -2741,6 +2741,12 @@ impl PlayerState {
     }
 
     fn stop_playback(&mut self) {
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", "AtriOS-Radio/1.0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
         self.bump_gen();
         self.pending_play_at = None;
         if let Some(p) = self.pipeline.take() {
@@ -2968,6 +2974,47 @@ impl PlayerState {
         self.pending_play_at = None;
         if let Some(p) = self.pipeline.take() {
             p.stop();
+        }
+        // Always stop any previous standalone radio stream before switching modes.
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", "AtriOS-Radio/1.0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+
+        // Native Internet Radio mode (never requires Yandex Music login, never hijacks Ynison!)
+        if mode == "radio" {
+            let url = query.unwrap_or("").trim();
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                self.status.state = "error".into();
+                self.status.error = Some("Invalid radio stream URL".into());
+                write_status(&mut self.status);
+                return;
+            }
+            let script = format!(
+                "import ssl, subprocess, urllib.request\nctx=ssl.create_default_context()\nctx.check_hostname=False\nctx.verify_mode=ssl.CERT_NONE\nreq=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\nr=urllib.request.urlopen(req, timeout=15, context=ctx)\nd=subprocess.Popen(['/usr/bin/atri-mp3dec'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)\na=subprocess.Popen(['/usr/bin/aplay','-q','-t','raw','-f','S16_LE','-r','44100','-c','2'], stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nd.stdout.close()\nwhile True:\n    b=r.read(16384)\n    if not b: break\n    d.stdin.write(b)\n"
+            );
+            let _ = Command::new("/usr/bin/python3")
+                .args(["-u", "-c", &script])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            self.mode = "radio".into();
+            self.status.mode = "radio".into();
+            self.status.state = "playing".into();
+            self.status.station.clear();
+            self.status.wave_label.clear();
+            self.status.wave_seed_title.clear();
+            self.status.artist = "Интернет-радио".into();
+            self.status.album.clear();
+            self.status.duration_ms = 0;
+            self.status.position_ms = 0;
+            self.status.started_ts = now_unix_ms();
+            self.status.error = None;
+            write_status(&mut self.status);
+            return;
         }
         let Some(auth) = load_auth() else {
             self.status.logged_in = false;
