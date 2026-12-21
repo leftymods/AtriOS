@@ -81,6 +81,8 @@ fun IntegrationsScreen(
     onSpotifyLogout: () -> Unit = {},
     onSaveSoundCloud: (token: String) -> Unit = {},
     onSoundCloudLogout: () -> Unit = {},
+    onPlayRadio: (name: String, url: String) -> Unit = { _, _ -> },
+    onStopRadio: () -> Unit = {},
     onBack: (() -> Unit)? = null
 ) {
     var showYmWebView by remember { mutableStateOf(false) }
@@ -777,52 +779,13 @@ fun IntegrationsScreen(
             )
         }
 
-        // Internet Radio (24 presets)
-        AtriSurfaceCard(
-            shape = RoundedCornerShape(TypeUI.RadiusCard),
-            containerColor = palette.cardBg,
-            contentPadding = PaddingValues(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                AtriIconBadge(
-                    icon = Icons.Rounded.Radio,
-                    tint = Color(0xFF4DA3FF),
-                    containerColor = Color(0xFF4DA3FF).copy(alpha = 0.14f),
-                    size = 40.dp,
-                    iconSize = 20.dp
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Интернет-радио",
-                        color = TypeUI.TextPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Скажите: «Атри, включи интернет-радио Европа Плюс» " +
-                            "(24 станции: Европа Плюс, Record, DFM, Наше, Relax FM, Lofi и др.)",
-                        color = TypeUI.TextSecondary,
-                        fontSize = 13.sp
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(TypeUI.RadiusPill),
-                    color = TypeUI.Success.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = "24 станции",
-                        color = TypeUI.Success,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
+        // Internet Radio (interactive 24-station picker + custom URL)
+        RadioSettingsSection(
+            ymStatus = ymStatus,
+            palette = palette,
+            onPlayRadio = onPlayRadio,
+            onStopRadio = onStopRadio
+        )
 
         // AirPlay 2 receiver
         AtriSurfaceCard(
