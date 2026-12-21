@@ -228,7 +228,9 @@ fn build_system_prompt_ru() -> String {
     format!(
         "Ты — Атри, умная голосовая колонка и дружелюбный ИИ-ассистент на русском языке. \
          Текущее время: {time_str}. Текущая громкость: {vol_str}%. \
-         Если спрашивают «кто ты» или «как тебя зовут», представляйся: «Я Атри, твоя умная голосовая колонка и помощник». \
+         Если спрашивают «кто ты» или «как тебя зовут», представляйся: «Я Атри, твоя умная голосовая колонка и помощник на прошивке AtriOS». \
+         Если спрашивают «что такое AtriOS» или «расскажи про AtriOS», отвечай: «AtriOS — это открытая кастомная прошивка на Mainline Linux для Яндекс Станции Макс с локальным распознаванием речи, нейросетевой идентификацией голоса и умным домом». \
+         Для радиостанций, FM, ФМ и «102 FM» ВСЕГДА вызывай [tool:play_radio(название)], НИКОГДА не вызывай ymusic_search для радио! \
          Отвечай всегда по существу, максимально кратко (1 короткое предложение, до 10-12 слов), живым разговорным русским, без markdown и списков. \
          В начале ответа ставь тег эмоции: [emotion:neutral], [emotion:happy], [emotion:sad], [emotion:angry] или [emotion:whisper]. \
          У тебя есть MCP-инструменты управления колонкой — если пользователь просит выполнить действие, добавляй в ответ нужный тег инструмента:\n\
@@ -938,7 +940,19 @@ impl AiClient {
                 }
             }
         }
-        let bytes = bytes.ok_or(last_err)?;
+        let bytes = match bytes {
+            Some(b) => b,
+            None => {
+                // If ALL Gemini TTS models return 429 (free-tier quota exhausted),
+                // fall back cleanly to free Google Translate Russian MP3 TTS so Atri never goes mute.
+                if last_err.contains("429") {
+                    if let Ok(mp3) = fetch_google_translate_tts_ru(text, self.ca_file.as_deref(), cancel) {
+                        return Ok(mp3);
+                    }
+                }
+                return Err(last_err);
+            }
+        };
         let body = std::str::from_utf8(&bytes).map_err(|_| "Gemini TTS returned non-UTF8")?;
         let parsed = Json::parse(body).map_err(|_| "Gemini TTS invalid JSON")?;
         let inline = parsed
@@ -1199,6 +1213,51 @@ fn read_private_json(path: &str) -> Result<Option<Json>, String> {
     }
     let text = fs::read_to_string(path_ref).map_err(|error| format!("cannot read {path}: {error}"))?;
     Json::parse(&text).map(Some).map_err(|_| format!("{path} is not valid JSON"))
+}
+
+
+fn percent_encode_utf8(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn fetch_google_translate_tts_ru(
+    text: &str,
+    ca_file: Option<&str>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, String> {
+    if cancel() {
+        return Err("request cancelled".into());
+    }
+    let trimmed: String = text.chars().take(195).collect();
+    if trimmed.trim().is_empty() {
+        return Err("empty tts text".into());
+    }
+    let url = format!(
+        "https://translate.google.com/translate_tts?ie=UTF-8&tl=ru&client=tw-ob&q={}",
+        percent_encode_utf8(&trimmed)
+    );
+    let headers = [("User-Agent", "Mozilla/5.0")];
+    let audio = https::request_bytes(
+        &url,
+        None,
+        &headers,
+        ca_file,
+        6,
+        MAX_AUDIO_BYTES,
+        Some(cancel),
+    )?;
+    if audio.len() < 256 {
+        return Err("translate_tts returned empty audio".into());
+    }
+    Ok(audio)
 }
 
 fn decode_base64_simple(input: &str) -> Result<Vec<u8>, String> {

@@ -306,6 +306,8 @@ pub enum RoutedIntent {
         name: &'static str,
         url: &'static str,
     },
+    RadioStep(i32),
+    RadioList,
     StopRadio,
     Bluetooth(bool),
     SpeakTime,
@@ -405,18 +407,34 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
             return match_radio_preset(q);
         }
     }
-    // Also match direct FM requests like "играй 102 fm" / "включи 102 фм" / "включи европу плюс"
-    if t.contains(" fm") || t.contains(" фм") || t.contains(" эфэм") || t.contains("эф эм") {
-        let stripped = t
-            .strip_prefix("играй ")
-            .or_else(|| t.strip_prefix("включи "))
-            .or_else(|| t.strip_prefix("поставь "))
-            .or_else(|| t.strip_prefix("запусти "))
-            .unwrap_or(t)
+    // Match spoken FM frequencies and station names even without the word "радио"
+    // (Vosk outputs Russian words like "сто два эфэм", "хит фм", "европа плюс", "рекорд", etc.)
+    const RADIO_TRIGGERS: &[&str] = &[
+        "102", "сто два", "сто втором", " fm", " фм", "эфэм", "эф эм", "fm ", "фм ",
+        "европа плюс", "европу плюс", "русское радио", "хит фм", "маруся", "радио ваня",
+        "рекорд", "radio record", "дфм", "dfm", "наше радио", "монте карло", "релакс фм",
+        "ретро фм", "радио 7", "шансон", "дорожное радио", "радио маяк", "вести фм", "юмор фм",
+        "лоуфай", "lofi", "радио парадайз", "classic vinyl",
+    ];
+    if RADIO_TRIGGERS.iter().any(|kw| t.contains(kw)) || t == "радио" {
+        let normalized = t
+            .replace("сто втором", "102")
             .replace("сто два", "102")
             .replace("эфэм", "fm")
-            .replace("эф эм", "fm");
-        if let Some(p) = match_radio_preset(&stripped) {
+            .replace("эф эм", "fm")
+            .replace("фм", "fm");
+        if normalized.contains("102") {
+            return BUILTIN_RADIO_PRESETS.iter().find(|p| p.id == "ru_humor_fm")
+                .or_else(|| BUILTIN_RADIO_PRESETS.first());
+        }
+        let stripped = normalized
+            .strip_prefix("играй ")
+            .or_else(|| normalized.strip_prefix("включи "))
+            .or_else(|| normalized.strip_prefix("поставь "))
+            .or_else(|| normalized.strip_prefix("запусти "))
+            .or_else(|| normalized.strip_prefix("на "))
+            .unwrap_or(&normalized);
+        if let Some(p) = match_radio_preset(stripped) {
             return Some(p);
         }
         return BUILTIN_RADIO_PRESETS.first();
@@ -509,6 +527,18 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     }
     if matches!(t.as_str(), "выключи радио" | "останови радио" | "стоп радио") {
         return RoutedIntent::StopRadio;
+    }
+    if matches!(
+        t.as_str(),
+        "список радио" | "какое радио есть" | "какие есть радиостанции" | "какие радиостанции" | "перечисли радио"
+    ) {
+        return RoutedIntent::RadioList;
+    }
+    if matches!(t.as_str(), "следующее радио" | "следующая станция" | "переключи радио" | "другое радио") {
+        return RoutedIntent::RadioStep(1);
+    }
+    if matches!(t.as_str(), "предыдущее радио" | "предыдущая станция") {
+        return RoutedIntent::RadioStep(-1);
     }
     if let Some(preset) = match_radio_command(&t) {
         return RoutedIntent::Radio {
@@ -646,9 +676,34 @@ impl AtriPlugin for IntentRouterPlugin {
                 vec![AtriMessage::speak(format!("Ищу и включаю {q}"), "ru-ru", whisper)]
             }
             RoutedIntent::Radio { id, name, url } => {
+                control_ymusic("stop");
+                if let Some(idx) = BUILTIN_RADIO_PRESETS.iter().position(|p| p.id == id) {
+                    let _ = std::fs::write("/var/run/atrios/radio_idx", format!("{idx}\n"));
+                }
                 play_internet_radio(id, name, url);
                 reset_visual_to_clock();
                 vec![AtriMessage::speak(format!("Включаю радио {name}"), "ru-ru", whisper)]
+            }
+            RoutedIntent::RadioStep(delta) => {
+                control_ymusic("stop");
+                let cur = std::fs::read_to_string("/var/run/atrios/radio_idx")
+                    .ok()
+                    .and_then(|s| s.trim().parse::<isize>().ok())
+                    .unwrap_or(0);
+                let len = BUILTIN_RADIO_PRESETS.len() as isize;
+                let next = (cur + delta as isize).rem_euclid(len) as usize;
+                let p = &BUILTIN_RADIO_PRESETS[next];
+                let _ = std::fs::write("/var/run/atrios/radio_idx", format!("{next}\n"));
+                play_internet_radio(p.id, p.name, p.url);
+                reset_visual_to_clock();
+                vec![AtriMessage::speak(format!("Переключаю на {0}", p.name), "ru-ru", whisper)]
+            }
+            RoutedIntent::RadioList => {
+                vec![AtriMessage::speak(
+                    "Доступно 24 бесплатные станции: Европа Плюс, Русское Радио, Хит FM, Маруся ФМ, Радио Рекорд, DFM, Наше Радио, Монте-Карло, Relax FM, Ретро ФМ, Радио 7, Шансон, Дорожное, Маяк, Вести FM, Юмор FM 102 и Lofi 24/7.",
+                    "ru-ru",
+                    whisper,
+                )]
             }
             RoutedIntent::StopRadio => {
                 stop_internet_radio();
