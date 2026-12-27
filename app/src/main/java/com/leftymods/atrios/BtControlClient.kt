@@ -956,6 +956,26 @@ private fun relayDiagnostic(error: Exception): String {
         )
     }
 
+    fun getAudioTrims() = sendCommand(JSONObject().put("cmd", "get_audio_trims"))
+
+    fun setAudioTrims(
+        woofer: Int,
+        tweeters: Int,
+        headphone: Int,
+        quietEnabled: Boolean,
+        quietFloorDb: Int,
+        quietBlendPct: Int
+    ) = sendCommand(
+        JSONObject()
+            .put("cmd", "set_audio_trims")
+            .put("woofer_trim", woofer.coerceIn(-40, 40))
+            .put("tweeters_trim", tweeters.coerceIn(-40, 40))
+            .put("headphone_trim", headphone.coerceIn(-40, 40))
+            .put("quiet_enabled", quietEnabled)
+            .put("quiet_floor_db", quietFloorDb.coerceIn(-48, -6))
+            .put("quiet_blend_pct", quietBlendPct.coerceIn(15, 100))
+    )
+
     fun audioTest() = sendCommand(JSONObject().put("cmd", "audio_test"))
 
     fun setScreen(mode: String, state: String? = null, text: String? = null) {
@@ -1069,14 +1089,6 @@ private fun relayDiagnostic(error: Exception): String {
         JSONObject().put("cmd", "set_ynison_enabled").put("enabled", enabled)
     )
 
-    fun setSileroVad(enabled: Boolean) = sendCommand(
-        JSONObject().put("cmd", "set_silero_vad").put("enabled", enabled)
-    )
-
-    fun clearAiMemory() = sendCommand(
-        JSONObject().put("cmd", "clear_ai_memory")
-    )
-
     // Timers (#10 contract)
     fun getTimers() = sendCommand(JSONObject().put("cmd", "get_timers"))
 
@@ -1162,24 +1174,6 @@ private fun relayDiagnostic(error: Exception): String {
         sendCommand(JSONObject()
             .put("cmd", "set_voice_preferences")
             .put("preferences", preferences))
-    }
-
-    fun setAi(
-        enabled: Boolean? = null,
-        mode: String? = null,
-        server: String? = null,
-        wakeWord: String? = null,
-        ttsVoice: String? = null,
-        ttsEmotion: String? = null
-    ) {
-        val obj = JSONObject().put("cmd", "set_ai")
-        if (enabled != null) obj.put("enabled", enabled)
-        if (!mode.isNullOrBlank()) obj.put("mode", mode)
-        if (server != null) obj.put("server", server.trim())
-        if (wakeWord != null) obj.put("wake_word", wakeWord.trim())
-        if (!ttsVoice.isNullOrBlank()) obj.put("tts_voice", ttsVoice.trim())
-        if (!ttsEmotion.isNullOrBlank()) obj.put("tts_emotion", ttsEmotion.trim())
-        sendCommand(obj)
     }
 
     // Wi-Fi & System

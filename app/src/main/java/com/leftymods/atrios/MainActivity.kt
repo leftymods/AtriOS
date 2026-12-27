@@ -3778,8 +3778,14 @@ fun AtriOSApp(
                         client.setEq(en, pr, b)
                     },
                     onApplyTrims = { woo, twe, hp, qEn, qFloor, qBlend ->
-                        val qFlag = if (qEn) "1" else "0"
-                        client.termE2eeExec("/usr/lib/atrios/rotaryd trims set $woo $twe $hp $qFlag $qFloor $qBlend")
+                        client.setAudioTrims(
+                            woofer = woo,
+                            tweeters = twe,
+                            headphone = hp,
+                            quietEnabled = qEn,
+                            quietFloorDb = qFloor,
+                            quietBlendPct = qBlend
+                        )
                     }
                 )
             }
@@ -3852,97 +3858,6 @@ fun AtriOSApp(
                     TextButton(onClick = { showRebootDialog = false }) { Text("Отмена", color = TypeUI.TextSecondary) }
                 }
             )
-        }
-    }
-}
-
-@Composable
-private fun AtriIdOfflineLoginCard(
-    palette: AppPalette,
-    busy: Boolean,
-    error: String?,
-    onLogin: (String, String) -> Unit
-) {
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    val passFocus = remember { FocusRequester() }
-    val googlePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        if (res.resultCode == Activity.RESULT_OK) {
-            val email = res.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.trim().orEmpty()
-            if (email.isNotBlank()) {
-                username = email
-                runCatching { passFocus.requestFocus() }
-            }
-        }
-    }
-
-    AtriSurfaceCard(containerColor = palette.cardBg) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AtriIconBadge(
-                    icon = Icons.Rounded.VerifiedUser,
-                    tint = palette.accent,
-                    size = 36.dp,
-                    iconSize = 18.dp
-                )
-                Text("Войти по AtriOS ID", fontWeight = FontWeight.Bold, color = TypeUI.TextPrimary, fontSize = 16.sp)
-            }
-            Text(
-                "Восстановите колонку из защищённого облака без повторной настройки по Bluetooth.",
-                color = TypeUI.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 18.sp
-            )
-            OutlinedButton(
-                onClick = {
-                    val intent = AccountManager.newChooseAccountIntent(
-                        null, null, arrayOf("com.google"), null, null, null, null
-                    )
-                    googlePicker.launch(intent)
-                },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Rounded.Email, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Выбрать почту Google", color = TypeUI.TextPrimary)
-            }
-            OutlinedTextField(
-                value = username,
-                onValueChange = { username = it },
-                label = { Text("Почта Google или логин") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
-            )
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text("Мастер-пароль") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().focusRequester(passFocus),
-                shape = RoundedCornerShape(14.dp)
-            )
-            if (!error.isNullOrBlank()) {
-                Text(error, color = TypeUI.Destructive, fontSize = 12.sp)
-            }
-            Button(
-                onClick = { onLogin(username, password) },
-                enabled = !busy && username.trim().length >= 3 && password.length >= 6,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(TypeUI.RadiusPill),
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent)
-            ) {
-                if (busy) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = palette.onAccent)
-                } else {
-                    Text("Войти и подключиться", fontWeight = FontWeight.Bold)
-                }
-            }
         }
     }
 }
@@ -4082,18 +3997,6 @@ private fun DeviceInfoRow(label: String, value: String) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, color = TypeUI.TextSecondary, fontSize = 14.sp)
-        Text(value, color = TypeUI.TextPrimary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
     }
 }
 

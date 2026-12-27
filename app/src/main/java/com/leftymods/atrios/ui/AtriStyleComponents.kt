@@ -299,63 +299,6 @@ fun AtriSwitch(
     )
 }
 
-/** Settings row with an optional icon badge, title/subtitle, and right-aligned AtriSwitch. */
-@Composable
-fun AtriSwitchRow(
-    icon: ImageVector? = null,
-    title: String,
-    subtitle: String? = null,
-    checked: Boolean,
-    enabled: Boolean = true,
-    accentColor: Color = MaterialTheme.colorScheme.primary,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(vertical = 10.dp, horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (icon != null) {
-            AtriIconBadge(
-                icon = icon,
-                tint = accentColor,
-                size = 40.dp,
-                iconSize = 20.dp
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = if (enabled) TypeUI.TextPrimary else TypeUI.TextSecondary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                lineHeight = 20.sp
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    color = TypeUI.TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        AtriSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            accentColor = accentColor
-        )
-    }
-}
-
 /** Elevated action banner card with icon badge, title/subtitle, and optional trailing icon. */
 @Composable
 fun AtriActionBannerCard(
