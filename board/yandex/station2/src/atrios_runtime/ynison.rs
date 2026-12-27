@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::https::{WsFrame, WssClient};
+use crate::ws::{WsFrame, WssClient};
 use crate::json::{obj, Json};
 use crate::ymusic::{format_cover_url, load_auth, position_at, read_status, write_status, YMusicStatus, YMUSIC_CMD_SOCK};
 
