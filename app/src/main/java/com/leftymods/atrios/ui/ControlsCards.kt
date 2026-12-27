@@ -1259,13 +1259,13 @@ fun BluetoothCard(status: SpeakerStatus, onPair: () -> Unit, onHide: () -> Unit)
     val accent = MaterialTheme.colorScheme.primary
     LaunchedEffect(requestedVisibility, status.btDiscoverable, status.btPairRemainingSec) {
         val requested = requestedVisibility ?: return@LaunchedEffect
-        if (requested == status.btDiscoverable && (!requested || status.btPairRemainingSec > 0)) {
+        if (requested == status.btDiscoverable) {
             requestedVisibility = null
         }
     }
     LaunchedEffect(requestedVisibility) {
         if (requestedVisibility != null) {
-            delay(25_000)
+            delay(10_000)
             requestedVisibility = null
         }
     }
