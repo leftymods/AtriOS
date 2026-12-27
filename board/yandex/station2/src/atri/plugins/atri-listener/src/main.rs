@@ -43,7 +43,7 @@ const STATION_ATRI_WAKE_MODEL_DIR: &str = "/usr/share/atrios/models/spotter/acti
 const STATION_ALISA_WAKE_MODEL_DIR: &str = "/usr/share/atrios/models/spotter/activation/alisa";
 const OWW_SPOTTER_BIN: &str = "/usr/lib/atrios/atri-oww-host";
 const OWW_ATRI_MODEL_DIR: &str = "/usr/share/atrios/models/oww";
-const OWW_ATRI_MODEL_FILE: &str = "/usr/share/atrios/models/oww/atri.onnx";
+const OWW_ATRI_MODEL_FILE: &str = "/usr/share/atrios/models/oww/atri_stage1.onnx";
 
 struct StationCommandSpotter {
     child: Child,
@@ -1074,7 +1074,11 @@ fn spawn_audio_loop(
                 None
             } else {
                 match wake_model_dir {
-                Some(model_dir) if std::path::Path::new(model_dir).is_dir() => {
+                Some(model_dir)
+                    if std::path::Path::new(model_dir).is_dir()
+                        || (model_dir == STATION_ATRI_WAKE_MODEL_DIR
+                            && std::path::Path::new(OWW_SPOTTER_BIN).is_file()
+                            && std::path::Path::new(OWW_ATRI_MODEL_FILE).is_file()) => {
                     match StationCommandSpotter::spawn_with_model(model_dir) {
                         Ok(s) => Some(s),
                         Err(e) => {

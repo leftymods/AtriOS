@@ -56,7 +56,7 @@ fn e2ee_used_ivs() -> &'static Mutex<HashMap<String, Vec<[u8; 12]>>> {
 fn new_e2ee_connection_id() -> Result<String, String> {
     let mut id = [0u8; 16];
     crate::e2ee::random_bytes(&mut id)?;
-    Ok(crate::e2ee::hex_encode(&id))
+    Ok(crate::sys::hex_lower(&id))
 }
 struct E2eeSessionCleanup(String);
 impl Drop for E2eeSessionCleanup {
@@ -492,12 +492,20 @@ fn get_buttons_state() -> (bool, bool) {
     (false, false)
 }
 
+#[cfg(not(atrios_no_display))]
+use crate::screend::get_screen_mode;
+
+#[cfg(atrios_no_display)]
 fn get_screen_mode() -> String {
-    fs::read_to_string(SCREEN_MODE_FILE)
+    "clock".into()
+}
+
+fn get_ring_mode() -> String {
+    fs::read_to_string("/var/run/atrios/ring_mode")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "clock".into())
+        .unwrap_or_else(|| "rainbow".into())
 }
 
 fn set_screen_mode(mode: &str) {
@@ -615,6 +623,7 @@ fn build_status_payload() -> Json {
             obj(vec![("action_pressed", Json::Bool(ap)), ("mic_muted", Json::Bool(mm))]),
         ),
         ("screen_mode", Json::Str(get_screen_mode())),
+        ("ring_mode", Json::Str(get_ring_mode())),
         ("music_quality", Json::Str(crate::ymusic::music_quality().into())),
         ("room", Json::Str(fs::read_to_string(ROOM_FILE).unwrap_or_default().trim().to_string())),
         ("weather", crate::weather::settings()),
@@ -996,6 +1005,88 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
                 ("type", Json::Str("eq_response".into())),
                 ("success", Json::Bool(true)),
                 ("eq", eq_j),
+            ]))
+        }
+        "get_audio_trims" => {
+            let out = Command::new("/usr/lib/atrios/rotaryd")
+                .args(["trims", "get"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| format!("Failed to read audio trims: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(if err.is_empty() { "rotaryd trims get failed".into() } else { err });
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let trims = Json::parse(stdout.trim())
+                .map_err(|e| format!("Invalid audio trims JSON: {e}"))?;
+            Ok(obj(vec![
+                ("type", Json::Str("audio_trims_response".into())),
+                ("success", Json::Bool(true)),
+                ("trims", trims),
+            ]))
+        }
+        "set_audio_trims" => {
+            let parse_i32_bound = |key: &str, default: i32, lo: i32, hi: i32| -> Result<i32, String> {
+                match map.get(key) {
+                    None => Ok(default),
+                    Some(v) => {
+                        let raw = v.as_f64().ok_or_else(|| format!("Invalid numeric value for {key}"))?;
+                        if !raw.is_finite() {
+                            return Err(format!("Non-finite value for {key}"));
+                        }
+                        Ok((raw.round() as i32).clamp(lo, hi))
+                    }
+                }
+            };
+            let cur = crate::rotaryd::load_audio_trims();
+            let woofer = parse_i32_bound("woofer_trim", cur.woofer_trim, -40, 40)?;
+            let tweeters = parse_i32_bound("tweeters_trim", cur.tweeters_trim, -40, 40)?;
+            let headphone = parse_i32_bound("headphone_trim", cur.headphone_trim, -40, 40)?;
+            let quiet_enabled = match map.get("quiet_enabled") {
+                None => cur.quiet_enabled,
+                Some(Json::Bool(b)) => *b,
+                Some(Json::Str(s)) => matches!(s.as_str(), "1" | "true" | "on"),
+                Some(Json::Num(n)) => *n != 0.0,
+                _ => return Err("Invalid value for quiet_enabled".into()),
+            };
+            let quiet_floor_db = parse_i32_bound("quiet_floor_db", cur.quiet_floor_db, -48, -6)?;
+            let quiet_blend_pct = parse_i32_bound("quiet_blend_pct", cur.quiet_blend_pct, 15, 100)?;
+            let out = Command::new("/usr/lib/atrios/rotaryd")
+                .args([
+                    "trims".to_string(),
+                    "set".to_string(),
+                    woofer.to_string(),
+                    tweeters.to_string(),
+                    headphone.to_string(),
+                    if quiet_enabled { "1" } else { "0" }.to_string(),
+                    quiet_floor_db.to_string(),
+                    quiet_blend_pct.to_string(),
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| format!("Failed to set audio trims: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(if err.is_empty() { "rotaryd trims set failed".into() } else { err });
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let trims = Json::parse(stdout.trim()).unwrap_or_else(|_| {
+                obj(vec![
+                    ("woofer_trim", Json::Num(woofer as f64)),
+                    ("tweeters_trim", Json::Num(tweeters as f64)),
+                    ("headphone_trim", Json::Num(headphone as f64)),
+                    ("quiet_enabled", Json::Bool(quiet_enabled)),
+                    ("quiet_floor_db", Json::Num(quiet_floor_db as f64)),
+                    ("quiet_blend_pct", Json::Num(quiet_blend_pct as f64)),
+                ])
+            });
+            Ok(obj(vec![
+                ("type", Json::Str("audio_trims_response".into())),
+                ("success", Json::Bool(true)),
+                ("trims", trims),
             ]))
         }
         "audio_test" => {
@@ -1626,8 +1717,8 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
             crate::e2ee::random_bytes(&mut priv_k)?;
             crate::e2ee::random_bytes(&mut sid_raw)?;
             let pub_k = crate::e2ee::x25519_public_key(&priv_k);
-            let pub_hex = crate::e2ee::hex_encode(&pub_k);
-            let sid = crate::e2ee::hex_encode(&sid_raw);
+            let pub_hex = crate::sys::hex_lower(&pub_k);
+            let sid = crate::sys::hex_lower(&sid_raw);
             let device_id = crate::hardware::device_identity().device_id;
             let transcript = format!(
                 "atrios-term-e2ee-v2|{device_id}|{sid}|{client_pub}|{client_nonce}|{pub_hex}"
@@ -1635,7 +1726,7 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
             let (identity_pub, sig_b64) = crate::e2ee::sign_handshake_transcript(transcript.as_bytes())?;
             let key_path = format!("/var/run/atrios/term_e2ee-{}.key", connection_id);
             fs::create_dir_all("/var/run/atrios").map_err(|e| e.to_string())?;
-            let key_line = format!("{}:{}:{}\n", sid, crate::e2ee::hex_encode(&priv_k), client_pub);
+            let key_line = format!("{}:{}:{}\n", sid, crate::sys::hex_lower(&priv_k), client_pub);
             atomic_write_bytes(Path::new(&key_path), key_line.as_bytes(), 0o600, false)
                 .map_err(|e| format!("Failed storing temporary E2EE session: {e}"))?;
             if let Ok(mut used) = e2ee_used_ivs().lock() {
@@ -1725,9 +1816,9 @@ fn process_command_for_connection(cmd_obj: &Json, connection_id: Option<&str>) -
                 ("type", Json::Str("term_e2ee_response".into())),
                 ("success", Json::Bool(true)),
                 ("sid", Json::Str(sid.into())),
-                ("iv", Json::Str(crate::e2ee::hex_encode(&resp_iv))),
-                ("ct", Json::Str(crate::e2ee::hex_encode(&resp_ct))),
-                ("mac", Json::Str(crate::e2ee::hex_encode(&resp_mac))),
+                ("iv", Json::Str(crate::sys::hex_lower(&resp_iv))),
+                ("ct", Json::Str(crate::sys::hex_lower(&resp_ct))),
+                ("mac", Json::Str(crate::sys::hex_lower(&resp_mac))),
             ]))
         }
         "wifi_connect" => {
@@ -2049,7 +2140,7 @@ fn spawn_wifi_relay_worker() {
                             let cmd_name = cmd_payload.get_str("cmd").unwrap_or("").to_string();
                             let is_fast_state_cmd = matches!(
                                 cmd_name.as_str(),
-                                "set_volume" | "volume" | "set_mute" | "mute" | "set_eq" | "ymusic_control" | "ymusic_play" | "ymusic_seek"
+                                "set_volume" | "volume" | "set_mute" | "mute" | "set_eq" | "set_audio_trims" | "ymusic_control" | "ymusic_play" | "ymusic_seek"
                             );
                             let base_c = base.clone();
                             let auth_c = auth.clone();

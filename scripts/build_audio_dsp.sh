@@ -92,19 +92,14 @@ case "$AUDIO_AEC_ENGINE" in
 esac
 
 case "$AUDIO_NS_ENGINE" in
-    gtcrn)
-        SRCS+=("$SRC_DIR/gtcrn_ns.c")
-        CFLAGS+=(-DATRIOS_NS_GTCRN=1 -DATRIOS_NS_BNR=1)
-        LDFLAGS+=(-ldl)
-        ;;
     bnr)
-        CFLAGS+=(-DATRIOS_NS_GTCRN=0 -DATRIOS_NS_BNR=1)
+        CFLAGS+=(-DATRIOS_NS_BNR=1)
         ;;
     none)
-        CFLAGS+=(-DATRIOS_NS_GTCRN=0 -DATRIOS_NS_BNR=0)
+        CFLAGS+=(-DATRIOS_NS_BNR=0)
         ;;
     *)
-        echo "Invalid AUDIO_NS_ENGINE=$AUDIO_NS_ENGINE (expected: gtcrn|bnr|none)" >&2
+        echo "Invalid AUDIO_NS_ENGINE=$AUDIO_NS_ENGINE (expected: bnr|none)" >&2
         exit 2
         ;;
 esac
@@ -128,15 +123,5 @@ if [ -n "$STAGE_DIR" ]; then
     else
         chmod 755 "$STAGE_BIN"
     fi
-    if [ "$AUDIO_NS_ENGINE" = "gtcrn" ]; then
-        mkdir -p "$STAGE_DIR/usr/share/atrios/models/gtcrn"
-        install -m 755 "$OVERLAY_DIR/usr/lib/atrios/libonnxruntime.so" "$STAGE_DIR/usr/lib/atrios/libonnxruntime.so"
-        install -m 644 "$OVERLAY_DIR/usr/lib/atrios/LICENSE.onnxruntime" "$STAGE_DIR/usr/lib/atrios/LICENSE.onnxruntime"
-        install -m 644 "$OVERLAY_DIR/usr/share/atrios/models/gtcrn/gtcrn_simple.onnx" "$STAGE_DIR/usr/share/atrios/models/gtcrn/gtcrn_simple.onnx"
-        install -m 644 "$OVERLAY_DIR/usr/share/atrios/models/gtcrn/LICENSE" "$STAGE_DIR/usr/share/atrios/models/gtcrn/LICENSE"
-        echo "[audio-dsp] staged GTCRN runtime + ONNX model into $STAGE_DIR"
-    else
-        rm -rf "$STAGE_DIR/usr/share/atrios/models/gtcrn" "$STAGE_DIR/usr/lib/atrios/libonnxruntime.so" "$STAGE_DIR/usr/lib/atrios/LICENSE.onnxruntime"
-        echo "[audio-dsp] skipped GTCRN runtime/model (AUDIO_NS_ENGINE=$AUDIO_NS_ENGINE)"
-    fi
+    rm -rf "$STAGE_DIR/usr/share/atrios/models/gtcrn"
 fi

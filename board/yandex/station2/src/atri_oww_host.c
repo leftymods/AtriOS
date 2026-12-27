@@ -593,7 +593,6 @@ int main(int argc, char **argv) {
     void *dl = dlopen("/usr/lib/atrios/libonnxruntime.so", RTLD_NOW);
     if (!dl) dl = dlopen("/usr/lib/atrios/piper/libonnxruntime.so.1.14.1", RTLD_NOW);
     if (!dl) dl = dlopen("libonnxruntime.so", RTLD_NOW);
-    if (!dl) dl = dlopen("/home/lmods/.local/lib/python3.10/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2", RTLD_NOW);
     if (!dl) {
         fprintf(stderr, "[atri-oww-host] dlopen libonnxruntime.so failed: %s\n", dlerror());
         return 1;

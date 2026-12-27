@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::sys::Sha256;
+use crate::sys::{hex_lower, Sha256};
 
 const IDENTITY_KEY_PEM: &str = "/var/lib/atrios/e2ee_identity.pem";
 const IDENTITY_PUB_DER: &str = "/var/lib/atrios/e2ee_identity.pub.der";
@@ -46,7 +46,7 @@ fn write_atomic_strict(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Strin
     use std::os::unix::fs::OpenOptionsExt;
     let mut rnd = [0u8; 6];
     random_bytes(&mut rnd)?;
-    let tmp = path.with_extension(format!("tmp.{}", hex_encode(&rnd)));
+    let tmp = path.with_extension(format!("tmp.{}", hex_lower(&rnd)));
     let res = (|| -> Result<(), String> {
         let mut f = fs::OpenOptions::new()
             .create_new(true)
@@ -122,7 +122,7 @@ pub fn ensure_station_identity_pub_b64() -> Result<String, String> {
         // Write temp PEM with 0600 BEFORE deriving SPKI, then atomically swap both into place
         let mut rnd = [0u8; 6];
         random_bytes(&mut rnd)?;
-        let tmp_pem = key_p.with_extension(format!("gen.{}", hex_encode(&rnd)));
+        let tmp_pem = key_p.with_extension(format!("gen.{}", hex_lower(&rnd)));
         let res = (|| -> Result<Vec<u8>, String> {
             use std::io::Write;
             use std::os::unix::fs::OpenOptionsExt;
@@ -464,15 +464,6 @@ pub fn random_bytes(buf: &mut [u8]) -> Result<(), String> {
         .map_err(|e| format!("Secure random read failed: {e}"))
 }
 
-pub fn hex_encode(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        use std::fmt::Write;
-        let _ = write!(s, "{:02x}", b);
-    }
-    s
-}
-
 pub fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
     let s = s.trim();
     if s.len() % 2 != 0 {
@@ -501,11 +492,11 @@ mod tests {
         let b: [u8; 32] = bob_sk.try_into().unwrap();
         let a_pub = x25519_public_key(&a);
         let b_pub = x25519_public_key(&b);
-        assert_eq!(hex_encode(&a_pub), "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
+        assert_eq!(hex_lower(&a_pub), "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
         let s1 = x25519(&a, &b_pub);
         let s2 = x25519(&b, &a_pub);
         assert_eq!(s1, s2);
-        assert_eq!(hex_encode(&s1), "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+        assert_eq!(hex_lower(&s1), "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
 
         let nonce = [7u8; 12];
         let (ct, mac) = encrypt_e2ee(&s1, &nonce, b"uptime && uname -a");

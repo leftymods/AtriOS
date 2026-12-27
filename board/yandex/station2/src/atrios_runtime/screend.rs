@@ -13,7 +13,7 @@ use crate::sys::{format_local, now_unix_i64, tzset};
 const TIMERS_FILE: &str = "/var/run/atrios/timers.json";
 const TIMER_DISPLAY_FILE: &str = "/var/run/atrios/timer_display.json";
 
-fn get_screen_mode() -> String {
+pub(crate) fn get_screen_mode() -> String {
     fs::read_to_string(SCREEN_MODE_FILE)
         .ok()
         .map(|s| s.trim().to_string())

@@ -43,9 +43,6 @@
 #ifndef ATRIOS_AEC_NLMS
 #define ATRIOS_AEC_NLMS 0
 #endif
-#ifndef ATRIOS_NS_GTCRN
-#define ATRIOS_NS_GTCRN 1
-#endif
 #ifndef ATRIOS_NS_BNR
 #define ATRIOS_NS_BNR 1
 #endif
@@ -62,43 +59,10 @@
 #define ATRIOS_AEC_NAME "none"
 #endif
 
-#if ATRIOS_NS_GTCRN
-#include "gtcrn_ns.h"
-#define ATRIOS_NS_NAME "gtcrn"
-#else
 #if ATRIOS_NS_BNR
 #define ATRIOS_NS_NAME "bnr"
 #else
 #define ATRIOS_NS_NAME "none"
-#endif
-typedef struct {
-    int enabled;
-    int active;
-    char mode[32];
-    uint64_t hops;
-    double infer_ms_last;
-    double infer_ms_avg;
-    double infer_ms_max;
-    double rtf_avg;
-    double rtf_max;
-    double queue_ms;
-    uint64_t deadline_misses;
-    uint64_t fallback_events;
-    long rss_kb;
-} gtcrn_metrics_t;
-static inline int gtcrn_ns_init(void) { return 0; }
-static inline int gtcrn_ns_is_active(void) { return 0; }
-static inline void gtcrn_ns_process_128(float *blk128) { (void)blk128; }
-static inline void gtcrn_ns_get_metrics(gtcrn_metrics_t *out) {
-    memset(out, 0, sizeof(*out));
-    snprintf(out->mode, sizeof(out->mode), "%s", "disabled_compile_time");
-}
-static inline int gtcrn_ns_process_raw_file(const char *a, const char *b) {
-    (void)a; (void)b;
-    fprintf(stderr, "[gtcrn] not compiled into this board profile (ATRIOS_NS_GTCRN=0)\n");
-    return 1;
-}
-static inline void gtcrn_ns_shutdown(void) {}
 #endif
 
 #define SR        16000
@@ -661,19 +625,9 @@ static int g_vqe_active = 0;
 
 static void write_stat(double ratio_db, int active) {
     long lag_ms = g_delay * 1000 / SR;
-    gtcrn_metrics_t gm;
-    gtcrn_ns_get_metrics(&gm);
     FILE *f = fopen(STAT_FILE ".tmp", "w");
     if (f) {
-        fprintf(f,
-                "delay_ms=%ld\nreduction_db=%.1f\nref_active=%d\n"
-                "gtcrn_enabled=%d\ngtcrn_active=%d\ngtcrn_mode=%s\n"
-                "gtcrn_hops=%llu\ngtcrn_infer_ms_avg=%.3f\ngtcrn_infer_ms_max=%.3f\n"
-                "gtcrn_rtf_avg=%.4f\ngtcrn_queue_ms=%.2f\ngtcrn_deadline_misses=%llu\ngtcrn_rss_kb=%ld\n",
-                lag_ms, ratio_db, active,
-                gm.enabled, gm.active, gm.mode,
-                (unsigned long long)gm.hops, gm.infer_ms_avg, gm.infer_ms_max,
-                gm.rtf_avg, gm.queue_ms, (unsigned long long)gm.deadline_misses, gm.rss_kb);
+        fprintf(f, "delay_ms=%ld\nreduction_db=%.1f\nref_active=%d\n", lag_ms, ratio_db, active);
         fclose(f);
         rename(STAT_FILE ".tmp", STAT_FILE);
     }
@@ -682,9 +636,6 @@ static void write_stat(double ratio_db, int active) {
         fprintf(jf,
                 "{\"erle_db\":%.1f,\"snr_db\":%.1f,\"lag_ms\":%ld,\"align_ms\":%d,\"best_mic\":%d,\"barge_in\":%s,\"ref_active\":%s,"
                 "\"modules\":{\"dev\":\"%s\",\"ch\":%d,\"mics\":%d,\"aec\":\"%s\",\"ns\":\"%s\",\"kalman\":%s},"
-                "\"gtcrn\":{\"enabled\":%s,\"active\":%s,\"mode\":\"%s\",\"hops\":%llu,"
-                "\"infer_ms_last\":%.3f,\"infer_ms_avg\":%.3f,\"infer_ms_max\":%.3f,"
-                "\"rtf_avg\":%.4f,\"rtf_max\":%.4f,\"queue_ms\":%.2f,\"deadline_misses\":%llu,\"rss_kb\":%ld},"
                 "\"mic_chooser\":{\"mode\":\"HEALTHIEST\",\"selected\":%d,\"health_model\":\"atri_local_proxy\","
                 "\"actual_yandex_confidence\":false,\"broken_mic_rms_ratio_threshold\":%.2f,"
                 "\"broken_mic_windows\":%u,\"rms_window_samples\":%u,\"switch_score_delta\":%.2f,\"health\":[",
@@ -693,13 +644,6 @@ static void write_stat(double ratio_db, int active) {
                 active ? "true" : "false",
                 ATRIOS_CAP_DEV, CAP_CH, VQE_MICS, g_vqe_active ? "yandex_vqe" : ATRIOS_AEC_NAME, g_vqe_active ? "stereo_kalman" : ATRIOS_NS_NAME,
                 ATRIOS_ENABLE_STFT_KALMAN ? "true" : "false",
-                gm.enabled ? "true" : "false",
-                gm.active ? "true" : "false",
-                gm.mode,
-                (unsigned long long)gm.hops,
-                gm.infer_ms_last, gm.infer_ms_avg, gm.infer_ms_max,
-                gm.rtf_avg, gm.rtf_max, gm.queue_ms,
-                (unsigned long long)gm.deadline_misses, gm.rss_kb,
                 g_best_mic, MIC_HEALTH_RMS_RATIO, MIC_HEALTH_RMS_WINDOWS, MIC_HEALTH_FRAME_SAMPLES, MIC_SWITCH_SCORE_DELTA);
         for (int m = 0; m < VQE_MICS; m++) {
             fprintf(jf, "%s%.1f", m ? "," : "", g_m_health[m]);
@@ -832,9 +776,6 @@ int main(int argc, char **argv) {
                ATRIOS_ENABLE_STFT_KALMAN ? "true" : "false");
         return 0;
     }
-    if (argc == 4 && strcmp(argv[1], "--gtcrn-file") == 0) {
-        return gtcrn_ns_process_raw_file(argv[2], argv[3]);
-    }
     int dual_vqe = (argc >= 2 && strcmp(argv[1], "--dual-vqe") == 0);
     int live_test_sec = 0;
     FILE *lt_raw = NULL, *lt_clean = NULL, *lt_ref = NULL;
@@ -854,7 +795,6 @@ int main(int argc, char **argv) {
 #if ATRIOS_AEC_PBFDAF
     pbfdaf_init();
 #endif
-    gtcrn_ns_init();
     signal(SIGTERM, on_sig);
     signal(SIGINT, on_sig);
     signal(SIGPIPE, SIG_DFL);
@@ -1225,28 +1165,20 @@ int main(int argc, char **argv) {
         pbfdaf_process_block(blk_mic, blk_r, blk_ref_active, blk_e);
 #endif
 
-        int gtcrn_active = gtcrn_ns_is_active();
 #if ATRIOS_ENABLE_STFT_KALMAN
-        /* Preserve STFT-Kalman echo suppression while disabling its duplicate
-         * spectral BNR whenever GTCRN is healthy (or when BNR is disabled). */
-        stft_kalman_process_block(blk_e, blk_r, blk_ref_active, (ATRIOS_NS_BNR && !gtcrn_active));
+        /* Preserve STFT-Kalman echo suppression with spectral BNR when enabled. */
+        stft_kalman_process_block(blk_e, blk_r, blk_ref_active, ATRIOS_NS_BNR);
 #endif
 
-        /* Preserve clean AEC + beamforming channel (vqe_0, zero GTCRN whisper loss)
-         * before GTCRN neural denoiser produces vqe_bnr_0 (Yandex Station 2 dual-VQE). */
+        /* Preserve clean AEC + beamforming channel (vqe_0) for dual-VQE output. */
         float blk_vqe0[BLK];
         memcpy(blk_vqe0, blk_e, sizeof(blk_vqe0));
-
-        /* Apply local streaming GTCRN neural noise suppressor (when compiled in). */
-        gtcrn_ns_process_128(blk_e);
-        gtcrn_active = gtcrn_ns_is_active();
 
         for (int i = 0; i < BLK; i++) {
             float e = blk_e[i];
             float ae = fabsf(e);
             g_sig_env = (ae > g_sig_env) ? (g_sig_env * 0.85f + ae * 0.15f) : (g_sig_env * 0.992f + ae * 0.008f);
-            if (gtcrn_active || !ATRIOS_NS_BNR) {
-                /* GTCRN owns BNR while active, or BNR is compiled out. */
+            if (!ATRIOS_NS_BNR) {
                 g_nr_gain = 1.0f;
             } else {
                 float nr_tgt = 1.0f;
@@ -1344,6 +1276,5 @@ int main(int argc, char **argv) {
         waitpid(g_child, NULL, 0);
     }
     if (!use_stdin) unlink(REF_SOCK);
-    gtcrn_ns_shutdown();
     return 0;
 }

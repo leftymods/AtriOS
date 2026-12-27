@@ -56,7 +56,7 @@ if [ "$NATIVE_BUILD" -eq 1 ]; then
     CC_BIN="gcc"
 fi
 
-# 1. Build modular Audio/DSP (atri-aec + optional GTCRN/ONNX)
+# 1. Build modular Audio/DSP (atri-aec)
 bash "$PROJECT_ROOT/scripts/build_audio_dsp.sh" \
     --board "$BOARD" \
     --cc "$CC_BIN" \
@@ -78,6 +78,23 @@ if [ "${MOD_YMUSIC:-true}" = "true" ]; then
     echo "[modules] built atri-mp3dec ($(stat -c %s "$STAGE_DIR/usr/bin/atri-mp3dec") bytes)"
 else
     echo "[modules] skipped atri-mp3dec (MOD_YMUSIC=${MOD_YMUSIC})"
+fi
+
+# 2b. Build bt-speaker-daemon ONLY when MOD_BLUETOOTH=true (matching release-ota-runtime.yml)
+if [ "${MOD_BLUETOOTH:-true}" = "true" ] && [ -f "$SRC_DIR/bt_speaker_daemon.c" ]; then
+    BT_HDR_DIR="$(mktemp -d)"
+    if [ -d /usr/include/bluetooth ] && [ -d /usr/include/sbc ]; then
+        cp -r /usr/include/bluetooth /usr/include/sbc "$BT_HDR_DIR/"
+        mkdir -p "$STAGE_DIR/usr/sbin"
+        "$CC_BIN" -O2 -I"$BT_HDR_DIR" "$SRC_DIR/bt_speaker_daemon.c" -ldl -o "$STAGE_DIR/usr/sbin/bt-speaker-daemon"
+        chmod 755 "$STAGE_DIR/usr/sbin/bt-speaker-daemon"
+        echo "[modules] built bt-speaker-daemon ($(stat -c %s "$STAGE_DIR/usr/sbin/bt-speaker-daemon") bytes)"
+    else
+        echo "[modules] WARNING: skipping bt-speaker-daemon (install libbluetooth-dev libsbc-dev)" >&2
+    fi
+    rm -rf "$BT_HDR_DIR"
+else
+    echo "[modules] skipped bt-speaker-daemon (MOD_BLUETOOTH=${MOD_BLUETOOTH:-true})"
 fi
 
 # 3. Build modular atrios-runtime with flavor + applet cfg flags

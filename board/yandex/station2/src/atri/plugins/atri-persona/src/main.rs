@@ -418,34 +418,6 @@ impl AtriPlugin for PersonaPlugin {
 }
 
 
-#[allow(dead_code)]
-fn apply_gemini_live_visuals(kind: atri_plugin_sdk::gemini_live::GeminiEventKind) {
-    use atri_plugin_sdk::gemini_live::GeminiEventKind;
-    match kind {
-        GeminiEventKind::Ready => {
-            let _ = std::fs::write("/var/run/atrios/screen_mode", "listening\n");
-            spawn_reaped("/usr/lib/atrios/light", &["ring", "fill", "0", "210", "130"]);
-            spawn_reaped("/usr/lib/atrios/light", &["screen", "eyes", "listening"]);
-        }
-        GeminiEventKind::UserTextDelta => {
-            let _ = std::fs::write("/var/run/atrios/screen_mode", "thinking\n");
-            spawn_reaped("/usr/lib/atrios/light", &["ring", "violet_thinking"]);
-            spawn_reaped("/usr/lib/atrios/light", &["screen", "eyes", "thinking"]);
-        }
-        GeminiEventKind::ModelTurnBegin | GeminiEventKind::ModelAudio => {
-            let _ = std::fs::write("/var/run/atrios/screen_mode", "ai\n");
-            spawn_reaped("/usr/lib/atrios/light", &["ring", "fill", "122", "90", "248"]);
-            spawn_reaped("/usr/lib/atrios/light", &["screen", "eyes", "speaking"]);
-        }
-        GeminiEventKind::Interrupted | GeminiEventKind::TurnDone | GeminiEventKind::Error | GeminiEventKind::GoingAway => {
-            let _ = std::fs::write("/var/run/atrios/screen_mode", "clock\n");
-            spawn_reaped("/usr/lib/atrios/light", &["ring", "off"]);
-            spawn_reaped("/usr/lib/atrios/light", &["screen", "clock"]);
-        }
-        GeminiEventKind::ToolCalls | GeminiEventKind::ModelTextDelta => {}
-    }
-}
-
 struct BusyGuard(Arc<AtomicBool>);
 
 impl Drop for BusyGuard {

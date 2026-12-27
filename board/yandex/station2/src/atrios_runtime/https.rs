@@ -853,30 +853,6 @@ fn ws_random_bytes(out: &mut [u8]) {
     }
 }
 
-fn ws_base64(input: &[u8]) -> String {
-    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TBL[((n >> 18) & 63) as usize] as char);
-        out.push(TBL[((n >> 12) & 63) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TBL[((n >> 6) & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TBL[(n & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
-
 impl WssClient {
     pub fn connect(url: &str, headers: &[(&str, &str)], timeout_secs: u64) -> Result<Self, String> {
         let https_url = if let Some(rest) = url.strip_prefix("wss://") {
@@ -893,7 +869,7 @@ impl WssClient {
 
         let mut key_raw = [0u8; 16];
         ws_random_bytes(&mut key_raw);
-        let ws_key = ws_base64(&key_raw);
+        let ws_key = crate::e2ee::base64_encode(&key_raw);
 
         let mut req = format!(
             "GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n",

@@ -585,7 +585,7 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
     None
 }
 
-const ALARMS_FILE: &str = "/var/lib/atrios/atri/alarms.json";
+const ALARMS_FILE: &str = "/var/lib/atrios/alarms.json";
 
 #[derive(Debug, Clone)]
 struct AlarmEntry {

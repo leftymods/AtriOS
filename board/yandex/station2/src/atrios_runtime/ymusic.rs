@@ -2119,6 +2119,17 @@ const RADIO_PRESETS_MP3: &[(&str, &str)] = &[
     ("Lofi 24/7", "http://usa9.fastcast4u.com/proxy/jamz?mp=/1"),
     ("Radio Paradise", "http://stream-uk1.radioparadise.com/mp3-192"),
     ("Classic Vinyl HD", "https://icecast.walmradio.com:8443/classic"),
+    ("Радио Ваня", "https://icecast-radiovanya.cdnvideo.ru/radiovanya"),
+    ("Radio Record", "https://radiorecord.hostingradio.ru/rr_main96.aacp"),
+    ("DFM Russian Dance", "https://dfm-dfmrusdance.hostingradio.ru/dfmrusdance96.aacp"),
+    ("DFM Дискач 90-х", "https://dfm-disc90.hostingradio.ru/disc9096.aacp"),
+    ("Радио Монте-Карло", "https://mc-mcgold.hostingradio.ru/mcgold96.aacp"),
+    ("Юмор FM", "http://pub0101.101.ru:8000/stream/air/aac/64/102"),
+    ("Авторадио", "http://23.105.238.4/gpm-avtoradio495.aacp"),
+    ("Серебряный Дождь", "https://silverrain.hostingradio.ru/silver128.mp3"),
+    ("Бизнес FM", "https://bfm.hostingradio.ru:9075/fm"),
+    ("Радио Максимум", "https://maximum.hostingradio.ru/maximum96.aacp"),
+    ("Радио Джаз", "https://nashe1.hostingradio.ru/jazz-256"),
 ];
 
 static RADIO_PRESET_IDX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

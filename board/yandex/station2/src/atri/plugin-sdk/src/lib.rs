@@ -1,9 +1,4 @@
-pub mod speaker_ctrl;
-pub mod gemini_live;
-pub mod telink_hci;
 pub mod assistant_policies;
-pub mod smart_home;
-pub mod zigbee;
 pub mod music_services;
 pub mod ai_engine;
 pub mod voice_dsp;
