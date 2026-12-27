@@ -727,6 +727,12 @@ fn normalize_wake_phrase(text: &str) -> String {
         ("атры", "атри"),
         ("атрия", "атри"),
         ("атрий", "атри"),
+        ("от три", "атри"),
+        ("о три", "атри"),
+        ("этри", "атри"),
+        ("а при", "атри"),
+        ("о при", "атри"),
+        ("а тры", "атри"),
     ] {
         if s.contains(src) {
             s = s.replace(src, dst);
@@ -735,20 +741,21 @@ fn normalize_wake_phrase(text: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn match_okay_atri_wake(text: &str) -> Option<String> {
+fn match_takt_wake(text: &str, cfg_wake: &str) -> Option<String> {
     let norm = normalize_wake_phrase(text);
-    if norm.is_empty() {
+    let target = normalize_wake_phrase(cfg_wake);
+    if norm.is_empty() || target.is_empty() {
         return None;
     }
-    if norm == "окей атри" {
-        return Some(String::new());
+    let words: Vec<&str> = norm.split_whitespace().collect();
+    let twords: Vec<&str> = target.split_whitespace().collect();
+    if words.len() < twords.len() {
+        return None;
     }
-    if let Some(rest) = norm.strip_prefix("окей атри ") {
-        return Some(rest.trim().to_string());
-    }
-    if let Some(idx) = norm.find("окей атри") {
-        let after = norm[idx + "окей атри".len()..].trim();
-        return Some(after.to_string());
+    for i in 0..=(words.len() - twords.len()) {
+        if words[i..i + twords.len()] == twords[..] {
+            return Some(words[i + twords.len()..].join(" "));
+        }
     }
     None
 }
@@ -1063,14 +1070,15 @@ fn spawn_audio_loop(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
 
-            let use_vosk_okay_atri = normalize_wake_phrase(&custom_wake) == "окей атри";
-            let wake_model_dir = if use_vosk_okay_atri {
-                info!("wake engine: Vosk open/grammar mode for \"окей атри\"");
+            let norm_cfg_wake = normalize_wake_phrase(&custom_wake);
+            let use_vosk_takt_wake = norm_cfg_wake == "атри" || norm_cfg_wake == "окей атри";
+            let wake_model_dir = if use_vosk_takt_wake {
+                info!(wake = %norm_cfg_wake, "wake engine: open-vocab Vosk (takt-speaker mode)");
                 None
             } else {
                 wake_spotter_model_dir(&custom_wake)
             };
-            let mut wake_spotter = if use_vosk_okay_atri {
+            let mut wake_spotter = if use_vosk_takt_wake {
                 None
             } else {
                 match wake_model_dir {
@@ -1160,6 +1168,9 @@ fn spawn_audio_loop(
             let mut stable_text_frames: u32 = 0;
             let mut recent_station_command: Option<(String, Instant)> = None;
             let mut last_wake_hit_at: Option<Instant> = None;
+            let mut wake_prev_norm = String::new();
+            let mut wake_prev_at: Option<Instant> = None;
+            let mut last_vosk_wake_at: Option<Instant> = None;
             let mut last_cmd_hit_at: Option<Instant> = None;
             let mut capture_ready_sent = false;
             let capture_started_at = Instant::now();
@@ -1530,25 +1541,33 @@ fn spawn_audio_loop(
                     }
                 }
 
-                if use_vosk_okay_atri && active_until.is_none() {
-                    static LAST_VOSK_WAKE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                    if let Some(vosk_engine) = vosk.as_mut() {
-                        if let Some(heard) = vosk_engine.feed_fast_stream(&vqe_clean) {
-                            if let Some(trailing) = match_okay_atri_wake(&heard) {
-                                let now_ms = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_millis() as u64)
-                                    .unwrap_or(0);
-                                let prev = LAST_VOSK_WAKE_MS.load(std::sync::atomic::Ordering::Relaxed);
-                                if now_ms.saturating_sub(prev) >= 2000 {
-                                    LAST_VOSK_WAKE_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
-                                    vosk_engine.reset_fast_stream();
-                                    info!(%heard, %trailing, "Vosk wake hit: окей атри");
+                if use_vosk_takt_wake && active_until.is_none() && !speaking {
+                    let in_tts_tail = is_tts
+                        || last_tts_ended_at.is_some_and(|t| t.elapsed() < Duration::from_millis(550));
+                    let in_cooldown = last_vosk_wake_at
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(2000));
+                    if !in_boot_warmup && !in_tts_tail && !in_cooldown {
+                        if let Some(vosk_engine) = vosk.as_mut() {
+                            let (endpointed, raw_live) = vosk_engine.feed_full_stream(&vqe_clean);
+                            let norm = normalize_wake_phrase(&raw_live);
+                            if !norm.is_empty() {
+                                let mut matched = match_takt_wake(&norm, &norm_cfg_wake);
+                                if matched.is_none()
+                                    && !wake_prev_norm.is_empty()
+                                    && wake_prev_at.is_some_and(|t| t.elapsed() <= Duration::from_millis(2200))
+                                {
+                                    let stitched = normalize_wake_phrase(&format!("{wake_prev_norm} {norm}"));
+                                    matched = match_takt_wake(&stitched, &norm_cfg_wake);
+                                }
+                                if let Some(trailing) = matched {
+                                    last_vosk_wake_at = Some(Instant::now());
+                                    wake_prev_norm.clear();
+                                    wake_prev_at = None;
+                                    let wake_rms = recent_rms_win.iter().copied().fold(rms, f32::max);
+                                    let is_wh = !use_bnr && wake_rms < 480.0;
+                                    info!(%raw_live, %norm, %trailing, wake_rms, is_wh, "Vosk open-vocab wake hit (takt-speaker)");
                                     if ducked_volume.is_none() && (use_bnr || is_music_playing_now()) {
                                         ducked_volume = duck_music_volume();
-                                    }
-                                    if is_tts {
-                                        let _ = sender.emit(AtriMessage::stop());
                                     }
                                     speaking = false;
                                     speech_hits = 0;
@@ -1562,18 +1581,35 @@ fn spawn_audio_loop(
                                     active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
                                     let _ = sender.emit(AtriMessage::new(
                                         MSG_WAKEWORD,
-                                        json!({"wake_word": "окей атри", "whisper": !use_bnr && rms < 1100.0}),
+                                        json!({"wake_word": norm_cfg_wake, "whisper": is_wh}),
                                     ));
                                     let _ = sender.emit(AtriMessage::new(
                                         MSG_RECORD_BEGIN,
-                                        json!({"mode": "active", "spotter": "vosk_okay_atri"}),
+                                        json!({"mode": "active", "spotter": "vosk_open_vocab"}),
                                     ));
                                     trigger_light(&["ring", "fill", "0", "210", "130"]);
                                     trigger_light(&["screen", "eyes", "listening"]);
                                     if !trailing.is_empty() {
-                                        let _ = sender.emit(AtriMessage::new(MSG_UTTERANCE, json!({"utterances": [trailing], "lang": "ru-ru", "quick_command": false, "whisper": !use_bnr && rms < 1100.0, "spotter": "vosk_okay_atri"})));
+                                        let _ = sender.emit(AtriMessage::new(MSG_UTTERANCE, json!({
+                                            "utterances": [trailing],
+                                            "lang": "ru-ru",
+                                            "quick_command": false,
+                                            "whisper": is_wh,
+                                            "spotter": "vosk_open_vocab"
+                                        })));
                                     }
+                                } else if endpointed {
+                                    if norm.split_whitespace().count() <= 3 {
+                                        wake_prev_norm = norm;
+                                        wake_prev_at = Some(Instant::now());
+                                    } else {
+                                        wake_prev_norm.clear();
+                                        wake_prev_at = None;
+                                    }
+                                    vosk_engine.reset_full_stream();
                                 }
+                            } else if endpointed {
+                                vosk_engine.reset_full_stream();
                             }
                         }
                     }
@@ -1913,7 +1949,7 @@ fn spawn_audio_loop(
                 };
                 let mut quiet_speech = atri_plugin_sdk::voice_dsp::QuietSpeech::new();
                 quiet_speech.observe_bytes(&utt, noise_rms);
-                let is_whisper = !use_bnr && (peak_rms < 1100.0 || quiet_speech.detected());
+                let is_whisper = !use_bnr && (peak_rms < 520.0 || quiet_speech.detected());
                 let t0 = Instant::now();
                 let (mut text, mut _confidence) = if is_active {
                     if let Some((stream_text, stream_conf)) = vosk_engine
@@ -2264,6 +2300,12 @@ mod tests {
         assert_eq!(canonical_fast_command("выключи блютуз"), Some("выключи блютуз"));
         assert!(is_quick_command("включи блютуз"));
         assert!(is_stop_phrase("стоп"));
+        assert_eq!(match_takt_wake("а три", "атри"), Some("".into()));
+        assert_eq!(match_takt_wake("атри включи музыку", "атри"), Some("включи музыку".into()));
+        assert_eq!(match_takt_wake("о кей а три громче", "окей атри"), Some("громче".into()));
+        for neg_w in ["смотри", "натри", "три часа", "два три", "атриум"] {
+            assert_eq!(match_takt_wake(neg_w, "атри"), None, "false takt wake on {neg_w}");
+        }
     }
 
     #[test]
