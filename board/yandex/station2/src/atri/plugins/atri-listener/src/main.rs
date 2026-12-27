@@ -715,7 +715,6 @@ fn normalize_wake_phrase(text: &str) -> String {
         ("ok ", "окей "),
         ("ок ", "окей "),
         ("оке ", "окей "),
-        ("а три", "атри"),
         ("atri", "атри"),
         ("отри", "атри"),
         ("атли", "атри"),
@@ -725,14 +724,7 @@ fn normalize_wake_phrase(text: &str) -> String {
         ("адри", "атри"),
         ("одри", "атри"),
         ("атры", "атри"),
-        ("атрия", "атри"),
-        ("атрий", "атри"),
-        ("от три", "атри"),
-        ("о три", "атри"),
         ("этри", "атри"),
-        ("а при", "атри"),
-        ("о при", "атри"),
-        ("а тры", "атри"),
         ("астру", "астра"),
         ("астре", "астра"),
         ("астрой", "астра"),
@@ -1185,6 +1177,8 @@ fn spawn_audio_loop(
             let mut wake_prev_norm = String::new();
             let mut wake_prev_at: Option<Instant> = None;
             let mut last_vosk_wake_at: Option<Instant> = None;
+            let mut wake_pending_since: Option<Instant> = None;
+            let mut wake_pending_word = String::new();
             let mut last_cmd_hit_at: Option<Instant> = None;
             let mut capture_ready_sent = false;
             let capture_started_at = Instant::now();
@@ -1585,7 +1579,36 @@ fn spawn_audio_loop(
                                         }
                                     }
                                 }
-                                if let Some((hit_wake, trailing)) = matched {
+                                let confirmed_wake = if let Some((hit_wake, trailing)) = matched {
+                                    if endpointed {
+                                        wake_pending_since = None;
+                                        wake_pending_word.clear();
+                                        Some((hit_wake, trailing))
+                                    } else {
+                                        if wake_pending_word != hit_wake || wake_pending_since.is_none() {
+                                            wake_pending_word = hit_wake.to_string();
+                                            wake_pending_since = Some(Instant::now());
+                                        }
+                                        let waited = wake_pending_since
+                                            .map(|t| t.elapsed() >= Duration::from_millis(320))
+                                            .unwrap_or(false);
+                                        if waited {
+                                            wake_pending_since = None;
+                                            wake_pending_word.clear();
+                                            Some((hit_wake, trailing))
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                } else {
+                                    if wake_pending_since.is_some() {
+                                        info!(%raw_live, %norm, "Vosk partial wake cancelled (word extended)");
+                                        wake_pending_since = None;
+                                        wake_pending_word.clear();
+                                    }
+                                    None
+                                };
+                                if let Some((hit_wake, trailing)) = confirmed_wake {
                                     last_vosk_wake_at = Some(Instant::now());
                                     wake_prev_norm.clear();
                                     wake_prev_at = None;
@@ -1625,6 +1648,8 @@ fn spawn_audio_loop(
                                         })));
                                     }
                                 } else if endpointed {
+                                    wake_pending_since = None;
+                                    wake_pending_word.clear();
                                     info!(%raw_live, %norm, "Vosk idle heard (no wake match)");
                                     if norm.split_whitespace().count() <= 3 {
                                         wake_prev_norm = norm;
@@ -2329,9 +2354,11 @@ mod tests {
         assert_eq!(canonical_fast_command("выключи блютуз"), Some("выключи блютуз"));
         assert!(is_quick_command("включи блютуз"));
         assert!(is_stop_phrase("стоп"));
-        assert_eq!(match_takt_wake("а три", "атри"), Some("".into()));
+        assert_eq!(match_takt_wake("а три", "атри"), None);
+        assert_eq!(match_takt_wake("а три арбуза", "атри"), None);
+        assert_eq!(match_takt_wake("в три арбуза", "атри"), None);
         assert_eq!(match_takt_wake("атри включи музыку", "атри"), Some("включи музыку".into()));
-        assert_eq!(match_takt_wake("о кей а три громче", "окей атри"), Some("громче".into()));
+        assert_eq!(match_takt_wake("о кей атри громче", "окей атри"), Some("громче".into()));
         assert_eq!(match_takt_wake("астра", "астра"), Some("".into()));
         assert_eq!(match_takt_wake("астра который час", "астра"), Some("который час".into()));
         assert_eq!(match_takt_wake("стела включи музыку", "стелла"), Some("включи музыку".into()));
