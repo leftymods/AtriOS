@@ -154,6 +154,11 @@ pub const BUILTIN_RADIO_PRESETS: &[RadioPreset] = &[
     RadioPreset { id: "world_lofi", name: "Lofi 24/7", genre: "Чилл", url: "http://usa9.fastcast4u.com/proxy/jamz?mp=/1", codec: "MP3", bitrate: 128, aliases: "lofi lo-fi лоуфай учеба сон фоновая" },
     RadioPreset { id: "world_paradise", name: "Radio Paradise", genre: "Рок", url: "http://stream-uk1.radioparadise.com/mp3-192", codec: "MP3", bitrate: 192, aliases: "radio paradise инди альтернатива" },
     RadioPreset { id: "world_classic_vinyl", name: "Classic Vinyl HD", genre: "Джаз", url: "https://icecast.walmradio.com:8443/classic", codec: "MP3", bitrate: 320, aliases: "classic vinyl винил классика ретро джаз" },
+    RadioPreset { id: "ru_avtoradio", name: "Авторадио", genre: "Поп", url: "http://23.105.238.4/gpm-avtoradio495.aacp", codec: "AAC+", bitrate: 96, aliases: "avtoradio авторадио авто радио" },
+    RadioPreset { id: "ru_silver_rain", name: "Серебряный Дождь", genre: "Новости", url: "https://silverrain.hostingradio.ru/silver128.mp3", codec: "MP3", bitrate: 128, aliases: "silver rain серебряный дождь дождь" },
+    RadioPreset { id: "ru_business_fm", name: "Бизнес FM", genre: "Новости", url: "https://bfm.hostingradio.ru:9075/fm", codec: "MP3", bitrate: 128, aliases: "business fm бизнес фм бизнес бфм bfm" },
+    RadioPreset { id: "ru_maximum", name: "Радио Максимум", genre: "Рок", url: "https://maximum.hostingradio.ru/maximum96.aacp", codec: "AAC+", bitrate: 96, aliases: "maximum максимум радио максимум" },
+    RadioPreset { id: "ru_jazz", name: "Радио Джаз", genre: "Джаз", url: "https://nashe1.hostingradio.ru/jazz-256", codec: "MP3", bitrate: 256, aliases: "jazz джаз радио джаз" },
 ];
 
 pub fn is_valid_stream_url(url: &str) -> bool {
@@ -165,12 +170,19 @@ pub fn is_valid_stream_url(url: &str) -> bool {
 
 fn strip_radio_fillers(query: &str) -> String {
     const FILLERS: &[&str] = &[
-        "радиостанция", "радио", "волну", "волна", "radio", "fm", "фм", "онлайн", "stream",
+        "радиостанция", "радио", "волну", "волна", "radio", "fm", "фм", "эфэм", "эф", "эм",
+        "онлайн", "stream", "пожалуйста", "включи", "поставь", "запусти", "играй",
     ];
     query
         .to_lowercase()
-        .split_whitespace()
-        .filter(|w| !FILLERS.contains(w))
+        .replace('ё', "е")
+        .replace('-', " ")
+        .replace("европу", "европа")
+        .replace("марусю", "маруся")
+        .replace("ваню", "ваня")
+        .replace("макса", "максимум")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !FILLERS.contains(w))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -181,8 +193,19 @@ pub fn match_radio_preset(query: &str) -> Option<&'static RadioPreset> {
         return None;
     }
     BUILTIN_RADIO_PRESETS.iter().find(|p| {
-        p.name.to_lowercase().contains(&needle) || p.aliases.to_lowercase().contains(&needle)
+        let name = p.name.to_lowercase().replace('ё', "е").replace('-', " ");
+        let aliases = p.aliases.to_lowercase().replace('ё', "е").replace('-', " ");
+        name.contains(&needle) || aliases.contains(&needle)
+            || (!name.is_empty() && needle.contains(&name))
     })
+}
+
+/// Radio Browser API search URL for lesser-known Russian stations (ported from takt-speaker).
+pub fn radio_browser_search_url(query: &str) -> String {
+    format!(
+        "https://de1.api.radio-browser.info/json/stations/search?countrycode=RU&hidebroken=true&order=clickcount&reverse=true&limit=3&name={}",
+        url_encode(query.trim())
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -222,7 +245,7 @@ mod tests {
 
     #[test]
     fn radio_preset_matching_strips_fillers() {
-        assert_eq!(BUILTIN_RADIO_PRESETS.len(), 24);
+        assert_eq!(BUILTIN_RADIO_PRESETS.len(), 29);
         assert_eq!(match_radio_preset("радио Европа Плюс").unwrap().id, "ru_europa_plus");
         assert_eq!(match_radio_preset("рекорд фм").unwrap().id, "ru_record");
         assert!(is_valid_stream_url("https://radiorecord.hostingradio.ru/rr_main96.aacp"));

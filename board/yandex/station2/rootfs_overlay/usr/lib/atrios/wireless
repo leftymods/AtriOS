@@ -331,9 +331,26 @@ case "$CMD" in
         rm -f "$TEMP_UNTIL"
         exit 1
       fi
+      rm -f "$BT_HIDDEN_FILE"
+      hciconfig hci0 up 2>/dev/null || true
       if ! hciconfig hci0 piscan; then
         rm -f "$BT_PAIR_UNTIL_FILE"
         exit 1
+      fi
+      if command -v bluetoothctl >/dev/null 2>&1; then
+        (
+          printf 'power on\n'
+          printf 'discoverable-timeout %s\n' "$SECS"
+          printf 'pairable-timeout %s\n' "$SECS"
+          printf 'pairable on\n'
+          printf 'discoverable on\n'
+          printf 'quit\n'
+        ) | bluetoothctl >/dev/null 2>&1 || true
+      fi
+      if command -v pgrep >/dev/null 2>&1 && ! pgrep -f 'atrios-runtime bt-agent' >/dev/null 2>&1; then
+        if [ -x /usr/bin/atrios-runtime ]; then
+          nohup /usr/bin/atrios-runtime bt-agent >/dev/null 2>&1 </dev/null &
+        fi
       fi
       echo "Bluetooth discoverable for ${SECS}s (pairing window open)."
     elif [ "$SUBCMD" = "hide" ]; then

@@ -132,6 +132,30 @@ fn play_internet_radio(id: &'static str, name: &'static str, url: &'static str) 
         return;
     }
     stop_internet_radio();
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let status = serde_json::json!({
+        "state": "playing",
+        "id": id,
+        "name": name,
+        "url": url,
+        "updated_ms": now_ms,
+    });
+    let _ = std::fs::create_dir_all("/var/run/atrios");
+    let _ = std::fs::write(RADIO_STATUS_FILE, status.to_string());
+    // Single source of truth: hand off to /usr/lib/atrios/ymusic radio <url>
+    // so app pill, audio-reactive blob, prev/next arrows, and Ynison headphone guard stay in sync!
+    if std::path::Path::new("/usr/lib/atrios/ymusic").is_file() {
+        let _ = Command::new("/usr/lib/atrios/ymusic")
+            .args(["radio", url])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        return;
+    }
     control_ymusic("pause");
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -446,6 +470,8 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
         "европа плюс", "европу плюс", "русское радио", "хит фм", "маруся", "радио ваня",
         "рекорд", "radio record", "дфм", "dfm", "наше радио", "монте карло", "релакс фм",
         "ретро фм", "радио 7", "шансон", "дорожное радио", "радио маяк", "вести фм", "юмор фм",
+        "авторадио", "авто радио", "серебряный дождь", "дождь", "бизнес фм", "бизнес fm", "бфм",
+        "максимум", "maximum", "радио джаз", "джаз", "jazz",
         "лоуфай", "lofi", "радио парадайз", "classic vinyl",
     ];
     if RADIO_TRIGGERS.iter().any(|kw| t.contains(kw))
@@ -863,7 +889,6 @@ impl AtriPlugin for IntentRouterPlugin {
                 vec![speak_no_followup(format!("Ищу и включаю {q}"), whisper)]
             }
             RoutedIntent::Radio { id, name, url } => {
-                control_ymusic("stop");
                 if let Some(idx) = BUILTIN_RADIO_PRESETS.iter().position(|p| p.id == id) {
                     let _ = std::fs::write("/var/run/atrios/radio_idx", format!("{idx}\n"));
                 }
@@ -872,7 +897,6 @@ impl AtriPlugin for IntentRouterPlugin {
                 vec![speak_no_followup(format!("Включаю радио {name}"), whisper)]
             }
             RoutedIntent::RadioStep(delta) => {
-                control_ymusic("stop");
                 let cur = std::fs::read_to_string("/var/run/atrios/radio_idx")
                     .ok()
                     .and_then(|s| s.trim().parse::<isize>().ok())

@@ -61,8 +61,8 @@ impl StationCommandSpotter {
         let oww_th_pct = settings
             .get("oww_threshold")
             .and_then(|v| v.as_i64())
-            .unwrap_or(42)
-            .clamp(25, 85);
+            .unwrap_or(34)
+            .clamp(20, 85);
         let oww_th_str = format!("{:.2}", (oww_th_pct as f32) / 100.0);
         let use_oww = model_dir == STATION_ATRI_WAKE_MODEL_DIR
             && std::path::Path::new(OWW_SPOTTER_BIN).is_file()
