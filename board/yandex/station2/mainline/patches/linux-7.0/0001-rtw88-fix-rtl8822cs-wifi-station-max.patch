@@ -3215,39 +3215,6 @@
  
  	for (path = 0; path < hal->rf_path_num; path++) {
  		rtw_write32_mask(rtwdev, 0x1c90, BIT(15), 0);
-@@ -2871,6 +3299,32 @@
- 	if (cck_enable)
- 		dm_info->total_cca_cnt += dm_info->cck_cca_cnt;
- 
-+	if (dm_info->total_cca_cnt || dm_info->total_fa_cnt ||
-+	    dm_info->cck_ok_cnt || dm_info->ofdm_ok_cnt || dm_info->ht_ok_cnt)
-+		pr_info_ratelimited("[RTW88-FA] ch=%d cca(cck=%d ofdm=%d) fa(cck=%d ofdm=%d) ok(cck=%d ofdm=%d ht=%d)\n",
-+				    rtwdev->hal.current_channel,
-+				    dm_info->cck_cca_cnt, dm_info->ofdm_cca_cnt,
-+				    dm_info->cck_fa_cnt, dm_info->ofdm_fa_cnt,
-+				    dm_info->cck_ok_cnt, dm_info->ofdm_ok_cnt, dm_info->ht_ok_cnt);
-+
-+	pr_info_ratelimited("[RTW88-DIAG] ch=%d ofdm_tx=%u txempty=0x%04x igi=0x%08x rf0=0x%05x/0x%05x rf18=0x%05x/0x%05x\n",
-+			    rtwdev->hal.current_channel,
-+			    rtw_read32(rtwdev, REG_OFDM_TXCNT),
-+			    rtw_read16(rtwdev, REG_TXPKT_EMPTY),
-+			    rtw_read32(rtwdev, REG_RXIGI),
-+			    rtw_read_rf(rtwdev, RF_PATH_A, 0x00, RFREG_MASK),
-+			    rtw_read_rf(rtwdev, RF_PATH_B, 0x00, RFREG_MASK),
-+			    rtw_read_rf(rtwdev, RF_PATH_A, 0x18, RFREG_MASK),
-+			    rtw_read_rf(rtwdev, RF_PATH_B, 0x18, RFREG_MASK));
-+
-+	if (dm_info->total_cca_cnt || dm_info->total_fa_cnt ||
-+	    dm_info->cck_ok_cnt || dm_info->ofdm_ok_cnt || dm_info->ht_ok_cnt)
-+		pr_info_ratelimited("[RTW88-FA] ch=%d cca(cck=%d ofdm=%d) fa(cck=%d ofdm=%d) ok(cck=%d ofdm=%d ht=%d)\n",
-+				    rtwdev->hal.current_channel,
-+				    dm_info->cck_cca_cnt, dm_info->ofdm_cca_cnt,
-+				    dm_info->cck_fa_cnt, dm_info->ofdm_fa_cnt,
-+				    dm_info->cck_ok_cnt, dm_info->ofdm_ok_cnt, dm_info->ht_ok_cnt);
-+
- 	rtw_write32_mask(rtwdev, REG_CCANRX, BIT_CCK_FA_RST, 0);
- 	rtw_write32_mask(rtwdev, REG_CCANRX, BIT_CCK_FA_RST, 2);
- 	rtw_write32_mask(rtwdev, REG_CCANRX, BIT_OFDM_FA_RST, 0);
 @@ -2885,22 +3339,26 @@
  
  static void rtw8822c_do_lck(struct rtw_dev *rtwdev)
