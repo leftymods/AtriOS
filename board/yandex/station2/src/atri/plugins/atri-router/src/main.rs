@@ -145,6 +145,78 @@ fn speak_no_followup(text: impl Into<String>, whisper: bool) -> AtriMessage {
     m
 }
 
+fn lookup_radio_browser_rust(query: &str) -> Option<(String, String)> {
+    let q = query.trim().to_string();
+    if q.is_empty() || !std::path::Path::new("/usr/lib/atrios/ymusic").is_file() {
+        return None;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let out = Command::new("/usr/lib/atrios/ymusic")
+            .args(["radio-search", &q])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok();
+        let _ = tx.send(out);
+    });
+    let out = rx.recv_timeout(Duration::from_secs(4)).ok()??;
+    let txt = String::from_utf8_lossy(&out.stdout);
+    let v: serde_json::Value = serde_json::from_str(txt.trim()).ok()?;
+    if v.get("ok").and_then(|x| x.as_bool()) != Some(true) {
+        return None;
+    }
+    let name = v.get("name").and_then(|x| x.as_str())?.trim().to_string();
+    let url = v.get("url").and_then(|x| x.as_str())?.trim().to_string();
+    if !name.is_empty() && is_valid_stream_url(&url) {
+        Some((name, url))
+    } else {
+        None
+    }
+}
+
+fn play_internet_radio_dynamic(name: &str, url: &str) {
+    if !is_valid_stream_url(url) {
+        return;
+    }
+    stop_internet_radio();
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let status = serde_json::json!({
+        "state": "playing",
+        "id": "custom_search",
+        "name": name,
+        "url": url,
+        "updated_ms": now_ms,
+    });
+    let _ = std::fs::create_dir_all("/var/run/atrios");
+    let _ = std::fs::write(RADIO_STATUS_FILE, status.to_string());
+    if std::path::Path::new("/usr/lib/atrios/ymusic").is_file() {
+        spawn_reaped("/usr/lib/atrios/ymusic", &["radio", url]);
+    }
+}
+
+fn match_unknown_radio_query(t: &str) -> Option<String> {
+    for prefix in [
+        "включи радио ",
+        "поставь радио ",
+        "запусти радио ",
+        "играй радио ",
+        "включи интернет радио ",
+        "поставь интернет радио ",
+    ] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            let q = rest.trim();
+            if q.len() >= 2 && q.len() <= 80 {
+                return Some(q.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn stop_internet_radio() {
     if let Ok(pid_txt) = std::fs::read_to_string(RADIO_PID_FILE) {
         let pid = pid_txt.trim();
@@ -364,6 +436,7 @@ pub enum RoutedIntent {
         url: &'static str,
     },
     RadioStep(i32),
+    RadioSearch(String),
     RadioList,
     StopRadio,
     Bluetooth(bool),
@@ -770,6 +843,9 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
             url: preset.url,
         };
     }
+    if let Some(q) = match_unknown_radio_query(&t) {
+        return RoutedIntent::RadioSearch(q);
+    }
     if t.contains("мою волну") || t.contains("моя волна") || t.contains("твою волну") || t == "включи волну" || t == "играй волну" || t == "поставь волну" {
         if t.contains("лайков") || t.contains("лайкнут") || t.contains("из лайков") || t.contains("любим") {
             return RoutedIntent::Music("likes");
@@ -945,6 +1021,16 @@ impl AtriPlugin for IntentRouterPlugin {
                 reset_visual_to_clock();
                 play_confirm_chime();
                 vec![speak_no_followup(format!("Переключаю на {0}", p.name), whisper)]
+            }
+            RoutedIntent::RadioSearch(q) => {
+                if let Some((name, url)) = lookup_radio_browser_rust(&q) {
+                    play_internet_radio_dynamic(&name, &url);
+                    reset_visual_to_clock();
+                    play_confirm_chime();
+                    vec![speak_no_followup(format!("Включаю радио {name}"), whisper)]
+                } else {
+                    vec![speak_no_followup(format!("Не нашла радиостанцию {q}."), whisper)]
+                }
             }
             RoutedIntent::RadioList => {
                 vec![AtriMessage::speak(

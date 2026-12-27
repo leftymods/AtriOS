@@ -233,7 +233,58 @@ fn xml_tag(xml: &str, tag: &str) -> Option<String> {
     Some(xml[start..end].trim().to_string())
 }
 
-pub(crate) fn parse_download_info_payload(raw: &[u8]) -> Result<(String, String, String, String), String> {
+pub(crate) 
+fn parse_radio_browser_json(body: &[u8]) -> Option<(String, String)> {
+    let text = std::str::from_utf8(body).ok()?;
+    let json = Json::parse(text).ok()?;
+    let arr = json.as_arr()?;
+    let mut fallback: Option<(String, String)> = None;
+    for item in arr {
+        let name = item.get_str("name").unwrap_or("").trim();
+        let url = item
+            .get_str("url_resolved")
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| item.get_str("url"))
+            .unwrap_or("")
+            .trim();
+        if name.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
+            continue;
+        }
+        let codec = item.get_str("codec").unwrap_or("").to_ascii_lowercase();
+        let url_low = url.to_ascii_lowercase();
+        let is_ogg = codec.contains("ogg") || codec.contains("opus") || url_low.contains(".ogg") || url_low.contains(".opus");
+        if !is_ogg {
+            return Some((name.to_string(), url.to_string()));
+        }
+        if fallback.is_none() {
+            fallback = Some((name.to_string(), url.to_string()));
+        }
+    }
+    fallback
+}
+
+pub fn search_radio_browser(query: &str) -> Result<(String, String), String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Err("empty query".into());
+    }
+    let url = format!(
+        "https://de1.api.radio-browser.info/json/stations/search?countrycode=RU&hidebroken=true&order=clickcount&reverse=true&limit=5&name={}",
+        url_encode(q)
+    );
+    let body = crate::https::request_bytes(
+        &url,
+        None,
+        &[("User-Agent", "AtriOS-Radio/1.0")],
+        None,
+        262_144,
+        5,
+        None,
+    )?;
+    parse_radio_browser_json(&body).ok_or_else(|| format!("station not found: {q}"))
+}
+
+fn parse_download_info_payload(raw: &[u8]) -> Result<(String, String, String, String), String> {
     let txt = String::from_utf8_lossy(raw);
     let trimmed = txt.trim();
     if trimmed.starts_with('{') {
@@ -3849,6 +3900,28 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
+        "radio-search" if args.len() >= 2 => {
+            let q = args[1..].join(" ");
+            match search_radio_browser(&q) {
+                Ok((name, url)) => {
+                    let j = obj(vec![
+                        ("ok", Json::Bool(true)),
+                        ("name", Json::Str(name)),
+                        ("url", Json::Str(url)),
+                    ]);
+                    println!("{}", j.to_string_pretty());
+                    0
+                }
+                Err(e) => {
+                    let j = obj(vec![
+                        ("ok", Json::Bool(false)),
+                        ("error", Json::Str(e)),
+                    ]);
+                    println!("{}", j.to_string_pretty());
+                    1
+                }
+            }
+        }
         "radio" => {
             let url = args.get(1).map(|s| s.as_str()).unwrap_or("");
             match trigger_play("radio", Some(url)) {
@@ -4019,6 +4092,18 @@ mod tests {
         );
     }
 
+
+
+    #[test]
+    fn radio_browser_json_prefers_mp3_over_ogg() {
+        let sample = br#"[
+            {"name":"Ogg Radio","url":"http://a.test/s.ogg","codec":"OGG"},
+            {"name":"Hit Test","url":"http://fallback.test/old","url_resolved":"https://cdn.test/hit.mp3","codec":"MP3"}
+        ]"#;
+        let got = parse_radio_browser_json(sample).unwrap();
+        assert_eq!(got.0, "Hit Test");
+        assert_eq!(got.1, "https://cdn.test/hit.mp3");
+    }
 
     #[test]
     fn ymusic_status_json_contract_fields() {

@@ -40,6 +40,17 @@ case "$1" in
     if [ -x /usr/lib/atrios/screend ]; then
       /usr/lib/atrios/screend >/var/log/atrios-screend.log 2>&1 &
     fi
+    YM_LOG=/var/log/atrios-ymusic.log
+    if [ -f "$YM_LOG" ] && [ "$(wc -c < "$YM_LOG" 2>/dev/null || echo 0)" -gt 2097152 ]; then
+      mv -f "$YM_LOG" "$YM_LOG.old"
+    fi
+    if [ -x /usr/lib/atrios/atrios-runtime ] && ! pgrep -f "ymusic daemon" >/dev/null 2>&1; then
+      if [ -x /usr/lib/atrios/supervise ]; then
+        /usr/lib/atrios/supervise --name ymusic --max-backoff 15 -- /usr/lib/atrios/atrios-runtime ymusic daemon >>"$YM_LOG" 2>&1 &
+      else
+        /usr/lib/atrios/atrios-runtime ymusic daemon >>"$YM_LOG" 2>&1 &
+      fi
+    fi
     (sleep 2; rm -f /var/run/atrios/booting 2>/dev/null || true) >/dev/null 2>&1 &
     ;;
   stop)
@@ -50,7 +61,7 @@ case "$1" in
     fi
     [ -e /dev/fb_ring ] && dd if=/dev/zero of=/dev/fb_ring bs=1 count=576 2>/dev/null || true
     [ -e /dev/fb_screen ] && dd if=/dev/zero of=/dev/fb_screen bs=1 count=1200 2>/dev/null || true
-    pkill -f /usr/lib/atrios/rotaryd 2>/dev/null; pkill -f /usr/lib/atrios/screend 2>/dev/null; true
+    pkill -f 'supervise --name ymusic' 2>/dev/null; pkill -f 'ymusic daemon' 2>/dev/null; pkill -f /usr/lib/atrios/rotaryd 2>/dev/null; pkill -f /usr/lib/atrios/screend 2>/dev/null; true
     ;;
   *)
     echo "Usage: $0 {start|stop}"
