@@ -467,14 +467,6 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
             if let Some(p) = match_radio_preset(q) {
                 return Some(p);
             }
-            if let Some((_name, url)) = Option::<(String, String)>::None {
-                let _ = Command::new("/usr/lib/atrios/ymusic")
-                    .args(["radio", &url])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn();
-            }
             return None;
         }
     }

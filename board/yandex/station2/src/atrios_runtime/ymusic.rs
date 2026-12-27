@@ -2467,55 +2467,97 @@ fn stream_http_radio(
 ) -> Result<(), String> {
     use std::io::{Read, Write};
     use std::net::TcpStream;
-    let rest = url.strip_prefix("http://").ok_or("not http")?;
-    let (host_port, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, "/"),
-    };
-    let (host, port) = match host_port.rsplit_once(':') {
-        Some((h, p)) => (h, p.parse::<u16>().unwrap_or(80)),
-        None => (host_port, 80),
-    };
-    let mut tcp = TcpStream::connect((host, port)).map_err(|e| format!("tcp: {e}"))?;
-    let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
-    let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
-    let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host_port}\r\nUser-Agent: AtriOS-Radio/1.0\r\nIcy-MetaData: 0\r\nConnection: close\r\n\r\n"
-    );
-    tcp.write_all(req.as_bytes()).map_err(|e| format!("req: {e}"))?;
-    tcp.flush().map_err(|e| format!("flush: {e}"))?;
-    let mut hdr = Vec::with_capacity(1024);
-    let mut buf = [0u8; 4096];
-    let body_start = loop {
+    let mut cur_url = url.to_string();
+    for _hop in 0..=5 {
         if cancelled() {
             return Err("cancelled".into());
         }
-        let n = tcp.read(&mut buf).map_err(|e| format!("hdr read: {e}"))?;
-        if n == 0 {
-            return Err("EOF before headers".into());
+        if cur_url.starts_with("https://") {
+            return crate::https::https_stream(
+                &cur_url,
+                "GET",
+                None,
+                &[("User-Agent", "AtriOS-Radio/1.0"), ("Icy-MetaData", "0")],
+                None,
+                86_400,
+                usize::MAX,
+                Some(&cancelled),
+                |chunk| on_chunk(chunk),
+            );
         }
-        hdr.extend_from_slice(&buf[..n]);
-        if let Some(pos) = hdr.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos + 4;
-        }
-        if hdr.len() > 16384 {
-            return Err("headers too large".into());
-        }
-    };
-    if body_start < hdr.len() {
-        on_chunk(&hdr[body_start..])?;
-    }
-    while !cancelled() {
-        match tcp.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => on_chunk(&buf[..n])?,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+        let rest = cur_url.strip_prefix("http://").ok_or("not http")?;
+        let (host_port, path) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, "/"),
+        };
+        let (host, port) = match host_port.rsplit_once(':') {
+            Some((h, p)) => (h, p.parse::<u16>().unwrap_or(80)),
+            None => (host_port, 80),
+        };
+        let mut tcp = TcpStream::connect((host, port)).map_err(|e| format!("tcp: {e}"))?;
+        let _ = tcp.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
+        let req = format!(
+            "GET {path} HTTP/1.1\r\nHost: {host_port}\r\nUser-Agent: AtriOS-Radio/1.0\r\nIcy-MetaData: 0\r\nConnection: close\r\n\r\n"
+        );
+        tcp.write_all(req.as_bytes()).map_err(|e| format!("req: {e}"))?;
+        tcp.flush().map_err(|e| format!("flush: {e}"))?;
+        let mut hdr = Vec::with_capacity(1024);
+        let mut buf = [0u8; 4096];
+        let body_start = loop {
+            if cancelled() {
+                return Err("cancelled".into());
+            }
+            match tcp.read(&mut buf) {
+                Ok(0) => return Err("EOF before headers".into()),
+                Ok(n) => {
+                    hdr.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = hdr.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                    if hdr.len() > 16384 {
+                        return Err("headers too large".into());
+                    }
+                }
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+                Err(e) => return Err(format!("hdr read: {e}")),
+            }
+        };
+        let hdr_text = String::from_utf8_lossy(&hdr[..body_start]);
+        let status_line = hdr_text.lines().next().unwrap_or("");
+        let code: u16 = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(200);
+        if matches!(code, 301 | 302 | 303 | 307 | 308) {
+            if let Some(loc) = hdr_text.lines().find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                if k.trim().eq_ignore_ascii_case("location") {
+                    Some(v.trim().to_string())
+                } else {
+                    None
+                }
+            }) {
+                cur_url = loc;
                 continue;
             }
-            Err(e) => return Err(format!("read: {e}")),
+            return Err(format!("redirect {code} missing Location"));
         }
+        if body_start < hdr.len() {
+            on_chunk(&hdr[body_start..])?;
+        }
+        while !cancelled() {
+            match tcp.read(&mut buf) {
+                Ok(0) => return Ok(()),
+                Ok(n) => on_chunk(&buf[..n])?,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+                Err(e) => return Err(format!("read: {e}")),
+            }
+        }
+        return Ok(());
     }
-    Ok(())
+    Err("too many redirects".into())
 }
 
 fn spawn_pure_rust_radio(url: String, load_gen: Arc<AtomicU64>, gen: u64) {
@@ -2827,7 +2869,8 @@ impl PlayerState {
                 {
                     return;
                 }
-                let target = self.pending_seek.take().unwrap().target_ms;
+                let Some(pending) = self.pending_seek.take() else { return; };
+                let target = pending.target_ms;
                 let applied = result.and_then(|()| self.seek_to_cached(target)).and_then(|ready| {
                     if ready { Ok(()) } else { Err("Track was evicted before seeking".into()) }
                 });
@@ -2843,7 +2886,8 @@ impl PlayerState {
                 {
                     return;
                 }
-                let target = self.pending_seek.take().unwrap().target_ms;
+                let Some(pending) = self.pending_seek.take() else { return; };
+                let target = pending.target_ms;
                 match result {
                     Ok(url) => {
                         let cache_key = self.playing_quality.cache_key(&track_id);

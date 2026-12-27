@@ -921,23 +921,32 @@ fn spawn_music_track_id(track_id: &str) {
 }
 
 fn resolve_music_search_sync(query: &str) -> Result<(String, String, String), String> {
-    let out = Command::new("/usr/lib/atrios/ymusic")
-        .args(["search-json", query.trim()])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| format!("spawn search-json: {e}"))?;
-    let txt = String::from_utf8_lossy(&out.stdout);
-    let v: Value = serde_json::from_str(txt.trim()).map_err(|e| format!("bad json: {e}"))?;
-    if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
-        let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        let artist = v.get("artist").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        if !id.is_empty() {
-            return Ok((id, artist, title));
-        }
-    }
-    Err(v.get("error").and_then(|x| x.as_str()).unwrap_or("not found").to_string())
+    let q = query.trim().to_string();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let res = (|| -> Result<(String, String, String), String> {
+            let out = Command::new("/usr/lib/atrios/ymusic")
+                .args(["search-json", &q])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .map_err(|e| format!("spawn search-json: {e}"))?;
+            let txt = String::from_utf8_lossy(&out.stdout);
+            let v: Value = serde_json::from_str(txt.trim()).map_err(|e| format!("bad json: {e}"))?;
+            if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
+                let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let artist = v.get("artist").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if !id.is_empty() {
+                    return Ok((id, artist, title));
+                }
+            }
+            Err(v.get("error").and_then(|x| x.as_str()).unwrap_or("not found").to_string())
+        })();
+        let _ = tx.send(res);
+    });
+    rx.recv_timeout(Duration::from_secs(4))
+        .unwrap_or_else(|_| Err("search timeout".into()))
 }
 
 fn stop_internet_radio() {
