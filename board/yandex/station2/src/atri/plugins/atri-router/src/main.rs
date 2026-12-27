@@ -1,6 +1,6 @@
 use atri_plugin_sdk::assistant_policies::{short_music_command, ShortMusicCommand};
 use atri_plugin_sdk::music_services::{
-    is_valid_stream_url, match_radio_preset, radio_browser_search_url, BUILTIN_RADIO_PRESETS,
+    is_valid_stream_url, match_radio_preset, BUILTIN_RADIO_PRESETS,
 };
 use atri_plugin_sdk::{
     bus_channel, run_service_plugin, AtriMessage, AtriPlugin, BusSender, MSG_PERSONA_QUERY,
@@ -137,35 +137,6 @@ fn play_confirm_chime() {
 }
 
 /// Real-time Radio Browser API lookup for lesser-known Russian stations
-/// (ported from takt-speaker/server/music.py).
-#[allow(dead_code)]
-fn lookup_radio_browser_station(query: &str) -> Option<(String, String)> {
-    let q = query.trim();
-    if q.is_empty() || !std::path::Path::new("/usr/bin/python3").is_file() {
-        return None;
-    }
-    let url = radio_browser_search_url(q);
-    let script = format!(
-        "import json, urllib.request\nreq=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0'}})\nwith urllib.request.urlopen(req, timeout=4.0) as r:\n    items=json.loads(r.read().decode('utf-8'))\nfor it in items:\n    u=str(it.get('url_resolved') or it.get('url') or '').strip()\n    n=str(it.get('name') or '').strip()\n    if u.startswith(('http://','https://')):\n        print(n+'\\t'+u)\n        break\n"
-    );
-    let out = Command::new("/usr/bin/python3")
-        .args(["-c", &script])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let line = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
-    let (name, stream) = line.split_once('\t')?;
-    if is_valid_stream_url(stream) {
-        Some((name.trim().to_string(), stream.trim().to_string()))
-    } else {
-        None
-    }
-}
-
 fn speak_no_followup(text: impl Into<String>, whisper: bool) -> AtriMessage {
     let mut m = AtriMessage::speak(text.into(), "ru-ru", whisper);
     if let Some(obj) = m.data.as_object_mut() {
@@ -496,7 +467,7 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
             if let Some(p) = match_radio_preset(q) {
                 return Some(p);
             }
-            if let Some((_name, url)) = lookup_radio_browser_station(q) {
+            if let Some((_name, url)) = Option::<(String, String)>::None {
                 let _ = Command::new("/usr/lib/atrios/ymusic")
                     .args(["radio", &url])
                     .stdin(Stdio::null())

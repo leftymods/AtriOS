@@ -2460,6 +2460,145 @@ impl PlayerState {
         });
     }
 
+fn stream_http_radio(
+    url: &str,
+    cancelled: &dyn Fn() -> bool,
+    on_chunk: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    let rest = url.strip_prefix("http://").ok_or("not http")?;
+    let (host_port, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse::<u16>().unwrap_or(80)),
+        None => (host_port, 80),
+    };
+    let mut tcp = TcpStream::connect((host, port)).map_err(|e| format!("tcp: {e}"))?;
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host_port}\r\nUser-Agent: AtriOS-Radio/1.0\r\nIcy-MetaData: 0\r\nConnection: close\r\n\r\n"
+    );
+    tcp.write_all(req.as_bytes()).map_err(|e| format!("req: {e}"))?;
+    tcp.flush().map_err(|e| format!("flush: {e}"))?;
+    let mut hdr = Vec::with_capacity(1024);
+    let mut buf = [0u8; 4096];
+    let body_start = loop {
+        if cancelled() {
+            return Err("cancelled".into());
+        }
+        let n = tcp.read(&mut buf).map_err(|e| format!("hdr read: {e}"))?;
+        if n == 0 {
+            return Err("EOF before headers".into());
+        }
+        hdr.extend_from_slice(&buf[..n]);
+        if let Some(pos) = hdr.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if hdr.len() > 16384 {
+            return Err("headers too large".into());
+        }
+    };
+    if body_start < hdr.len() {
+        on_chunk(&hdr[body_start..])?;
+    }
+    while !cancelled() {
+        match tcp.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => on_chunk(&buf[..n])?,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                continue;
+            }
+            Err(e) => return Err(format!("read: {e}")),
+        }
+    }
+    Ok(())
+}
+
+fn spawn_pure_rust_radio(url: String, load_gen: Arc<AtomicU64>, gen: u64) {
+    thread::spawn(move || {
+        use std::io::Write;
+        let mut dec = match Command::new("/usr/bin/atri-mp3dec")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let dec_out = match dec.stdout.take() {
+            Some(o) => o,
+            None => {
+                let _ = dec.kill();
+                let _ = dec.wait();
+                return;
+            }
+        };
+        let mut aplay = match Command::new("/usr/bin/aplay")
+            .args(["-q", "-D", "default", "-t", "raw", "-f", "S16_LE", "-r", "44100", "-c", "2"])
+            .stdin(dec_out)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(_) => {
+                let _ = dec.kill();
+                let _ = dec.wait();
+                return;
+            }
+        };
+        let Some(mut dec_in) = dec.stdin.take() else {
+            let _ = dec.kill();
+            let _ = aplay.kill();
+            let _ = dec.wait();
+            let _ = aplay.wait();
+            return;
+        };
+        let cancelled = || load_gen.load(Ordering::SeqCst) != gen;
+        let mut write_chunk = |chunk: &[u8]| -> Result<(), String> {
+            if cancelled() {
+                return Err("cancelled".into());
+            }
+            dec_in.write_all(chunk).map_err(|e| format!("dec write: {e}"))?;
+            Ok(())
+        };
+        let res = if url.starts_with("https://") {
+            crate::https::https_stream(
+                &url,
+                "GET",
+                None,
+                &[("User-Agent", "AtriOS-Radio/1.0"), ("Icy-MetaData", "0")],
+                None,
+                86_400,
+                usize::MAX,
+                Some(&cancelled),
+                |chunk| write_chunk(chunk),
+            )
+        } else {
+            Self::stream_http_radio(&url, &cancelled, &mut write_chunk)
+        };
+        if let Err(e) = res {
+            if e != "cancelled" {
+                eprintln!("[ymusic] radio stream ended: {e}");
+            }
+        }
+        drop(dec_in);
+        let _ = dec.kill();
+        let _ = aplay.kill();
+        let _ = dec.wait();
+        let _ = aplay.wait();
+    });
+}
+
+    // pure-Rust radio
+}
+
+impl PlayerState {
     fn load_mode(&mut self, mode: &str, query: Option<&str>) {
         self.ynison_managed = false;
         let gen = self.bump_gen();
@@ -2486,15 +2625,7 @@ impl PlayerState {
                 RADIO_PRESETS_MP3[idx].1
             };
             RADIO_PRESET_IDX.store(idx, Ordering::SeqCst);
-            let script = format!(
-                "import ssl, subprocess, urllib.request, sys\nctx=ssl.create_default_context()\nctx.check_hostname=False\nctx.verify_mode=ssl.CERT_NONE\nlog=open('/tmp/atrios_radio.log','w',buffering=1)\ntry:\n    req=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\n    r=urllib.request.urlopen(req, timeout=15, context=ctx)\n    ct=(r.headers.get('Content-Type') or '').lower()\n    log.write('HTTP %s %s\\n' % (r.status, ct))\n    if 'ogg' in ct:\n        log.write('OGG_FALLBACK -> europaplus256.mp3\\n')\n        r.close()\n        req=urllib.request.Request('http://ep256.hostingradio.ru:8052/europaplus256.mp3', headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\n        r=urllib.request.urlopen(req, timeout=15, context=ctx)\n    d=subprocess.Popen(['/usr/bin/atri-mp3dec'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)\n    a=subprocess.Popen(['/usr/bin/aplay','-q','-D','default','-t','raw','-f','S16_LE','-r','44100','-c','2'], stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=log)\n    d.stdout.close()\n    while True:\n        b=r.read(4096)\n        if not b: break\n        d.stdin.write(b)\n        d.stdin.flush()\nexcept Exception as e:\n    log.write('ERR %r\\n' % (e,))\n"
-            );
-            let _ = Command::new("/usr/bin/python3")
-                .args(["-u", "-c", &script])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+            Self::spawn_pure_rust_radio(url.to_string(), Arc::clone(&self.load_gen), gen);
             self.mode = "radio".into();
             self.queue.clear();
             self.batch_id.clear();
@@ -3115,7 +3246,7 @@ impl PlayerState {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
-            if self.status.state == "loading" && self.pipeline.is_none() {
+            if self.mode == "radio" || (self.status.state == "loading" && self.pipeline.is_none()) {
                 self.bump_gen();
             }
             if let Some(ref mut p) = self.pipeline {
