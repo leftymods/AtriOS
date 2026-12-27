@@ -1,6 +1,6 @@
 use atri_plugin_sdk::assistant_policies::{short_music_command, ShortMusicCommand};
 use atri_plugin_sdk::music_services::{
-    is_valid_stream_url, match_radio_preset, BUILTIN_RADIO_PRESETS,
+    is_valid_stream_url, match_radio_preset, radio_browser_search_url, BUILTIN_RADIO_PRESETS,
 };
 use atri_plugin_sdk::{
     bus_channel, run_service_plugin, AtriMessage, AtriPlugin, BusSender, MSG_PERSONA_QUERY,
@@ -96,6 +96,75 @@ fn adjust_volume(delta: i32) {
 }
 const RADIO_PID_FILE: &str = "/var/run/atrios/radio.pid";
 const RADIO_STATUS_FILE: &str = "/var/run/atrios/radio_status.json";
+
+/// Instant 90 ms 1174.66 Hz confirmation ping for zero-latency offline local commands
+/// (ported from takt-speaker/server/chime.py — pure PCM, no audio files needed).
+#[allow(dead_code)]
+fn play_confirm_chime() {
+    std::thread::spawn(|| {
+        const SR: usize = 24_000;
+        const N: usize = (SR * 9) / 100; // 90 ms
+        let mut pcm = Vec::with_capacity(N * 2);
+        let fade = (SR * 8) / 1000;
+        for i in 0..N {
+            let env = if i < fade {
+                i as f32 / fade as f32
+            } else if i + fade > N {
+                (N - i) as f32 / fade as f32
+            } else {
+                1.0
+            };
+            let s = (2.0 * std::f32::consts::PI * 1174.66 * (i as f32 / SR as f32)).sin()
+                * env
+                * 0.28
+                * 32767.0;
+            pcm.extend_from_slice(&(s as i16).to_le_bytes());
+        }
+        if let Ok(mut child) = Command::new("/usr/bin/aplay")
+            .args(["-q", "-D", "default", "-t", "raw", "-f", "S16_LE", "-r", "24000", "-c", "1"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                let _ = stdin.write_all(&pcm);
+            }
+            let _ = child.wait();
+        }
+    });
+}
+
+/// Real-time Radio Browser API lookup for lesser-known Russian stations
+/// (ported from takt-speaker/server/music.py).
+#[allow(dead_code)]
+fn lookup_radio_browser_station(query: &str) -> Option<(String, String)> {
+    let q = query.trim();
+    if q.is_empty() || !std::path::Path::new("/usr/bin/python3").is_file() {
+        return None;
+    }
+    let url = radio_browser_search_url(q);
+    let script = format!(
+        "import json, urllib.request\nreq=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0'}})\nwith urllib.request.urlopen(req, timeout=4.0) as r:\n    items=json.loads(r.read().decode('utf-8'))\nfor it in items:\n    u=str(it.get('url_resolved') or it.get('url') or '').strip()\n    n=str(it.get('name') or '').strip()\n    if u.startswith(('http://','https://')):\n        print(n+'\\t'+u)\n        break\n"
+    );
+    let out = Command::new("/usr/bin/python3")
+        .args(["-c", &script])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
+    let (name, stream) = line.split_once('\t')?;
+    if is_valid_stream_url(stream) {
+        Some((name.trim().to_string(), stream.trim().to_string()))
+    } else {
+        None
+    }
+}
 
 fn speak_no_followup(text: impl Into<String>, whisper: bool) -> AtriMessage {
     let mut m = AtriMessage::speak(text.into(), "ru-ru", whisper);
@@ -460,7 +529,18 @@ fn match_radio_command(t: &str) -> Option<&'static atri_plugin_sdk::music_servic
             if q.is_empty() {
                 return BUILTIN_RADIO_PRESETS.first();
             }
-            return match_radio_preset(q);
+            if let Some(p) = match_radio_preset(q) {
+                return Some(p);
+            }
+            if let Some((_name, url)) = lookup_radio_browser_station(q) {
+                let _ = Command::new("/usr/lib/atrios/ymusic")
+                    .args(["radio", &url])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+            }
+            return None;
         }
     }
     // Match spoken FM frequencies and station names even without the word "радио"
@@ -894,6 +974,7 @@ impl AtriPlugin for IntentRouterPlugin {
                 }
                 play_internet_radio(id, name, url);
                 reset_visual_to_clock();
+                play_confirm_chime();
                 vec![speak_no_followup(format!("Включаю радио {name}"), whisper)]
             }
             RoutedIntent::RadioStep(delta) => {
@@ -907,6 +988,7 @@ impl AtriPlugin for IntentRouterPlugin {
                 let _ = std::fs::write("/var/run/atrios/radio_idx", format!("{next}\n"));
                 play_internet_radio(p.id, p.name, p.url);
                 reset_visual_to_clock();
+                play_confirm_chime();
                 vec![speak_no_followup(format!("Переключаю на {0}", p.name), whisper)]
             }
             RoutedIntent::RadioList => {

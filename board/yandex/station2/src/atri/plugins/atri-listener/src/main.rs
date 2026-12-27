@@ -240,6 +240,8 @@ fn recent_command_matches(recent: &Option<(String, Instant)>, text: &str) -> boo
 }
 
 const FAST_GRAMMAR: &str = r#"[
+    "окей атри", "о кей атри", "ок атри", "окей а три", "окей отри", "окей атли",
+    "окей арти", "окей адри", "окей одри", "okay atri",
     "атри", "а три", "atri", "алиса", "alice",
     "атриум", "атри ум", "а три ум", "натрий", "астры", "утро", "отряд", "смотри",
     "атли", "отли", "отри", "атре", "атрий", "атрия", "арти", "адри", "одри", "атры",
@@ -697,6 +699,60 @@ pub fn is_quick_command(text: &str) -> bool {
     QUICK_WORDS.iter().any(|w| n == *w)
 }
 
+/// Normalize ASR text so split/phonetic variants of "окей атри" match reliably
+/// (ported from takt-speaker/server/wakeword.py).
+fn normalize_wake_phrase(text: &str) -> String {
+    let mut s = text
+        .to_lowercase()
+        .replace('ё', "е")
+        .replace("[unk]", " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for (src, dst) in [
+        ("о кей", "окей"),
+        ("okay", "окей"),
+        ("ok ", "окей "),
+        ("ок ", "окей "),
+        ("оке ", "окей "),
+        ("а три", "атри"),
+        ("atri", "атри"),
+        ("отри", "атри"),
+        ("атли", "атри"),
+        ("отли", "атри"),
+        ("атре", "атри"),
+        ("арти", "атри"),
+        ("адри", "атри"),
+        ("одри", "атри"),
+        ("атры", "атри"),
+        ("атрия", "атри"),
+        ("атрий", "атри"),
+    ] {
+        if s.contains(src) {
+            s = s.replace(src, dst);
+        }
+    }
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn match_okay_atri_wake(text: &str) -> Option<String> {
+    let norm = normalize_wake_phrase(text);
+    if norm.is_empty() {
+        return None;
+    }
+    if norm == "окей атри" {
+        return Some(String::new());
+    }
+    if let Some(rest) = norm.strip_prefix("окей атри ") {
+        return Some(rest.trim().to_string());
+    }
+    if let Some(idx) = norm.find("окей атри") {
+        let after = norm[idx + "окей атри".len()..].trim();
+        return Some(after.to_string());
+    }
+    None
+}
+
 pub fn match_wake(text: &str, custom_wake: &str) -> (bool, bool, String) {
     let n = normalize_ru(text);
     if n.is_empty() {
@@ -992,7 +1048,7 @@ fn spawn_audio_loop(
             let custom_wake = settings
                 .get("wake_word")
                 .and_then(|v| v.as_str())
-                .unwrap_or("атри")
+                .unwrap_or("окей атри")
                 .to_string();
             let whisper_enabled = settings
                 .get("whisper_enabled")
@@ -1007,8 +1063,17 @@ fn spawn_audio_loop(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
 
-            let wake_model_dir = wake_spotter_model_dir(&custom_wake);
-            let mut wake_spotter = match wake_model_dir {
+            let use_vosk_okay_atri = normalize_wake_phrase(&custom_wake) == "окей атри";
+            let wake_model_dir = if use_vosk_okay_atri {
+                info!("wake engine: Vosk open/grammar mode for \"окей атри\"");
+                None
+            } else {
+                wake_spotter_model_dir(&custom_wake)
+            };
+            let mut wake_spotter = if use_vosk_okay_atri {
+                None
+            } else {
+                match wake_model_dir {
                 Some(model_dir) if std::path::Path::new(model_dir).is_dir() => {
                     match StationCommandSpotter::spawn_with_model(model_dir) {
                         Ok(s) => Some(s),
@@ -1030,6 +1095,7 @@ fn spawn_audio_loop(
                     warn!(%e);
                     let _ = sender.emit(AtriMessage::plugin_error("atri-listener", e));
                     None
+                }
                 }
             };
 
@@ -1457,6 +1523,55 @@ fn spawn_audio_loop(
                         ));
                         trigger_light(&["ring", "fill", "0", "210", "130"]);
                         trigger_light(&["screen", "eyes", "listening"]);
+                    }
+                }
+
+                if use_vosk_okay_atri && active_until.is_none() {
+                    static LAST_VOSK_WAKE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                    if let Some(vosk_engine) = vosk.as_mut() {
+                        if let Some(heard) = vosk_engine.feed_fast_stream(&vqe_clean) {
+                            if let Some(trailing) = match_okay_atri_wake(&heard) {
+                                let now_ms = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis() as u64)
+                                    .unwrap_or(0);
+                                let prev = LAST_VOSK_WAKE_MS.load(std::sync::atomic::Ordering::Relaxed);
+                                if now_ms.saturating_sub(prev) >= 2000 {
+                                    LAST_VOSK_WAKE_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+                                    vosk_engine.reset_fast_stream();
+                                    info!(%heard, %trailing, "Vosk wake hit: окей атри");
+                                    if ducked_volume.is_none() && (use_bnr || is_music_playing_now()) {
+                                        ducked_volume = duck_music_volume();
+                                    }
+                                    if is_tts {
+                                        let _ = sender.emit(AtriMessage::stop());
+                                    }
+                                    speaking = false;
+                                    speech_hits = 0;
+                                    silence_frames = 0;
+                                    peak_rms = 0.0;
+                                    active_stt_gain = 1.0;
+                                    thinking_until = None;
+                                    utt.clear();
+                                    pre_roll.clear();
+                                    vosk_engine.reset_full_stream();
+                                    active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
+                                    let _ = sender.emit(AtriMessage::new(
+                                        MSG_WAKEWORD,
+                                        json!({"wake_word": "окей атри", "whisper": !use_bnr && rms < 1100.0}),
+                                    ));
+                                    let _ = sender.emit(AtriMessage::new(
+                                        MSG_RECORD_BEGIN,
+                                        json!({"mode": "active", "spotter": "vosk_okay_atri"}),
+                                    ));
+                                    trigger_light(&["ring", "fill", "0", "210", "130"]);
+                                    trigger_light(&["screen", "eyes", "listening"]);
+                                    if !trailing.is_empty() {
+                                        let _ = sender.emit(AtriMessage::new(MSG_UTTERANCE, json!({"utterances": [trailing], "lang": "ru-ru", "quick_command": false, "whisper": !use_bnr && rms < 1100.0, "spotter": "vosk_okay_atri"})));
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
