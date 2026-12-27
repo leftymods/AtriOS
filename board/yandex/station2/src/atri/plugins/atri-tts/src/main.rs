@@ -195,12 +195,22 @@ struct TtsAudioPlugin {
 
 impl TtsAudioPlugin {
     fn stop_playback(&self) {
+        SPEAK_GEN.fetch_add(1, Ordering::SeqCst);
         self.cancelled.store(true, Ordering::SeqCst);
         if let Ok(mut guard) = self.active_child.lock() {
             if let Some(mut child) = guard.take() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
+        }
+        // Kill any orphaned child from /bin/sh pipeline (atri-mp3dec | aplay) or active wav aplay
+        for pat in ["atrios-tts-out", "atri-mp3dec", "aplay -q -D default -t raw"] {
+            let _ = Command::new("/usr/bin/pkill")
+                .args(["-9", "-f", pat])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
     }
 
@@ -314,16 +324,40 @@ impl TtsAudioPlugin {
                                         *g = Some(child);
                                     }
                                 }
+                                if cancelled.load(Ordering::SeqCst) || SPEAK_GEN.load(Ordering::SeqCst) != my_gen {
+                                    if let Ok(mut g) = active_child.lock() {
+                                        if let Some(mut c) = g.take() {
+                                            let _ = c.kill();
+                                            let _ = c.wait();
+                                        }
+                                    }
+                                    for pat in ["atrios-tts-out", "atri-mp3dec", "aplay -q -D default -t raw"] {
+                                        let _ = Command::new("/usr/bin/pkill")
+                                            .args(["-9", "-f", pat])
+                                            .stdin(Stdio::null())
+                                            .stdout(Stdio::null())
+                                            .stderr(Stdio::null())
+                                            .status();
+                                    }
+                                }
                                 let play_start = Instant::now();
                                 // Wait for playback completion while streaming exact lip-sync mouth level
                                 loop {
                                     let elapsed = play_start.elapsed();
-                                    if cancelled.load(Ordering::SeqCst) || elapsed > std::time::Duration::from_secs(25) {
+                                    if cancelled.load(Ordering::SeqCst) || SPEAK_GEN.load(Ordering::SeqCst) != my_gen || elapsed > std::time::Duration::from_secs(25) {
                                         if let Ok(mut g) = active_child.lock() {
                                             if let Some(mut c) = g.take() {
                                                 let _ = c.kill();
                                                 let _ = c.wait();
                                             }
+                                        }
+                                        for pat in ["atrios-tts-out", "atri-mp3dec", "aplay -q -D default -t raw"] {
+                                            let _ = Command::new("/usr/bin/pkill")
+                                                .args(["-9", "-f", pat])
+                                                .stdin(Stdio::null())
+                                                .stdout(Stdio::null())
+                                                .stderr(Stdio::null())
+                                                .status();
                                         }
                                         break;
                                     }

@@ -1123,24 +1123,288 @@ fn fetch_likes(auth: &YMusicAuth) -> Result<Vec<TrackInfo>, String> {
     Ok(tracks)
 }
 
-fn fetch_search(auth: &YMusicAuth, query: &str) -> Result<Vec<TrackInfo>, String> {
-    let q = query.trim();
-    if q.is_empty() {
-        return Err("Search query is empty".into());
+fn normalize_search_text(s: &str) -> String {
+    s.to_lowercase()
+        .replace('ё', "е")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn clean_search_query(raw: &str) -> String {
+    let mut s = raw
+        .trim()
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '«' | '»' | '.' | ',' | '!' | '?'))
+        .to_string();
+    let lower_prefixes = [
+        "атри, ", "атри ", "алиса, ", "алиса ", "пожалуйста ", "включи песню ", "поставь песню ", "включи трек ",
+        "поставь трек ", "найди песню ", "найди трек ", "сыграй песню ", "песню ", "песня ",
+        "трек ", "композицию ", "музыку ", "исполнителя ", "группу ", "группы ", "артиста ",
+    ];
+    loop {
+        let low = s.to_lowercase().replace('ё', "е");
+        let mut stripped = false;
+        for pref in lower_prefixes {
+            if low.starts_with(pref) {
+                let char_cnt = pref.chars().count();
+                s = s.chars().skip(char_cnt).collect::<String>().trim_start_matches(|c: char| matches!(c, ',' | ':' | '-' | ' ')).trim().to_string();
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            break;
+        }
     }
-    let ep = format!("/search?type=track&page=0&nocorrect=false&text={}", url_encode(q));
+    for suf in [" пожалуйста", " в яндекс музыке", " на яндекс музыке"] {
+        let low = s.to_lowercase().replace('ё', "е");
+        if low.ends_with(suf) {
+            let keep = s.chars().count().saturating_sub(suf.chars().count());
+            s = s.chars().take(keep).collect::<String>().trim().to_string();
+        }
+    }
+    s
+}
+
+fn strip_ru_case_endings(query: &str) -> String {
+    query
+        .split_whitespace()
+        .map(|w| {
+            let chars: Vec<char> = w.chars().collect();
+            let n = chars.len();
+            if n < 5 {
+                return w.to_string();
+            }
+            let low: String = w.to_lowercase().replace('ё', "е");
+            if let Some(stem) = low.strip_suffix("ова") {
+                return format!("{stem}ов");
+            }
+            if let Some(stem) = low.strip_suffix("ева") {
+                return format!("{stem}ев");
+            }
+            if let Some(stem) = low.strip_suffix("ина") {
+                return format!("{stem}ин");
+            }
+            if let Some(stem) = low.strip_suffix("ия") {
+                return format!("{stem}ий");
+            }
+            if let Some(stem) = low.strip_suffix("ого") {
+                return format!("{stem}ый");
+            }
+            if let Some(stem) = low.strip_suffix("ую") {
+                return format!("{stem}ая");
+            }
+            w.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn parse_playable_track_json(t: &Json) -> Option<TrackInfo> {
+    if t.get("available").and_then(|v| v.as_bool()) == Some(false) {
+        return None;
+    }
+    parse_track_json(t, false)
+}
+
+fn rank_search_tracks(query: &str, tracks: Vec<TrackInfo>) -> Vec<TrackInfo> {
+    let q_norm = normalize_search_text(query);
+    let q_tokens: Vec<&str> = q_norm.split_whitespace().filter(|w| w.chars().count() >= 2).collect();
+    const JUNK: &[&str] = &[
+        "karaoke", "караоке", "minus", "минус", "cover", "кавер", "8-bit", "8 bit",
+        "ringtone", "рингтон", "tribute", "трибьют", "sped up", "slowed", "nightcore",
+        "instrumental", "инструментал", "remix", "ремикс",
+    ];
+
+    let mut scored: Vec<(i32, usize, TrackInfo)> = tracks
+        .into_iter()
+        .enumerate()
+        .map(|(idx, tr)| {
+            let title_n = normalize_search_text(&tr.title);
+            let artist_n = normalize_search_text(&tr.artist);
+            let combined = format!("{artist_n} {title_n}");
+            let mut score: i32 = 20 - (idx as i32).min(20);
+            if !q_norm.is_empty() {
+                if title_n == q_norm {
+                    score += 50;
+                } else if artist_n == q_norm {
+                    score += 40;
+                } else if title_n.contains(&q_norm) || artist_n.contains(&q_norm) {
+                    score += 25;
+                }
+            }
+            let mut matched_tokens = 0i32;
+            for tok in &q_tokens {
+                if combined.contains(tok) {
+                    matched_tokens += 1;
+                    score += 10;
+                }
+            }
+            if !q_tokens.is_empty() && matched_tokens as usize == q_tokens.len() {
+                score += 25;
+            }
+            for &junk in JUNK {
+                if combined.contains(junk) && !q_norm.contains(junk) {
+                    score -= 45;
+                }
+            }
+            if tr.duration_ms > 0 && tr.duration_ms < 45_000 {
+                score -= 20;
+            }
+            (score, idx, tr)
+        })
+        .collect();
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut seen_keys = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (_, _, tr) in scored {
+        if !seen_ids.insert(tr.id.clone()) {
+            continue;
+        }
+        let dedup_key = format!(
+            "{}|{}",
+            normalize_search_text(&tr.artist),
+            normalize_search_text(&tr.title)
+        );
+        if !seen_keys.insert(dedup_key) {
+            continue;
+        }
+        out.push(tr);
+        if out.len() >= 25 {
+            break;
+        }
+    }
+    out
+}
+
+fn fetch_artist_top_tracks(auth: &YMusicAuth, artist_id: &str) -> Result<Vec<TrackInfo>, String> {
+    let ep = format!("/artists/{}/tracks?page=0&page-size=25", url_encode(artist_id));
     let resp = api_get_json(&auth.token, &ep)?;
     let arr = resp
         .get("result")
         .and_then(|r| r.get("tracks"))
-        .and_then(|t| t.get("results"))
         .and_then(|v| v.as_arr())
-        .ok_or_else(|| format!("Nothing found for \"{q}\""))?;
-    let tracks: Vec<TrackInfo> = arr.iter().take(20).filter_map(|t| parse_track_json(t, false)).collect();
+        .ok_or("Artist tracks missing")?;
+    let tracks: Vec<TrackInfo> = arr.iter().filter_map(parse_playable_track_json).collect();
     if tracks.is_empty() {
-        return Err(format!("No tracks found for \"{q}\""));
+        return Err("No playable artist tracks".into());
     }
     Ok(tracks)
+}
+
+fn fetch_search_once(auth: &YMusicAuth, q: &str) -> Result<Vec<TrackInfo>, String> {
+    let ep = format!("/search?type=all&page=0&nocorrect=false&text={}", url_encode(q));
+    let resp = api_get_json(&auth.token, &ep)?;
+    let res = resp.get("result").ok_or_else(|| format!("Nothing found for \"{q}\""))?;
+
+    let mut candidates: Vec<TrackInfo> = Vec::new();
+    let q_norm = normalize_search_text(q);
+    let q_words = q_norm.split_whitespace().count();
+
+    if let Some(best) = res.get("best") {
+        let btype = best.get_str("type").unwrap_or("");
+        if let Some(bres) = best.get("result") {
+            match btype {
+                "artist" => {
+                    let artist_name = normalize_search_text(bres.get_str("name").unwrap_or(""));
+                    let looks_like_artist_only = q_words <= 3
+                        || (!artist_name.is_empty() && (q_norm == artist_name || artist_name.contains(&q_norm)));
+                    let aid = match bres.get("id") {
+                        Some(Json::Str(s)) if !s.is_empty() => Some(s.clone()),
+                        Some(Json::Num(n)) => Some(format!("{}", *n as i64)),
+                        _ => None,
+                    };
+                    if looks_like_artist_only {
+                        if let Some(id) = aid {
+                            if let Ok(artist_tracks) = fetch_artist_top_tracks(auth, &id) {
+                                return Ok(rank_search_tracks("", artist_tracks));
+                            }
+                        }
+                    }
+                }
+                "album" if q_norm.contains("альбом") => {
+                    let aid = match bres.get("id") {
+                        Some(Json::Str(s)) if !s.is_empty() => Some(s.clone()),
+                        Some(Json::Num(n)) => Some(format!("{}", *n as i64)),
+                        _ => None,
+                    };
+                    if let Some(id) = aid {
+                        if let Ok(alb_tracks) = fetch_album_tracks(auth, &id) {
+                            return Ok(alb_tracks);
+                        }
+                    }
+                }
+                "track" => {
+                    if let Some(tr) = parse_playable_track_json(bres) {
+                        candidates.push(tr);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if let Some(arr) = res
+        .get("tracks")
+        .and_then(|t| t.get("results"))
+        .and_then(|v| v.as_arr())
+    {
+        for t in arr.iter().take(25) {
+            if let Some(tr) = parse_playable_track_json(t) {
+                candidates.push(tr);
+            }
+        }
+    }
+
+    if candidates.is_empty() {
+        if let Some(first_artist) = res
+            .get("artists")
+            .and_then(|a| a.get("results"))
+            .and_then(|v| v.as_arr())
+            .and_then(|arr| arr.first())
+        {
+            let aid = match first_artist.get("id") {
+                Some(Json::Str(s)) if !s.is_empty() => Some(s.clone()),
+                Some(Json::Num(n)) => Some(format!("{}", *n as i64)),
+                _ => None,
+            };
+            if let Some(id) = aid {
+                if let Ok(artist_tracks) = fetch_artist_top_tracks(auth, &id) {
+                    return Ok(rank_search_tracks("", artist_tracks));
+                }
+            }
+        }
+        return Err(format!("No tracks found for \"{q}\""));
+    }
+
+    let ranked = rank_search_tracks(q, candidates);
+    if ranked.is_empty() {
+        return Err(format!("No tracks found for \"{q}\""));
+    }
+    Ok(ranked)
+}
+
+fn fetch_search(auth: &YMusicAuth, query: &str) -> Result<Vec<TrackInfo>, String> {
+    let q = clean_search_query(query);
+    if q.is_empty() {
+        return Err("Search query is empty".into());
+    }
+    if let Ok(tracks) = fetch_search_once(auth, &q) {
+        return Ok(tracks);
+    }
+    let alt = strip_ru_case_endings(&q);
+    if !alt.is_empty() && alt != q {
+        if let Ok(tracks) = fetch_search_once(auth, &alt) {
+            return Ok(tracks);
+        }
+    }
+    Err(format!("No tracks found for \"{q}\""))
 }
 
 fn fetch_single_track(auth: &YMusicAuth, track_id: &str) -> Result<Vec<TrackInfo>, String> {
@@ -2815,22 +3079,30 @@ impl PlayerState {
     fn handle_command(&mut self, line: &str) {
         let cmd = line.trim();
         if cmd == "play:wave" {
+            crate::ynison::mark_local_playback();
             self.load_mode("wave", None);
         } else if cmd == "play:likes" {
+            crate::ynison::mark_local_playback();
             self.load_mode("likes", None);
         } else if cmd == "play:chart" {
+            crate::ynison::mark_local_playback();
             self.load_mode("chart", None);
         } else if let Some(st) = cmd.strip_prefix("play:station:") {
+            crate::ynison::mark_local_playback();
             self.load_mode("station", Some(st));
         } else if let Some(pl) = cmd.strip_prefix("play:playlist:") {
+            crate::ynison::mark_local_playback();
             self.load_mode("playlist", Some(pl));
         } else if let Some(tid) = cmd.strip_prefix("play:track:") {
+            crate::ynison::mark_local_playback();
             self.load_mode("track", Some(tid));
         } else if let Some(aid) = cmd.strip_prefix("play:album:") {
+            crate::ynison::mark_local_playback();
             self.load_mode("album", Some(aid));
         } else if let Some(url) = cmd.strip_prefix("play:radio:") {
             self.load_mode("radio", Some(url));
         } else if let Some(q) = cmd.strip_prefix("play:search:") {
+            crate::ynison::mark_local_playback();
             self.load_mode("search", Some(q));
         } else if cmd == "pause" {
             self.pending_play_at = None;
@@ -2948,6 +3220,7 @@ impl PlayerState {
             if self.mode == "radio" {
                 return;
             }
+            crate::ynison::clear_local_playback();
             let (is_radio, radio_station, want_play, rel_idx, ids_csv) =
                 if let Some(rest) = cmd.strip_prefix("ynison_sync_radio|") {
                     let mut parts = rest.splitn(4, '|');
@@ -3556,5 +3829,40 @@ mod tests {
         ] {
             assert!(j.get(key).is_some(), "missing contracted key: {key}");
         }
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    fn mk(id: &str, artist: &str, title: &str) -> TrackInfo {
+        TrackInfo {
+            id: id.into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: String::new(),
+            album_id: String::new(),
+            cover_url: String::new(),
+            duration_ms: 210_000,
+            liked: false,
+        }
+    }
+
+    #[test]
+    fn search_query_cleanup_and_ranking_prefer_original() {
+        assert_eq!(clean_search_query("Атри, включи песню Группа крови пожалуйста"), "Группа крови");
+        assert_eq!(strip_ru_case_endings("Дмитрия Маликова"), "дмитрий маликов");
+        let ranked = rank_search_tracks(
+            "Кино Группа крови",
+            vec![
+                mk("1", "Karaoke Stars", "Группа крови (Караоке)"),
+                mk("2", "DJ Sped", "Группа крови (Sped Up)"),
+                mk("3", "Кино", "Группа крови"),
+                mk("4", "Кино", "Группа крови"),
+            ],
+        );
+        assert_eq!(ranked[0].id, "3");
+        assert_eq!(ranked.len(), 3); // deduped duplicate artist+title
     }
 }

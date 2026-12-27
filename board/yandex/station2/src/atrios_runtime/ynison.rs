@@ -16,6 +16,40 @@ const YNISON_APP_NAME: &str = "AtriStation";
 const YNISON_APP_VERSION: &str = "1.15.2";
 const YNISON_DEVICE_ID_FILE: &str = "/var/lib/atrios/ynison_device_id";
 pub const YNISON_ENABLED_FILE: &str = "/var/lib/atrios/ynison_enabled";
+pub const YNISON_LOCAL_PLAY_FILE: &str = "/var/run/atrios/ymusic_local_play";
+
+pub fn mark_local_playback() {
+    let _ = fs::create_dir_all("/var/run/atrios");
+    let _ = fs::write(YNISON_LOCAL_PLAY_FILE, format!("{}\n", now_ms()));
+}
+
+pub fn clear_local_playback() {
+    let _ = fs::remove_file(YNISON_LOCAL_PLAY_FILE);
+}
+
+fn read_local_playback_ms() -> i64 {
+    fs::read_to_string(YNISON_LOCAL_PLAY_FILE)
+        .ok()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+}
+
+pub fn should_ignore_ynison_for_local(local_ms: i64, last_remote_session_ms: i64) -> bool {
+    local_ms > 0 && local_ms > last_remote_session_ms
+}
+
+pub fn is_fresh_remote_handoff(
+    local_ms: i64,
+    q_ts: i64,
+    status_ts: i64,
+    queue_author: &str,
+    status_author: &str,
+    device_id: &str,
+) -> bool {
+    let remote_q = !queue_author.is_empty() && queue_author != device_id && q_ts > local_ms + 300;
+    let remote_s = !status_author.is_empty() && status_author != device_id && status_ts > local_ms + 300;
+    remote_q || remote_s
+}
 
 static PENDING_REMOTE_VOL: AtomicI32 = AtomicI32::new(-1);
 
@@ -761,6 +795,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
     println!("[ynison] Connected as AtriStation (device_id={device_id}, host={host})");
 
     let mut is_active = false;
+    let mut last_remote_session_ms: i64 = 0;
     let mut last_queue_sig = String::new();
     let mut last_server_queue: Option<Json> = None;
     let mut last_idx: i64 = -1;
@@ -815,13 +850,26 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
             last_ping = Instant::now();
         }
 
-        // Hybrid Initiator + Low-Latency Status & Skip Sync (only when enabled, not in Standby)
+        // Low-Latency Status & Skip Sync (ONLY when activated from official YM app;
+        // never hijack active device from user's phone/headphones on local/assistant playback)
         if enabled && last_status_push.elapsed() >= Duration::from_millis(100) {
+            let local_ms = read_local_playback_ms();
+            if should_ignore_ynison_for_local(local_ms, last_remote_session_ms) {
+                if is_active {
+                    println!("[ynison] Local/assistant playback started — releasing Ynison active sync (phone/headphones unaffected)");
+                    is_active = false;
+                    last_pushed_track.clear();
+                    last_queue_sig.clear();
+                    last_remote_progress = None;
+                }
+                last_status_push = Instant::now();
+                continue;
+            }
             let st = read_status();
             let cur_vol_pct = crate::bt_control::get_current_volume();
             let remote_vol_grace = last_remote_vol_at
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(1200));
-            if !remote_vol_grace && (cur_vol_pct - last_remote_vol_pct).abs() >= 1 {
+            if is_active && !remote_vol_grace && (cur_vol_pct - last_remote_vol_pct).abs() >= 1 {
                 last_remote_vol_pct = cur_vol_pct;
                 let _ = ws.send_text(&build_volume_info_msg(
                     device_id,
@@ -859,7 +907,7 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
                 last_status_push = Instant::now();
                 continue;
             }
-            if !paused && !st.track_id.is_empty() && st.mode != "ynison" {
+            if is_active && !paused && !st.track_id.is_empty() && st.mode != "ynison" {
                 let pos = position_at(&st, now_ms());
                 let is_radio_mode = st.mode == "wave" || st.mode == "station";
                 let server_needs_refill = is_active
@@ -1080,14 +1128,38 @@ fn run_ynison_session(token: &str, device_id: &str, stop_flag: &'static AtomicBo
             }
         }
 
+        let local_ms_in = read_local_playback_ms();
+        let local_only_in = should_ignore_ynison_for_local(local_ms_in, last_remote_session_ms);
         if is_active && !now_active {
-            println!("[ynison] Playback transferred away (active={active_id}), pausing speaker");
-            apply_remote_status_snapshot(None, None, None, None, true, None);
-            send_ymusic_cmd("pause");
+            if !local_only_in {
+                println!("[ynison] Playback transferred away (active={active_id}), pausing speaker");
+                apply_remote_status_snapshot(None, None, None, None, true, None);
+                send_ymusic_cmd("pause");
+            }
             is_active = false;
             last_paused = Some(true);
             last_remote_progress = None;
             continue;
+        }
+        if now_active && local_only_in {
+            let ps_in = msg.get("player_state");
+            let q_in = ps_in.and_then(|p| p.get("player_queue"));
+            let s_in = ps_in.and_then(|p| p.get("status"));
+            let q_ts_in = q_in.and_then(|q| q.get("version")).and_then(|v| v.get("timestamp_ms")).and_then(protocol_ms).unwrap_or(0);
+            let s_ts_in = s_in.and_then(|s| s.get("version")).and_then(|v| v.get("timestamp_ms")).and_then(protocol_ms).unwrap_or(0);
+            let q_auth_in = q_in.and_then(|q| q.get("version")).and_then(|v| v.get_str("device_id")).unwrap_or("");
+            let s_auth_in = s_in.and_then(|s| s.get("version")).and_then(|v| v.get_str("device_id")).unwrap_or("");
+            if is_fresh_remote_handoff(local_ms_in, q_ts_in, s_ts_in, q_auth_in, s_auth_in, device_id) {
+                println!("[ynison] Official YM app took control -> resuming Ynison Connect");
+                last_remote_session_ms = now_ms();
+                clear_local_playback();
+            } else {
+                // Ignore stale active echo while local/assistant music is playing independently.
+                continue;
+            }
+        } else if now_active && !is_active {
+            last_remote_session_ms = now_ms();
+            clear_local_playback();
         }
         // Wake-on-Select: if user taps AtriStation inside official Yandex Music while in Standby,
         // automatically re-enable Ynison and start playing!
@@ -1377,4 +1449,17 @@ fn remote_status_snapshot_updates_track_metadata_and_pause_state() {
     assert_eq!(st.state, "paused");
     assert_eq!(st.position_ms, 20000);
     assert_eq!(st.started_ts, 0);
+}
+
+#[test]
+fn local_playback_never_hijacks_ynison_until_fresh_remote_handoff() {
+    assert!(should_ignore_ynison_for_local(2000, 1000));
+    assert!(!should_ignore_ynison_for_local(1000, 2000));
+    assert!(!should_ignore_ynison_for_local(0, 0));
+    // Stale server frame from before local play is ignored
+    assert!(!is_fresh_remote_handoff(2000, 1900, 1950, "phone-1", "phone-1", "speaker-1"));
+    // Own echo is ignored
+    assert!(!is_fresh_remote_handoff(2000, 5000, 5000, "speaker-1", "speaker-1", "speaker-1"));
+    // Fresh tap/play from official YM phone app cleanly resumes Ynison
+    assert!(is_fresh_remote_handoff(2000, 2600, 2100, "phone-1", "phone-1", "speaker-1"));
 }

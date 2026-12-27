@@ -10,7 +10,7 @@ use std::os::unix::net::UnixDatagram;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 const ALARMS_FILE: &str = "/var/lib/atrios/alarms.json";
@@ -27,6 +27,34 @@ fn spawn_reaped(program: &str, args: &[&str]) {
             let _ = child.wait();
         });
     }
+}
+
+fn clear_thinking_ui() {
+    let _ = std::fs::write("/var/run/atrios/screen_mode", "clock\n");
+    for pattern in ["light ring", "light screen"] {
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", pattern])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    spawn_reaped("/usr/lib/atrios/light", &["ring", "off"]);
+    spawn_reaped("/usr/lib/atrios/light", &["screen", "clock"]);
+}
+
+fn is_stop_utterance(text: &str) -> bool {
+    let cleaned: String = text
+        .to_lowercase()
+        .replace('ё', "е")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+        .collect();
+    let norm = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    matches!(
+        norm.as_str(),
+        "стоп" | "стой" | "хватит" | "отмена" | "замолчи" | "прекрати" | "тихо"
+    )
 }
 
 fn set_volume_pct(pct: i32) {
@@ -243,6 +271,7 @@ struct PersonaPlugin {
     sender: BusSender,
     busy: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
+    last_stop_at: Option<Instant>,
     context: Arc<Mutex<ConversationContext>>,
 }
 
@@ -254,6 +283,8 @@ impl AtriPlugin for PersonaPlugin {
     fn handle(&mut self, message: &AtriMessage) -> Vec<AtriMessage> {
         if message.message_type == MSG_STOP {
             self.cancelled.store(true, Ordering::SeqCst);
+            self.last_stop_at = Some(Instant::now());
+            clear_thinking_ui();
             return Vec::new();
         }
         if message.message_type != MSG_PERSONA_QUERY {
@@ -267,6 +298,15 @@ impl AtriPlugin for PersonaPlugin {
             .trim()
             .to_string();
         if utterance.is_empty() || utterance.len() > 16 * 1024 {
+            return Vec::new();
+        }
+        if is_stop_utterance(&utterance)
+            || self
+                .last_stop_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(1200))
+        {
+            info!(%utterance, "atri-persona: skipped query due to stop");
+            clear_thinking_ui();
             return Vec::new();
         }
         if self
@@ -377,34 +417,11 @@ impl AtriPlugin for PersonaPlugin {
                 Ok(_) => {}
                 Err(_problem) if cancelled.load(Ordering::SeqCst) => {
                     info!("atri-persona: request cancelled by atri.stop");
+                    clear_thinking_ui();
                 }
                 Err(problem) => {
                     error!(%problem, "atri-persona: HTTPS request failed");
-                    let _ = std::fs::write("/var/run/atrios/screen_mode", "clock\n");
-                    let _ = Command::new("/usr/bin/pkill")
-                        .args(["-f", "light ring"])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
-                    let _ = Command::new("/usr/bin/pkill")
-                        .args(["-f", "light screen"])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
-                    let _ = Command::new("/usr/lib/atrios/light")
-                        .args(["ring", "off"])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn();
-                    let _ = Command::new("/usr/lib/atrios/light")
-                        .args(["screen", "clock"])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn();
+                    clear_thinking_ui();
                     let _ = tx.emit(AtriMessage::new(
                         MSG_PLUGIN_ERROR,
                         json!({"plugin_id": "atri-persona", "error": problem}),
@@ -440,6 +457,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         sender: tx,
         busy: Arc::new(AtomicBool::new(false)),
         cancelled: Arc::new(AtomicBool::new(false)),
+        last_stop_at: None,
         context: Arc::new(Mutex::new(ConversationContext::new())),
     };
     run_service_plugin(plugin, rx).await
@@ -461,5 +479,13 @@ mod tests {
                 ("ymusic_wave".to_string(), "".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn stop_utterance_skips_thinking_query() {
+        assert!(is_stop_utterance("Стоп!"));
+        assert!(is_stop_utterance("стоп"));
+        assert!(is_stop_utterance("Хватит."));
+        assert!(!is_stop_utterance("поставь песню стоп"));
     }
 }

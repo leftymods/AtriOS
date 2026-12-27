@@ -755,11 +755,23 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     }
     if matches!(
         t.as_str(),
-        "пауза" | "паузу" | "на паузу" | "поставь паузу" | "сделай паузу" | "приостанови"
+        "пауза"
+            | "паузу"
+            | "на паузу"
+            | "поставь паузу"
+            | "сделай паузу"
+            | "приостанови"
+            | "выключай"
+            | "выключаю"
+            | "выключи"
+            | "музыку выключи"
+            | "хватит музыки"
+            | "стоп музыка"
     ) || t.contains("поставь на паузу")
         || t.contains("музыку на паузу")
         || t.contains("останови музыку")
         || t.contains("выключи музыку")
+        || t.contains("выключай музыку")
         || t.starts_with("пауза ")
     {
         return RoutedIntent::Music("pause");
@@ -846,11 +858,27 @@ pub fn route_russian_utterance(text: &str, quick_only: bool) -> RoutedIntent {
     ) {
         return RoutedIntent::Music("likes");
     }
-    for prefix in ["включи песню ", "поставь песню ", "включи трек ", "поставь трек ", "найди песню ", "сыграй песню ", "сыграй "] {
+    for prefix in ["включи песню ", "поставь песню ", "включи трек ", "поставь трек ", "найди песню ", "найди трек ", "сыграй песню ", "сыграй "] {
         if let Some(rest) = t.strip_prefix(prefix) {
             let q = rest.trim();
             if !q.is_empty() && q.len() <= 140 {
                 return RoutedIntent::MusicSearch(q.to_string());
+            }
+        }
+    }
+    for prefix in ["включи ", "поставь "] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            let q = rest.trim();
+            if !q.is_empty() && q.len() <= 140 {
+                const NON_MUSIC: &[&str] = &[
+                    "волн", "радио", "фм", "fm", "лайк", "любим", "мне нравится", "музык",
+                    "блютуз", "bluetooth", "повтор", "таймер", "будильник", "паузу", "на паузу",
+                    "свет", "ламп", "розетк", "режим", "телевизор", "чайник", "кондиционер",
+                    "экран", "подсветк", "звук", "громк", "тиш", "шепот", "эмоц",
+                ];
+                if !NON_MUSIC.iter().any(|k| q.contains(k)) {
+                    return RoutedIntent::MusicSearch(q.to_string());
+                }
             }
         }
     }

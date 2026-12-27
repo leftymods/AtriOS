@@ -1,3 +1,6 @@
+mod gemini_live;
+use gemini_live::LiveSession;
+
 mod speaker_id;
 use atri_plugin_sdk::assistant_policies::{voice_stop_target, VoiceStopTarget};
 use speaker_id::VoiceprintStore;
@@ -893,6 +896,31 @@ fn duck_music_volume() -> Option<i32> {
     }
 }
 
+fn parse_realtime_mode_json(raw: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return false;
+    };
+    let plugins = v.get("plugins");
+    let persona = plugins.and_then(|p| p.get("atri-persona").or_else(|| p.get("ovos-persona")));
+    let listener = plugins.and_then(|p| p.get("atri-listener"));
+    if listener.and_then(|l| l.get("realtime_mode")).and_then(|x| x.as_bool()).unwrap_or(false) {
+        return true;
+    }
+    if persona.and_then(|l| l.get("realtime_mode")).and_then(|x| x.as_bool()).unwrap_or(false) {
+        return true;
+    }
+    persona
+        .and_then(|l| l.get("provider"))
+        .and_then(|x| x.as_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("gemini_live"))
+}
+
+fn is_realtime_mode_enabled() -> bool {
+    std::fs::read_to_string("/var/lib/atrios/atri/plugin-settings.json")
+        .map(|s| parse_realtime_mode_json(&s))
+        .unwrap_or(false)
+}
+
 fn trigger_light(args: &[&str]) {
     let _ = std::fs::create_dir_all("/var/run/atrios");
     if args.first() == Some(&"ring") {
@@ -1179,6 +1207,7 @@ fn spawn_audio_loop(
             let mut last_vosk_wake_at: Option<Instant> = None;
             let mut wake_pending_since: Option<Instant> = None;
             let mut wake_pending_word = String::new();
+            let mut live_session: Option<LiveSession> = None;
             let mut last_cmd_hit_at: Option<Instant> = None;
             let mut capture_ready_sent = false;
             let capture_started_at = Instant::now();
@@ -1227,7 +1256,7 @@ fn spawn_audio_loop(
                     }
                 }
 
-                if !tts_now && active_until.is_none() && thinking_until.is_none() {
+                if !tts_now && active_until.is_none() && thinking_until.is_none() && live_session.is_none() {
                     if let Some(orig) = ducked_volume.take() {
                         set_music_dsp_duck(false);
                         set_speaker_volume_async(orig);
@@ -1238,9 +1267,13 @@ fn spawn_audio_loop(
                     let _ = std::fs::remove_file("/var/run/atrios/assistant_button");
                     let is_assistant_active = tts_now
                         || active_until.is_some()
-                        || thinking_until.is_some();
+                        || thinking_until.is_some()
+                        || live_session.is_some();
                     if is_assistant_active {
                         info!("atri-listener: hardware button -> cancel/stop assistant");
+                        if let Some(ls) = live_session.take() {
+                            ls.stop();
+                        }
                         if let Some(orig) = ducked_volume.take() {
                             set_music_dsp_duck(false);
                         set_speaker_volume_async(orig);
@@ -1289,7 +1322,16 @@ fn spawn_audio_loop(
                         if let Some(vosk_engine) = vosk.as_mut() {
                             vosk_engine.reset_full_stream();
                         }
-                        active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
+                        if is_realtime_mode_enabled() {
+                            if let Some(ls) = live_session.take() {
+                                ls.stop();
+                            }
+                            live_session = LiveSession::start("", false, Arc::clone(&tts_speaking), sender.clone(), trigger_light);
+                            active_until = None;
+                            info!("atri-listener: started Gemini Live session (button)");
+                        } else {
+                            active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
+                        }
                         let _ = sender.emit(AtriMessage::new(
                             MSG_WAKEWORD,
                             json!({"wake_word": custom_wake, "whisper": false, "source": "button"}),
@@ -1303,6 +1345,9 @@ fn spawn_audio_loop(
                     }
                 }
                 if stop_requested.swap(false, Ordering::SeqCst) {
+                    if let Some(ls) = live_session.take() {
+                        ls.stop();
+                    }
                     active_until = None;
                     thinking_until = None;
                     followup_guard_until = None;
@@ -1549,7 +1594,7 @@ fn spawn_audio_loop(
                     }
                 }
 
-                if use_vosk_takt_wake && active_until.is_none() {
+                if use_vosk_takt_wake && active_until.is_none() && live_session.is_none() {
                     let in_tts_tail = is_tts
                         || last_tts_ended_at.is_some_and(|t| t.elapsed() < Duration::from_millis(550));
                     let in_cooldown = last_vosk_wake_at
@@ -1613,7 +1658,7 @@ fn spawn_audio_loop(
                                     wake_prev_norm.clear();
                                     wake_prev_at = None;
                                     let wake_rms = recent_rms_win.iter().copied().fold(rms, f32::max);
-                                    let is_wh = !use_bnr && wake_rms < 480.0;
+                                    let is_wh = !use_bnr && wake_rms < 260.0;
                                     info!(%hit_wake, %raw_live, %norm, %trailing, wake_rms, is_wh, "Vosk open-vocab wake hit (takt-speaker)");
                                     if ducked_volume.is_none() && (use_bnr || is_music_playing_now()) {
                                         ducked_volume = duck_music_volume();
@@ -1627,25 +1672,60 @@ fn spawn_audio_loop(
                                     utt.clear();
                                     pre_roll.clear();
                                     vosk_engine.reset_full_stream();
-                                    active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
-                                    let _ = sender.emit(AtriMessage::new(
-                                        MSG_WAKEWORD,
-                                        json!({"wake_word": hit_wake, "whisper": is_wh}),
-                                    ));
-                                    let _ = sender.emit(AtriMessage::new(
-                                        MSG_RECORD_BEGIN,
-                                        json!({"mode": "active", "spotter": "vosk_open_vocab"}),
-                                    ));
-                                    trigger_light(&["ring", "fill", "0", "210", "130"]);
-                                    trigger_light(&["screen", "eyes", "listening"]);
-                                    if !trailing.is_empty() {
-                                        let _ = sender.emit(AtriMessage::new(MSG_UTTERANCE, json!({
-                                            "utterances": [trailing],
-                                            "lang": "ru-ru",
-                                            "quick_command": false,
-                                            "whisper": is_wh,
-                                            "spotter": "vosk_open_vocab"
-                                        })));
+                                    let direct_local = !trailing.is_empty() && gemini_live::is_direct_local_command(&trailing);
+                                    if direct_local && gemini_live::is_instant_music_pause(&trailing) {
+                                        info!(%hit_wake, %trailing, "atri-listener: instant music/radio pause (direct)");
+                                        gemini_live::pause_all_music_now();
+                                        if let Some(orig) = ducked_volume.take() {
+                                            set_music_dsp_duck(false);
+                                            set_speaker_volume_async(orig);
+                                        }
+                                        active_until = None;
+                                        thinking_until = None;
+                                        trigger_light(&["ring", "off"]);
+                                        trigger_light(&["screen", "clock"]);
+                                    } else if direct_local && gemini_live::is_emotion_showcase_text(&trailing) {
+                                        info!(%hit_wake, %trailing, "atri-listener: emotion showcase (direct)");
+                                        gemini_live::spawn_emotion_showcase(
+                                            Arc::clone(&stop_requested),
+                                            Arc::new(AtomicBool::new(false)),
+                                            trigger_light,
+                                            false,
+                                        );
+                                        active_until = None;
+                                    } else {
+                                        let start_live = is_realtime_mode_enabled() && !direct_local;
+                                        let _ = sender.emit(AtriMessage::new(
+                                            MSG_WAKEWORD,
+                                            json!({"wake_word": hit_wake, "whisper": is_wh}),
+                                        ));
+                                        let _ = sender.emit(AtriMessage::new(
+                                            MSG_RECORD_BEGIN,
+                                            json!({"mode": "active", "spotter": if start_live { "gemini_live" } else { "vosk_open_vocab" }}),
+                                        ));
+                                        trigger_light(&["ring", "fill", "0", "210", "130"]);
+                                        trigger_light(&["screen", "eyes", "listening"]);
+                                        if start_live {
+                                            if let Some(ls) = live_session.take() {
+                                                ls.stop();
+                                            }
+                                            live_session = LiveSession::start(&trailing, is_wh, Arc::clone(&tts_speaking), sender.clone(), trigger_light);
+                                            active_until = None;
+                                            info!(%hit_wake, %trailing, "atri-listener: started Gemini Live session");
+                                        } else if direct_local {
+                                            active_until = None;
+                                        } else {
+                                            active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
+                                        }
+                                        if !start_live && !trailing.is_empty() {
+                                            let _ = sender.emit(AtriMessage::new(MSG_UTTERANCE, json!({
+                                                "utterances": [trailing],
+                                                "lang": "ru-ru",
+                                                "quick_command": false,
+                                                "whisper": is_wh,
+                                                "spotter": "vosk_open_vocab"
+                                            })));
+                                        }
                                     }
                                 } else if endpointed {
                                     wake_pending_since = None;
@@ -1741,8 +1821,12 @@ fn spawn_audio_loop(
                     last_cmd_hit_at = Some(Instant::now());
                     if command == "стоп" {
                         info!(%phrase, "OEM command spotter: immediate stop");
+                        let was_live = live_session.is_some();
+                        if let Some(ls) = live_session.take() {
+                            ls.stop();
+                        }
                         let was_thinking = thinking_until.is_some();
-                        let was_active = active_until.is_some();
+                        let was_active = active_until.is_some() || was_live;
                         active_until = None;
                         thinking_until = None;
                         followup_guard_until = None;
@@ -1765,7 +1849,7 @@ fn spawn_audio_loop(
                         let music_now = is_music_playing_now();
                         let stop_target = voice_stop_target(
                             true,
-                            was_thinking,
+                            was_thinking || was_live,
                             is_tts,
                             was_active,
                             false,
@@ -1775,7 +1859,7 @@ fn spawn_audio_loop(
                             music_now,
                         );
                         let _ = sender.emit(AtriMessage::stop());
-                        if music_now && matches!(stop_target, VoiceStopTarget::Music | VoiceStopTarget::Assistant) {
+                        if music_now && matches!(stop_target, VoiceStopTarget::Music) {
                             let _ = Command::new("/usr/lib/atrios/ymusic")
                                 .arg("pause")
                                 .stdin(Stdio::null())
@@ -1805,6 +1889,25 @@ fn spawn_audio_loop(
                     ));
                 }
                 if immediate_stop {
+                    continue;
+                }
+                if let Some(ls) = live_session.as_mut() {
+                    if ls.done.load(Ordering::SeqCst) {
+                        if let Some(old_ls) = live_session.take() {
+                            old_ls.stop();
+                        }
+                        if let Some(orig) = ducked_volume.take() {
+                            set_music_dsp_duck(false);
+                            set_speaker_volume_async(orig);
+                        }
+                        tts_speaking.store(false, Ordering::SeqCst);
+                        trigger_light(&["ring", "off"]);
+                        trigger_light(&["screen", "clock"]);
+                        info!("atri-listener: Gemini Live session ended");
+                    } else {
+                        let feed_pcm = if ls.speaking.load(Ordering::SeqCst) { &mono } else { &vqe_clean };
+                        ls.feed(feed_pcm);
+                    }
                     continue;
                 }
                 if let Some(g) = followup_guard_until {
@@ -2098,6 +2201,18 @@ fn spawn_audio_loop(
                 if active_until.is_some() {
                     let (wake_prefix, wake_rest) = match_configured_wake(&clean, &custom_wake);
                     let active_text = if wake_prefix { wake_rest } else { clean.clone() };
+                    if gemini_live::is_emotion_showcase_text(&active_text) {
+                        info!(%active_text, "atri-listener: emotion showcase (non-live)");
+                        gemini_live::spawn_emotion_showcase(
+                            Arc::clone(&stop_requested),
+                            Arc::new(AtomicBool::new(false)),
+                            trigger_light,
+                            false,
+                        );
+                        active_until = None;
+                        utt.clear();
+                        continue;
+                    }
                     if active_text.is_empty() {
                         if let Some(deadline) = active_until {
                             if Instant::now() + Duration::from_millis(1200) < deadline {
@@ -2362,6 +2477,9 @@ mod tests {
         assert_eq!(match_takt_wake("астра", "астра"), Some("".into()));
         assert_eq!(match_takt_wake("астра который час", "астра"), Some("который час".into()));
         assert_eq!(match_takt_wake("стела включи музыку", "стелла"), Some("включи музыку".into()));
+        assert!(parse_realtime_mode_json(r#"{"plugins":{"atri-persona":{"provider":"gemini_live"}}}"#));
+        assert!(parse_realtime_mode_json(r#"{"plugins":{"atri-persona":{"realtime_mode":true}}}"#));
+        assert!(!parse_realtime_mode_json(r#"{"plugins":{"atri-persona":{"provider":"gemini"}}}"#));
         for neg_w in ["смотри", "натри", "три часа", "два три", "атриум"] {
             assert_eq!(match_takt_wake(neg_w, "атри"), None, "false takt wake on {neg_w}");
         }
