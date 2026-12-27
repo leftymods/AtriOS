@@ -733,6 +733,20 @@ fn normalize_wake_phrase(text: &str) -> String {
         ("а при", "атри"),
         ("о при", "атри"),
         ("а тры", "атри"),
+        ("астру", "астра"),
+        ("астре", "астра"),
+        ("астрой", "астра"),
+        ("astra", "астра"),
+        ("стэлла", "стелла"),
+        ("стэла", "стелла"),
+        ("стела", "стелла"),
+        ("стелу", "стелла"),
+        ("стеле", "стелла"),
+        ("стеллу", "стелла"),
+        ("стелле", "стелла"),
+        ("стелой", "стелла"),
+        ("стеллой", "стелла"),
+        ("stella", "стелла"),
     ] {
         if s.contains(src) {
             s = s.replace(src, dst);
@@ -1071,7 +1085,7 @@ fn spawn_audio_loop(
                 .unwrap_or(false);
 
             let norm_cfg_wake = normalize_wake_phrase(&custom_wake);
-            let use_vosk_takt_wake = norm_cfg_wake == "атри" || norm_cfg_wake == "окей атри";
+            let use_vosk_takt_wake = matches!(norm_cfg_wake.as_str(), "атри" | "окей атри" | "астра" | "стелла");
             let wake_model_dir = if use_vosk_takt_wake {
                 info!(wake = %norm_cfg_wake, "wake engine: open-vocab Vosk (takt-speaker mode)");
                 None
@@ -1551,21 +1565,33 @@ fn spawn_audio_loop(
                             let (endpointed, raw_live) = vosk_engine.feed_full_stream(&vqe_clean);
                             let norm = normalize_wake_phrase(&raw_live);
                             if !norm.is_empty() {
-                                let mut matched = match_takt_wake(&norm, &norm_cfg_wake);
+                                let candidates: &[&str] = &[norm_cfg_wake.as_str(), "астра", "стелла"];
+                                let mut matched: Option<(&str, String)> = None;
+                                for &cand in candidates {
+                                    if let Some(rest) = match_takt_wake(&norm, cand) {
+                                        matched = Some((cand, rest));
+                                        break;
+                                    }
+                                }
                                 if matched.is_none()
                                     && !wake_prev_norm.is_empty()
                                     && wake_prev_at.is_some_and(|t| t.elapsed() <= Duration::from_millis(2200))
                                 {
                                     let stitched = normalize_wake_phrase(&format!("{wake_prev_norm} {norm}"));
-                                    matched = match_takt_wake(&stitched, &norm_cfg_wake);
+                                    for &cand in candidates {
+                                        if let Some(rest) = match_takt_wake(&stitched, cand) {
+                                            matched = Some((cand, rest));
+                                            break;
+                                        }
+                                    }
                                 }
-                                if let Some(trailing) = matched {
+                                if let Some((hit_wake, trailing)) = matched {
                                     last_vosk_wake_at = Some(Instant::now());
                                     wake_prev_norm.clear();
                                     wake_prev_at = None;
                                     let wake_rms = recent_rms_win.iter().copied().fold(rms, f32::max);
                                     let is_wh = !use_bnr && wake_rms < 480.0;
-                                    info!(%raw_live, %norm, %trailing, wake_rms, is_wh, "Vosk open-vocab wake hit (takt-speaker)");
+                                    info!(%hit_wake, %raw_live, %norm, %trailing, wake_rms, is_wh, "Vosk open-vocab wake hit (takt-speaker)");
                                     if ducked_volume.is_none() && (use_bnr || is_music_playing_now()) {
                                         ducked_volume = duck_music_volume();
                                     }
@@ -1581,7 +1607,7 @@ fn spawn_audio_loop(
                                     active_until = Some(Instant::now() + Duration::from_secs(ACTIVE_WINDOW_SECS));
                                     let _ = sender.emit(AtriMessage::new(
                                         MSG_WAKEWORD,
-                                        json!({"wake_word": norm_cfg_wake, "whisper": is_wh}),
+                                        json!({"wake_word": hit_wake, "whisper": is_wh}),
                                     ));
                                     let _ = sender.emit(AtriMessage::new(
                                         MSG_RECORD_BEGIN,
@@ -2306,6 +2332,9 @@ mod tests {
         assert_eq!(match_takt_wake("а три", "атри"), Some("".into()));
         assert_eq!(match_takt_wake("атри включи музыку", "атри"), Some("включи музыку".into()));
         assert_eq!(match_takt_wake("о кей а три громче", "окей атри"), Some("громче".into()));
+        assert_eq!(match_takt_wake("астра", "астра"), Some("".into()));
+        assert_eq!(match_takt_wake("астра который час", "астра"), Some("который час".into()));
+        assert_eq!(match_takt_wake("стела включи музыку", "стелла"), Some("включи музыку".into()));
         for neg_w in ["смотри", "натри", "три часа", "два три", "атриум"] {
             assert_eq!(match_takt_wake(neg_w, "атри"), None, "false takt wake on {neg_w}");
         }
