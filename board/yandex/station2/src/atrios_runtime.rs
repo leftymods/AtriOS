@@ -7,6 +7,8 @@ mod json;
 mod status;
 #[path = "atrios_runtime/https.rs"]
 mod https;
+#[path = "atrios_runtime/ws.rs"]
+mod ws;
 #[path = "atrios_runtime/light.rs"]
 mod light;
 #[cfg(not(atrios_no_display))]
@@ -18,10 +20,20 @@ mod rotaryd;
 mod weather;
 #[path = "atrios_runtime/relay_config.rs"]
 mod relay_config;
+#[path = "atrios_runtime/alarms.rs"]
+mod alarms;
+#[path = "atrios_runtime/bt_beacon.rs"]
+mod bt_beacon;
+#[path = "atrios_runtime/bt_relay.rs"]
+mod bt_relay;
 #[path = "atrios_runtime/bt_control.rs"]
 mod bt_control;
 #[path = "atrios_runtime/ota.rs"]
 mod ota;
+#[path = "atrios_runtime/audio_pipeline.rs"]
+mod audio_pipeline;
+#[path = "atrios_runtime/music_radio.rs"]
+mod music_radio;
 #[path = "atrios_runtime/ymusic.rs"]
 mod ymusic;
 #[path = "atrios_runtime/ynison.rs"]
@@ -33,6 +45,10 @@ mod supervise;
 #[allow(dead_code)]
 #[path = "atrios_runtime/e2ee.rs"]
 mod e2ee;
+#[path = "atrios_runtime/dbus.rs"]
+mod dbus;
+#[path = "atrios_runtime/bt_tools.rs"]
+mod bt_tools;
 #[path = "atrios_runtime/tools.rs"]
 mod tools;
 

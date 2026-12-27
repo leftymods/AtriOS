@@ -26,24 +26,23 @@ const MAX_LINE_BYTES: usize = 8192;
 const IDLE_TIMEOUT_SECS: u64 = 300;
 const VOLUME_FILE: &str = "/var/lib/atrios/volume";
 const PRE_MUTE_VOLUME_FILE: &str = "/var/lib/atrios/volume-before-mute";
-const BT_PAIRED_FILE: &str = "/var/lib/atrios/bt_paired";
-const SETUP_DONE_FILE: &str = "/var/lib/atrios/setup_done";
+pub(crate) const BT_PAIRED_FILE: &str = "/var/lib/atrios/bt_paired";
+pub(crate) const SETUP_DONE_FILE: &str = "/var/lib/atrios/setup_done";
 const BT_PAIR_UNTIL_FILE: &str = "/var/run/atrios-bt-pair-until";
 const BUTTONS_STATE_FILE: &str = "/var/run/atrios/buttons.json";
 const TIMERS_FILE: &str = "/var/run/atrios/timers.json";
-const ALARMS_FILE: &str = "/var/lib/atrios/alarms.json";
-const ALERT_SOUNDS_FILE: &str = "/var/lib/atrios/alert_sounds.json";
-const SOUNDS_DIR: &str = "/usr/share/atrios/sounds";
-const ALERT_SOUND_CATALOG: &[(&str, &str)] = &[
-    ("sunrise_chimes", "Sunrise Chimes"),
-    ("atri_aurora", "Atri Aurora"),
-    ("gentle_marimba", "Gentle Marimba"),
-    ("crystal_pulse", "Crystal Pulse"),
-    ("morning_bells", "Morning Bells"),
-];
+use crate::alarms::{
+    alert_sounds_payload, preview_alert_sound_cmd, set_alert_sound_cmd,
+    spawn_alarm_watcher, ALARMS_FILE,
+};
+use crate::bt_beacon::{
+    build_stealth_ble_adv_payload, mark_initial_setup_done,
+    parse_hci0_bdaddr, spawn_stealth_ble_beacon,
+};
+use crate::bt_relay::{device_relay_id, spawn_wifi_relay_worker};
 const BT_ACTIVE_FILE: &str = "/var/run/atrios/bt_active";
 const DEVICE_FILE: &str = "/etc/atrios-device";
-const ROOM_FILE: &str = "/var/lib/atrios/room";
+pub(crate) const ROOM_FILE: &str = "/var/lib/atrios/room";
 
 static CLIENT_COUNT: Mutex<usize> = Mutex::new(0);
 static BT_VISIBILITY_LOCK: Mutex<()> = Mutex::new(());
@@ -112,7 +111,7 @@ fn get_lux() -> Option<i64> {
     Some((raw / 0.2) as i64)
 }
 
-fn is_mac(s: &str) -> bool {
+pub(crate) fn is_mac(s: &str) -> bool {
     let parts: Vec<&str> = s.split(':').collect();
     parts.len() == 6 && parts.iter().all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit()))
 }
@@ -159,7 +158,7 @@ fn get_bt_privacy() -> BtPrivacy {
     }
 }
 
-fn write_bt_privacy(fields: &mut std::collections::BTreeMap<String, Json>) {
+pub(crate) fn write_bt_privacy(fields: &mut std::collections::BTreeMap<String, Json>) {
     let state = get_bt_privacy();
     fields.extend([
         ("available".into(), Json::Bool(state.available)),
@@ -481,7 +480,7 @@ fn spawn_ota_bg(subcmd: &str, extra_args: &[&str]) -> Result<(), String> {
         .map_err(|e| format!("Failed to start OTA {subcmd}: {e}"))
 }
 
-fn get_buttons_state() -> (bool, bool) {
+pub(crate) fn get_buttons_state() -> (bool, bool) {
     if let Ok(txt) = fs::read_to_string(BUTTONS_STATE_FILE) {
         if let Ok(j) = Json::parse(&txt) {
             let ap = j.get("action_pressed").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -513,7 +512,7 @@ fn set_screen_mode(mode: &str) {
     let _ = fs::write(SCREEN_MODE_FILE, mode);
 }
 
-fn read_eq_info() -> Json {
+pub(crate) fn read_eq_info() -> Json {
     if let Ok(txt) = fs::read_to_string("/var/lib/atrios/eq.json") {
         if let Ok(j) = Json::parse(&txt) {
             return j;
@@ -548,7 +547,7 @@ fn read_vqe_info() -> Json {
     ])
 }
 
-fn build_status_payload() -> Json {
+pub(crate) fn build_status_payload() -> Json {
     let vol = get_current_volume();
     let (dev_name, codename, rev, os_name, fw_ver) = read_device_meta();
     unsafe { tzset() };
@@ -698,98 +697,6 @@ fn atri_plugin_manager_ready() -> bool {
         && metadata.uid() == 0
         && metadata.mode() & 0o022 == 0
         && metadata.mode() & 0o111 != 0
-}
-
-fn read_alert_sounds() -> (String, String) {
-    let parsed = fs::read_to_string(ALERT_SOUNDS_FILE)
-        .ok()
-        .and_then(|s| Json::parse(&s).ok());
-    let alarm = parsed
-        .as_ref()
-        .and_then(|j| j.get_str("alarm"))
-        .filter(|id| ALERT_SOUND_CATALOG.iter().any(|(k, _)| k == id))
-        .unwrap_or("sunrise_chimes")
-        .to_string();
-    let timer = parsed
-        .as_ref()
-        .and_then(|j| j.get_str("timer"))
-        .filter(|id| ALERT_SOUND_CATALOG.iter().any(|(k, _)| k == id))
-        .unwrap_or("crystal_pulse")
-        .to_string();
-    (alarm, timer)
-}
-
-fn alert_sounds_payload() -> Json {
-    let (alarm, timer) = read_alert_sounds();
-    let list: Vec<Json> = ALERT_SOUND_CATALOG
-        .iter()
-        .map(|(id, name)| {
-            obj(vec![
-                ("id", Json::Str((*id).into())),
-                ("name", Json::Str((*name).into())),
-            ])
-        })
-        .collect();
-    obj(vec![
-        ("type", Json::Str("alert_sounds".into())),
-        ("success", Json::Bool(true)),
-        ("alarm_sound", Json::Str(alarm)),
-        ("timer_sound", Json::Str(timer)),
-        ("sounds", Json::Arr(list)),
-    ])
-}
-
-fn set_alert_sound_cmd(map: &BTreeMap<String, Json>) -> Result<Json, String> {
-    let target = map.get("target").and_then(Json::as_str).unwrap_or("");
-    let sound = map.get("sound").and_then(Json::as_str).unwrap_or("");
-    if !matches!(target, "alarm" | "timer") {
-        return Err("target must be alarm or timer".into());
-    }
-    if !ALERT_SOUND_CATALOG.iter().any(|(k, _)| *k == sound) {
-        return Err("Unknown alert sound id".into());
-    }
-    let (mut alarm, mut timer) = read_alert_sounds();
-    if target == "alarm" {
-        alarm = sound.to_string();
-    } else {
-        timer = sound.to_string();
-    }
-    let _ = fs::create_dir_all("/var/lib/atrios");
-    let data = obj(vec![
-        ("alarm", Json::Str(alarm)),
-        ("timer", Json::Str(timer)),
-    ])
-    .to_string_compact();
-    let _ = fs::write(ALERT_SOUNDS_FILE, format!("{data}\n"));
-    Ok(alert_sounds_payload())
-}
-
-fn preview_alert_sound_cmd(map: &BTreeMap<String, Json>) -> Result<Json, String> {
-    let sound = map.get("sound").and_then(Json::as_str).unwrap_or("sunrise_chimes");
-    if !ALERT_SOUND_CATALOG.iter().any(|(k, _)| *k == sound) {
-        return Err("Unknown alert sound id".into());
-    }
-    let path = format!("{SOUNDS_DIR}/{sound}.wav");
-    if !Path::new(&path).is_file() {
-        return Err("Sound file is not installed on the speaker".into());
-    }
-    let _ = Command::new("/usr/bin/pkill")
-        .args(["-f", "aplay -q -D default /usr/share/atrios/sounds/"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let _ = Command::new("/usr/bin/aplay")
-        .args(["-q", "-D", "default", &path])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    Ok(obj(vec![
-        ("type", Json::Str("alert_sound_preview".into())),
-        ("success", Json::Bool(true)),
-        ("sound", Json::Str(sound.into())),
-    ]))
 }
 
 fn get_atri_plugins() -> Result<Json, String> {
@@ -1990,487 +1897,6 @@ fn handle_client(fd: c_int, mac: String) {
     println!("[bt-control] Client disconnected: {mac}");
 }
 
-
-fn device_relay_id() -> String {
-    crate::hardware::device_identity().device_id
-}
-
-fn spawn_wifi_relay_realtime_push() {
-    thread::spawn(|| {
-        let mut last_vol = get_current_volume();
-        let mut last_btns = get_buttons_state();
-        let mut last_push = std::time::Instant::now() - Duration::from_secs(10);
-        loop {
-            thread::sleep(Duration::from_millis(80));
-            let cur_vol = get_current_volume();
-            let cur_btns = get_buttons_state();
-            if cur_vol == last_vol && cur_btns == last_btns {
-                continue;
-            }
-            // Coalesce rapid rotary turns (wait 100ms, enforce >=150ms spacing)
-            thread::sleep(Duration::from_millis(100));
-            let final_vol = get_current_volume();
-            let final_btns = get_buttons_state();
-            let vol_changed = final_vol != last_vol;
-            let btns_changed = final_btns != last_btns;
-            last_vol = final_vol;
-            last_btns = final_btns;
-            if !vol_changed && !btns_changed {
-                continue;
-            }
-            if last_push.elapsed() < Duration::from_millis(140) {
-                thread::sleep(Duration::from_millis(140) - last_push.elapsed());
-            }
-            let cfg = crate::relay_config::load_config();
-            let base = cfg.server.trim().trim_end_matches('/').to_string();
-            let token = cfg.token.trim().to_string();
-            let ca_owned = if cfg.ca_file.is_empty() { None } else { Some(cfg.ca_file.clone()) };
-            if !base.starts_with("https://") || token.is_empty() {
-                continue;
-            }
-            let ident = crate::hardware::device_identity();
-            let auth = format!("Bearer {token}");
-            let hdrs = [
-                ("Authorization", auth.as_str()),
-                ("X-Atri-Device-Id", ident.device_id.as_str()),
-                ("X-Atri-Device-Key", ident.device_key.as_str()),
-                ("X-Atri-Hw-Hash", ident.hw_hash.as_str()),
-            ];
-            if btns_changed {
-                // Full status push via ?nowait=1 so mic_muted and buttons update immediately
-                let poll_url = format!("{base}/relay/v1/device/{}/poll?nowait=1", ident.device_id);
-                let payload = obj(vec![
-                    ("device_id", Json::Str(ident.device_id.clone())),
-                    ("device_key", Json::Str(ident.device_key.clone())),
-                    ("hw_hash", Json::Str(ident.hw_hash.clone())),
-                    ("status", build_status_payload()),
-                ]);
-                let _ = crate::https::request_json(&poll_url, Some(&payload), &hdrs, ca_owned.as_deref(), 5, 64 * 1024, None);
-            } else if vol_changed {
-                // Ultra-lightweight 60-byte volume_change push via /reply (updates relay status in ~15ms!)
-                let reply_url = format!("{base}/relay/v1/device/{}/reply", ident.device_id);
-                let payload = obj(vec![
-                    ("device_id", Json::Str(ident.device_id.clone())),
-                    ("device_key", Json::Str(ident.device_key.clone())),
-                    ("hw_hash", Json::Str(ident.hw_hash.clone())),
-                    ("cmd_id", Json::Str(String::new())),
-                    ("reply", obj(vec![
-                        ("type", Json::Str("volume_change".into())),
-                        ("volume", Json::Num(final_vol as f64)),
-                        ("mute", Json::Bool(final_vol == 0)),
-                    ])),
-                ]);
-                let _ = crate::https::request_json(&reply_url, Some(&payload), &hdrs, ca_owned.as_deref(), 5, 64 * 1024, None);
-            }
-            last_push = std::time::Instant::now();
-        }
-    });
-}
-
-fn spawn_wifi_relay_worker() {
-    spawn_wifi_relay_realtime_push();
-    thread::spawn(|| {
-        let did = device_relay_id();
-        println!("[wifi-relay] fast worker started (device_id={did})");
-        let mut last_full_status = std::time::Instant::now() - Duration::from_secs(60);
-        let mut cached_status = build_status_payload();
-        loop {
-            let cfg = crate::relay_config::load_config();
-            let base = cfg.server.trim().trim_end_matches('/').to_string();
-            let token = cfg.token.trim().to_string();
-            let ca_owned = if cfg.ca_file.is_empty() { None } else { Some(cfg.ca_file.clone()) };
-            if !base.starts_with("https://") || token.is_empty() {
-                thread::sleep(Duration::from_secs(5));
-                continue;
-            }
-            if last_full_status.elapsed() >= Duration::from_secs(10) {
-                cached_status = build_status_payload();
-                last_full_status = std::time::Instant::now();
-            } else if let Json::Obj(ref mut pairs) = cached_status {
-                // Always inject live ymusic, volume/mute, and EQ (~0.1ms local reads) so relay NEVER serves stale track/vol/EQ!
-                let live_ym = crate::ymusic::read_status_json();
-                let live_eq = read_eq_info();
-                let live_vol = get_current_volume();
-                if let Some(entry) = pairs.iter_mut().find(|(k, _)| k.as_str() == "ymusic") {
-                    *entry.1 = live_ym;
-                }
-                if let Some(entry) = pairs.iter_mut().find(|(k, _)| k.as_str() == "eq") {
-                    *entry.1 = live_eq;
-                }
-                for (key, value) in [
-                    ("music_quality", Json::Str(crate::ymusic::music_quality().into())),
-                    ("room", Json::Str(fs::read_to_string(ROOM_FILE).unwrap_or_default().trim().to_string())),
-                    ("weather", crate::weather::settings()),
-                ] {
-                    if let Some(cached) = pairs.get_mut(key) {
-                        *cached = value;
-                    }
-                }
-                if let Some(Json::Obj(bt)) = pairs.get_mut("bluetooth") {
-                    write_bt_privacy(bt);
-                }
-                if let Some((_, Json::Obj(ref mut audio_pairs))) = pairs.iter_mut().find(|(k, _)| k.as_str() == "audio") {
-                    if let Some(ve) = audio_pairs.iter_mut().find(|(k, _)| k.as_str() == "volume") {
-                        *ve.1 = Json::Num(live_vol as f64);
-                    }
-                    if let Some(me) = audio_pairs.iter_mut().find(|(k, _)| k.as_str() == "mute") {
-                        *me.1 = Json::Bool(live_vol == 0);
-                    }
-                }
-            }
-            let ident = crate::hardware::device_identity();
-            let auth = format!("Bearer {token}");
-            let hdrs = [
-                ("Authorization", auth.as_str()),
-                ("X-Atri-Device-Id", ident.device_id.as_str()),
-                ("X-Atri-Device-Key", ident.device_key.as_str()),
-                ("X-Atri-Hw-Hash", ident.hw_hash.as_str()),
-            ];
-            let poll_url = format!("{base}/relay/v1/device/{}/poll", ident.device_id);
-            let payload = obj(vec![
-                ("device_id", Json::Str(ident.device_id.clone())),
-                ("device_key", Json::Str(ident.device_key.clone())),
-                ("hw_hash", Json::Str(ident.hw_hash.clone())),
-                ("status", cached_status.clone()),
-            ]);
-            match crate::https::request_json(&poll_url, Some(&payload), &hdrs, ca_owned.as_deref(), 25, 512 * 1024, None) {
-                Ok(resp) => {
-                    if let Some(cmd_id) = resp.get_str("cmd_id").filter(|s| !s.is_empty()).map(|s| s.to_string()) {
-                        if let Some(cmd_payload) = resp.get("payload").cloned() {
-                            let cmd_name = cmd_payload.get_str("cmd").unwrap_or("").to_string();
-                            let is_fast_state_cmd = matches!(
-                                cmd_name.as_str(),
-                                "set_volume" | "volume" | "set_mute" | "mute" | "set_eq" | "set_audio_trims" | "ymusic_control" | "ymusic_play" | "ymusic_seek"
-                            );
-                            let base_c = base.clone();
-                            let auth_c = auth.clone();
-                            let ident_c = ident.clone();
-                            let ca_c = ca_owned.clone();
-                            if is_fast_state_cmd {
-                                // Execute fast state mutation inline (~5-90ms) BEFORE re-entering /poll so the very next /poll pushes the NEW track/vol/EQ!
-                                let reply = match process_command(&cmd_payload) {
-                                    Ok(r) => r,
-                                    Err(e) => obj(vec![
-                                        ("type", Json::Str("error".into())),
-                                        ("error", Json::Str(e)),
-                                    ]),
-                                };
-                                thread::spawn(move || {
-                                    let reply_url = format!("{base_c}/relay/v1/device/{}/reply", ident_c.device_id);
-                                    let reply_body = obj(vec![
-                                        ("cmd_id", Json::Str(cmd_id)),
-                                        ("reply", reply),
-                                    ]);
-                                    let hdrs_c = [
-                                        ("Authorization", auth_c.as_str()),
-                                        ("X-Atri-Device-Id", ident_c.device_id.as_str()),
-                                        ("X-Atri-Device-Key", ident_c.device_key.as_str()),
-                                        ("X-Atri-Hw-Hash", ident_c.hw_hash.as_str()),
-                                    ];
-                                    let _ = crate::https::request_json(
-                                        &reply_url,
-                                        Some(&reply_body),
-                                        &hdrs_c,
-                                        ca_c.as_deref(),
-                                        10,
-                                        256 * 1024,
-                                        None,
-                                    );
-                                });
-                            } else {
-                                // Heavy/network commands run on a background thread so /poll stays responsive
-                                thread::spawn(move || {
-                                    let reply = match process_command(&cmd_payload) {
-                                        Ok(r) => r,
-                                        Err(e) => obj(vec![
-                                            ("type", Json::Str("error".into())),
-                                            ("error", Json::Str(e)),
-                                        ]),
-                                    };
-                                    let reply_url = format!("{base_c}/relay/v1/device/{}/reply", ident_c.device_id);
-                                    let reply_body = obj(vec![
-                                        ("cmd_id", Json::Str(cmd_id)),
-                                        ("reply", reply),
-                                    ]);
-                                    let hdrs_c = [
-                                        ("Authorization", auth_c.as_str()),
-                                        ("X-Atri-Device-Id", ident_c.device_id.as_str()),
-                                        ("X-Atri-Device-Key", ident_c.device_key.as_str()),
-                                        ("X-Atri-Hw-Hash", ident_c.hw_hash.as_str()),
-                                    ];
-                                    let _ = crate::https::request_json(
-                                        &reply_url,
-                                        Some(&reply_body),
-                                        &hdrs_c,
-                                        ca_c.as_deref(),
-                                        10,
-                                        256 * 1024,
-                                        None,
-                                    );
-                                });
-                            }
-                        }
-                    }
-                }
-                Err(_) => {
-                    thread::sleep(Duration::from_millis(500));
-                }
-            }
-        }
-    });
-}
-
-
-fn parse_hci0_bdaddr(hciconfig_out: &str) -> Option<[u8; 6]> {
-    for line in hciconfig_out.lines() {
-        if let Some(rest) = line.split("BD Address:").nth(1) {
-            let mac_str = rest.trim().split_whitespace().next()?;
-            let parts: Vec<&str> = mac_str.split(':').collect();
-            if parts.len() == 6 {
-                let mut out = [0u8; 6];
-                for (i, part) in parts.iter().enumerate() {
-                    out[i] = u8::from_str_radix(part, 16).ok()?;
-                }
-                return Some(out);
-            }
-        }
-    }
-    None
-}
-
-fn build_stealth_ble_adv_payload(bdaddr: [u8; 6], wifi_connected: bool, has_paired: bool) -> [u8; 32] {
-    // AD1: Flags = 0x04 (BR/EDR Not Supported, NOT LE General/Limited Discoverable -> hidden from phone BT settings!)
-    // AD2: Manufacturer Specific Data (0xFF), Company ID 0xA7E1 (LE: E1 A7), Magic "ATRI", ver=1, model=0x53, flags, 6-byte Classic MAC
-    let mut flags: u8 = 0;
-    if wifi_connected { flags |= 0x01; }
-    if has_paired { flags |= 0x02; }
-    let ad: [u8; 20] = [
-        0x02, 0x01, 0x04,
-        0x10, 0xFF, 0xE1, 0xA7,
-        b'A', b'T', b'R', b'I',
-        0x01, 0x53, flags,
-        bdaddr[0], bdaddr[1], bdaddr[2], bdaddr[3], bdaddr[4], bdaddr[5],
-    ];
-    let mut cmd_data = [0u8; 32];
-    cmd_data[0] = ad.len() as u8;
-    cmd_data[1..1 + ad.len()].copy_from_slice(&ad);
-    cmd_data
-}
-
-fn configure_stealth_ble_beacon_once() -> bool {
-    let out = match Command::new("hciconfig").arg("hci0").output() {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
-        _ => return false,
-    };
-    if !out.split_whitespace().any(|w| w == "UP") {
-        let _ = Command::new("hciconfig").args(["hci0", "up"]).status();
-        return false;
-    }
-    let bdaddr = match parse_hci0_bdaddr(&out) {
-        Some(b) => b,
-        None => return false,
-    };
-    // Ensure connectable by MAC (pscan) without making Classic BT visible (no iscan)
-    if !out.split_whitespace().any(|w| w == "PSCAN") {
-        let _ = Command::new("hciconfig").args(["hci0", "pscan"]).status();
-    }
-    let wifi_connected = Command::new("ip")
-        .args(["-4", "addr", "show", "wlan0"])
-        .output()
-        .ok()
-        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("inet "));
-    let has_paired = fs::read_to_string(BT_PAIRED_FILE)
-        .ok()
-        .is_some_and(|t| t.lines().any(|l| is_mac(l.trim())));
-
-    let payload = build_stealth_ble_adv_payload(bdaddr, wifi_connected, has_paired);
-    let mut data_args: Vec<String> = vec!["-i".into(), "hci0".into(), "cmd".into(), "0x08".into(), "0x0008".into()];
-    for b in payload {
-        data_args.push(format!("{:02x}", b));
-    }
-
-    // 1. Disable advertising before updating parameters/data
-    let _ = Command::new("hcitool").args(["-i", "hci0", "cmd", "0x08", "0x000a", "00"]).output();
-    // 2. Set LE Advertising Parameters: 250ms..400ms, ADV_NONCONN_IND (0x03) -> silent beacon, no BT label shown!
-    let _ = Command::new("hcitool")
-        .args(["-i", "hci0", "cmd", "0x08", "0x0006", "a0", "01", "80", "02", "03", "00", "00", "00", "00", "00", "00", "00", "00", "07", "00"])
-        .output();
-    // 3. Set LE Advertising Data (no Local Name, only AtriOS Manufacturer Data)
-    let ok_data = Command::new("hcitool")
-        .args(&data_args)
-        .output()
-        .is_ok_and(|o| o.status.success());
-    // 4. Enable LE Advertising
-    let ok_en = Command::new("hcitool")
-        .args(["-i", "hci0", "cmd", "0x08", "0x000a", "01"])
-        .output()
-        .is_ok_and(|o| o.status.success());
-    ok_data && ok_en
-}
-
-fn is_initial_setup_done() -> bool {
-    if Path::new(SETUP_DONE_FILE).exists() {
-        return true;
-    }
-    if fs::read_to_string(BT_PAIRED_FILE)
-        .ok()
-        .is_some_and(|t| t.lines().any(|l| is_mac(l.trim())))
-    {
-        return true;
-    }
-    let wifi_configured = fs::read_to_string("/etc/wpa_supplicant.conf")
-        .ok()
-        .is_some_and(|t| t.contains("ssid="));
-    if wifi_configured {
-        return true;
-    }
-    let wifi_up = Command::new("ip")
-        .args(["-4", "addr", "show", "wlan0"])
-        .output()
-        .ok()
-        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("inet "));
-    wifi_up
-}
-
-fn disable_stealth_ble_beacon() {
-    let _ = Command::new("hcitool")
-        .args(["-i", "hci0", "cmd", "0x08", "0x000a", "00"])
-        .output();
-}
-
-fn mark_initial_setup_done() {
-    if !Path::new(SETUP_DONE_FILE).exists() {
-        let _ = fs::create_dir_all("/var/lib/atrios");
-        let _ = fs::write(SETUP_DONE_FILE, b"1
-");
-    }
-    disable_stealth_ble_beacon();
-}
-
-fn spawn_stealth_ble_beacon() {
-    thread::spawn(|| {
-        let mut beacon_active = false;
-        let mut logged_disabled = false;
-        loop {
-            if is_initial_setup_done() {
-                if beacon_active || !logged_disabled {
-                    disable_stealth_ble_beacon();
-                    beacon_active = false;
-                    logged_disabled = true;
-                    eprintln!("[bt-control] initial setup complete; stealth BLE beacon disabled (say 'Атри, включи блютуз' for BT speaker mode)");
-                }
-                thread::sleep(Duration::from_secs(60));
-                continue;
-            }
-            logged_disabled = false;
-            let ok = configure_stealth_ble_beacon_once();
-            if ok && !beacon_active {
-                eprintln!("[bt-control] stealth BLE provisioning beacon active for initial setup (hidden from system BT list)");
-                beacon_active = true;
-            }
-            thread::sleep(Duration::from_secs(if ok { 45 } else { 5 }));
-        }
-    });
-}
-
-fn spawn_alarm_watcher() {
-    thread::spawn(|| {
-        let mut last_fired_key = String::new();
-        loop {
-            thread::sleep(Duration::from_secs(2));
-            let now_hm = Command::new("/bin/date")
-                .arg("+%Y-%m-%d %H:%M")
-                .output()
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default();
-            let parts: Vec<&str> = now_hm.split_whitespace().collect();
-            if parts.len() != 2 {
-                continue;
-            }
-            let hm: Vec<&str> = parts[1].split(':').collect();
-            if hm.len() != 2 {
-                continue;
-            }
-            let (Ok(cur_h), Ok(cur_m)) = (hm[0].parse::<i64>(), hm[1].parse::<i64>()) else {
-                continue;
-            };
-            if last_fired_key == now_hm {
-                continue;
-            }
-            let alarms = alarms_json_at(Path::new(ALARMS_FILE));
-            let matched = alarms.iter().any(|a| {
-                a.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false)
-                    && a.get("hour").and_then(|v| v.as_i64()) == Some(cur_h)
-                    && a.get("minute").and_then(|v| v.as_i64()) == Some(cur_m)
-            });
-            if !matched {
-                continue;
-            }
-            last_fired_key = now_hm.clone();
-            let (alarm_sound, _) = read_alert_sounds();
-            let wav = format!("{SOUNDS_DIR}/{alarm_sound}.wav");
-            if !Path::new(&wav).is_file() {
-                continue;
-            }
-            eprintln!("[bt-control] Alarm ringing at {now_hm} with melody {alarm_sound}");
-            let _ = Command::new("/usr/lib/atrios/light")
-                .args(["ring", "violet_thinking", "60"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(60) {
-                if Path::new("/var/run/atrios/assistant_button").exists() {
-                    let _ = fs::remove_file("/var/run/atrios/assistant_button");
-                    break;
-                }
-                let mut child = match Command::new("/usr/bin/aplay")
-                    .args(["-q", "-D", "default", &wav])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                {
-                    Ok(c) => c,
-                    Err(_) => break,
-                };
-                let mut stopped = false;
-                loop {
-                    if Path::new("/var/run/atrios/assistant_button").exists() {
-                        let _ = fs::remove_file("/var/run/atrios/assistant_button");
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        stopped = true;
-                        break;
-                    }
-                    match child.try_wait() {
-                        Ok(Some(_)) | Err(_) => break,
-                        Ok(None) => thread::sleep(Duration::from_millis(120)),
-                    }
-                }
-                if stopped {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(400));
-            }
-            let _ = Command::new("/usr/bin/pkill")
-                .args(["-f", "light ring"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let _ = Command::new("/usr/lib/atrios/light")
-                .args(["ring", "off"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-        }
-    });
-}
 
 pub fn run(_args: &[String]) -> i32 {
     spawn_alarm_watcher();
