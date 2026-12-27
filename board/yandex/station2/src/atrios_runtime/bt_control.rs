@@ -36,9 +36,10 @@ use crate::alarms::{
     spawn_alarm_watcher, ALARMS_FILE,
 };
 use crate::bt_beacon::{
-    build_stealth_ble_adv_payload, mark_initial_setup_done,
-    parse_hci0_bdaddr, spawn_stealth_ble_beacon,
+    mark_initial_setup_done, spawn_stealth_ble_beacon,
 };
+#[cfg(test)]
+use crate::bt_beacon::{build_stealth_ble_adv_payload, parse_hci0_bdaddr};
 use crate::bt_relay::{device_relay_id, spawn_wifi_relay_worker};
 const BT_ACTIVE_FILE: &str = "/var/run/atrios/bt_active";
 const DEVICE_FILE: &str = "/etc/atrios-device";

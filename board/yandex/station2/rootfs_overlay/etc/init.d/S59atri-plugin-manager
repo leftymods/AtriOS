@@ -9,6 +9,7 @@ case "$1" in
   start)
     [ -x "$BIN" ] || exit 0
     mkdir -p /var/run/atrios /var/log
+    if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 2097152 ]; then mv -f "$LOG" "$LOG.old"; fi
     if [ -s "$PID" ]; then
       old_pid=$(cat "$PID" 2>/dev/null)
       case "$old_pid" in ''|*[!0-9]*|1) rm -f "$PID" ;; *)

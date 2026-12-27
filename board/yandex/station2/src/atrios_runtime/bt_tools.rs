@@ -67,6 +67,7 @@ pub fn run_bt_agent(_args: &[String]) -> i32 {
 // =====================================================================
 // 5. BT-VOLUME-SYNC
 // =====================================================================
+#[allow(dead_code)]
 fn bt_vol_to_raw(pct: i32, max_val: i32) -> i32 {
     let pct = pct.clamp(0, 100);
     if pct <= 0 { return 0; }

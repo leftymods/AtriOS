@@ -46,6 +46,7 @@ pub fn wlan_is_connected() -> bool {
     false
 }
 
+#[allow(dead_code)]
 pub fn classify_error_kind(msg: &str, default: &str, wifi_up: bool) -> &'static str {
     let low = msg.to_ascii_lowercase();
     if low.contains("tls") || low.contains("ssl") || low.contains("certificate") || low.contains("x509") {
@@ -77,6 +78,7 @@ pub fn classify_error_kind(msg: &str, default: &str, wifi_up: bool) -> &'static 
     }
 }
 
+#[allow(dead_code)]
 pub fn error_kind_from_msg(msg: &str, default: &str) -> &'static str {
     classify_error_kind(msg, default, wlan_is_connected())
 }

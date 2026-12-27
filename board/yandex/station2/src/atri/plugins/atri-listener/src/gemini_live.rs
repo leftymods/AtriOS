@@ -47,6 +47,7 @@ enum PlayCmd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DeferredMusicAction {
     Wave(Option<String>),
+    TrackId(String),
     Search(String),
     Likes,
     Radio(String),
@@ -64,6 +65,7 @@ impl LiveSession {
     pub fn start(
         trailing: &str,
         initial_whisper: bool,
+        speaker_name: Option<String>,
         tts_speaking: Arc<AtomicBool>,
         sender: BusSender,
         on_light: fn(&[&str]),
@@ -83,6 +85,7 @@ impl LiveSession {
             run_live_worker(
                 initial_text,
                 initial_whisper,
+                speaker_name,
                 rx_pcm,
                 stop_t,
                 sp_t,
@@ -125,7 +128,7 @@ fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn build_system_prompt() -> String {
+fn build_system_prompt(speaker_name: Option<&str>) -> String {
     let time_str = Command::new("/bin/date")
         .arg("+%H:%M")
         .output()
@@ -140,14 +143,20 @@ fn build_system_prompt() -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "50".into());
 
+    let speaker_ctx = speaker_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|n| format!(" Собеседника зовут {n} (по голосу CAM++), можно иногда обращаться по имени."))
+        .unwrap_or_default();
+
     format!(
         "Ты Атри — живой, тёплый и эмоциональный голосовой помощник на колонке Яндекс Станция Макс под управлением AtriOS. \
-Текущее время: {time_str}. Текущая громкость: {vol_str}%. \
+Текущее время: {time_str}. Текущая громкость: {vol_str}%.{speaker_ctx} \
 Всегда отвечай по-русски, кратко и естественно (1–2 предложения, если не просят подробнее). Не используй markdown и списки. \
 Передавай эмоции голосом и интонацией: радуйся, когда тема приятная, сочувствуй, когда грустная. \
 У тебя есть встроенные инструменты управления колонкой — ВСЕГДА вызывай нужный инструмент, когда пользователь просит: \
 - play_wave(mood) — включить Мою волну (с настроением/жанром или без). Коротко отвечай «Включаю мою волну!» (или по ситуации, например «Включаю спокойную волну!»). НЕ упоминай «Мою волну», если пользователь сам не сказал слово «волна». \
-- play_music(query) — найти и включить конкретную песню, трек или исполнителя. Передавай query в именительном падеже (например «включи Дмитрия Маликова» -> query=\"Дмитрий Маликов\", «включи Цоя Группу крови» -> query=\"Кино Группа крови\"). Коротко отвечай «Ищу и включаю ...!». \
+- play_music(query) — найти и включить конкретную песню, трек или исполнителя. Передавай query в именительном падеже (например «включи Дмитрия Маликова» -> query=\"Дмитрий Маликов\", «включи Цоя Группу крови» -> query=\"Кино Группа крови\"). Инструмент вернёт найденный трек — назови его коротко («Включаю: ...!»), либо честно скажи, если не найдено. \
 - play_likes() — включить любимые треки / лайки. \
 - play_radio(station) — включить интернет-радио (например «Европа Плюс», «Радио Рекорд»). Для радио и FM ВСЕГДА вызывай play_radio, а не play_music! \
 - music_control(action) — play, pause, next, prev, like, dislike, repeat, stop. Если просят выключить музыку или поставить на паузу — вызывай pause и отвечай предельно кратко («Выключила.» / «На паузе.»). \
@@ -623,6 +632,7 @@ fn connect_live(
     key: &str,
     voice: &str,
     models: &[String],
+    speaker_name: Option<&str>,
 ) -> Result<(TlsStream, String, bool), String> {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -640,7 +650,7 @@ fn connect_live(
         .map_err(|e| format!("dns: {e}"))?
         .next()
         .ok_or_else(|| "dns empty".to_string())?;
-    let sys_text = build_system_prompt();
+    let sys_text = build_system_prompt(speaker_name);
 
     let mut last_err = String::new();
     for model in models {
@@ -889,12 +899,45 @@ pub fn is_direct_local_command(text: &str) -> bool {
 }
 
 fn spawn_detached(program: &str, args: &[&str]) {
-    let _ = Command::new(program)
-        .args(args)
+    let prog = program.to_string();
+    let argv: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+    std::thread::spawn(move || {
+        if let Ok(mut child) = Command::new(&prog)
+            .args(&argv)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            let _ = child.wait();
+        }
+    });
+}
+
+fn spawn_music_track_id(track_id: &str) {
+    stop_internet_radio();
+    spawn_detached("/usr/lib/atrios/ymusic", &["track", track_id.trim()]);
+    info!(%track_id, "gemini-live triggered ymusic track by id");
+}
+
+fn resolve_music_search_sync(query: &str) -> Result<(String, String, String), String> {
+    let out = Command::new("/usr/lib/atrios/ymusic")
+        .args(["search-json", query.trim()])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .output()
+        .map_err(|e| format!("spawn search-json: {e}"))?;
+    let txt = String::from_utf8_lossy(&out.stdout);
+    let v: Value = serde_json::from_str(txt.trim()).map_err(|e| format!("bad json: {e}"))?;
+    if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
+        let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let artist = v.get("artist").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if !id.is_empty() {
+            return Ok((id, artist, title));
+        }
+    }
+    Err(v.get("error").and_then(|x| x.as_str()).unwrap_or("not found").to_string())
 }
 
 fn stop_internet_radio() {
@@ -1519,7 +1562,7 @@ fn execute_live_tool(
     sender: &BusSender,
     udp: Option<&UdpSocket>,
     on_light: fn(&[&str]),
-) -> &'static str {
+) -> String {
     info!(tool = name, %args, "gemini-live executing native tool");
     match name {
         "play_wave" => {
@@ -1531,28 +1574,40 @@ fn execute_live_tool(
                 .map(str::to_string);
             *deferred_music = Some(DeferredMusicAction::Wave(mood));
             *exit_after_turn = true;
-            "ok"
+            "ok".to_string()
         }
         "play_music" => {
             let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("").trim();
-            if !q.is_empty() {
-                *deferred_music = Some(DeferredMusicAction::Search(q.to_string()));
-                *exit_after_turn = true;
-                "ok"
-            } else {
-                "empty query"
+            if q.is_empty() {
+                return "empty query".to_string();
+            }
+            match resolve_music_search_sync(q) {
+                Ok((id, artist, title)) => {
+                    *deferred_music = Some(DeferredMusicAction::TrackId(id));
+                    *exit_after_turn = true;
+                    if artist.is_empty() {
+                        format!("found: {title}")
+                    } else {
+                        format!("found: {artist} - {title}")
+                    }
+                }
+                Err(_) => {
+                    *deferred_music = Some(DeferredMusicAction::Search(q.to_string()));
+                    *exit_after_turn = true;
+                    "not found".to_string()
+                }
             }
         }
         "play_likes" => {
             *deferred_music = Some(DeferredMusicAction::Likes);
             *exit_after_turn = true;
-            "ok"
+            "ok".to_string()
         }
         "play_radio" => {
             let st = args.get("station").and_then(|v| v.as_str()).unwrap_or("").trim();
             *deferred_music = Some(DeferredMusicAction::Radio(st.to_string()));
             *exit_after_turn = true;
-            "ok"
+            "ok".to_string()
         }
         "music_control" => {
             let act = args
@@ -1565,50 +1620,50 @@ fn execute_live_tool(
                 "pause" | "stop" => {
                     pause_all_music_now();
                     *exit_after_turn = true;
-                    "paused"
+                    "paused".to_string()
                 }
                 "play" | "next" | "prev" => {
                     stop_internet_radio();
                     spawn_detached("/usr/lib/atrios/ymusic", &[act.as_str()]);
                     *exit_after_turn = true;
-                    "ok"
+                    "ok".to_string()
                 }
                 "like" | "dislike" | "repeat" => {
                     spawn_detached("/usr/lib/atrios/ymusic", &[act.as_str()]);
-                    "ok"
+                    "ok".to_string()
                 }
-                _ => "unknown action",
+                _ => "unknown action".to_string(),
             }
         }
         "set_volume" => {
             if let Some(p) = args.get("percent").and_then(|v| v.as_i64()) {
                 set_volume_pct(p as i32);
-                "ok"
+                "ok".to_string()
             } else {
-                "missing percent"
+                "missing percent".to_string()
             }
         }
         "adjust_volume" => {
             if let Some(d) = args.get("delta").and_then(|v| v.as_i64()) {
                 adjust_volume_delta(d as i32);
-                "ok"
+                "ok".to_string()
             } else {
-                "missing delta"
+                "missing delta".to_string()
             }
         }
         "set_timer" => {
             if let Some(s) = args.get("seconds").and_then(|v| v.as_u64()) {
                 start_live_timer(s, sender.clone());
-                "ok"
+                "ok".to_string()
             } else {
-                "missing seconds"
+                "missing seconds".to_string()
             }
         }
         "cancel_timer" => {
             let _ = std::fs::remove_file("/var/run/atrios/timers.json");
             let _ = std::fs::remove_file("/var/run/atrios/timer_display.json");
             spawn_detached("/usr/lib/atrios/light", &["screen", "timer_off"]);
-            "ok"
+            "ok".to_string()
         }
         "set_alarm" => {
             if let (Some(h), Some(m)) = (
@@ -1616,34 +1671,34 @@ fn execute_live_tool(
                 args.get("minute").and_then(|v| v.as_i64()),
             ) {
                 save_alarm(h, m);
-                "ok"
+                "ok".to_string()
             } else {
-                "missing hour/minute"
+                "missing hour/minute".to_string()
             }
         }
         "cancel_alarms" => {
             let _ = std::fs::write(ALARMS_FILE, "[]");
-            "ok"
+            "ok".to_string()
         }
         "set_bluetooth" => {
             if let Some(en) = args.get("enabled").and_then(|v| v.as_bool()) {
                 control_bluetooth(en);
-                "ok"
+                "ok".to_string()
             } else {
-                "missing enabled"
+                "missing enabled".to_string()
             }
         }
         "set_emotion" => {
             let emo = args.get("emotion").and_then(|v| v.as_str()).unwrap_or("default");
             shared_emotion.store(emo_to_u8(emo), Ordering::SeqCst);
             apply_speaking_emotion(emo, udp, on_light, false, showcase_active);
-            "ok"
+            "ok".to_string()
         }
         "show_emotions" => {
             spawn_emotion_showcase(Arc::clone(stop), Arc::clone(showcase_active), on_light, true);
-            "ok"
+            "ok".to_string()
         }
-        _ => "unknown tool",
+        _ => "unknown tool".to_string(),
     }
 }
 
@@ -1651,6 +1706,7 @@ fn execute_live_tool(
 fn run_live_worker(
     initial_text: String,
     initial_whisper: bool,
+    speaker_name: Option<String>,
     rx_pcm: Receiver<Vec<u8>>,
     stop: Arc<AtomicBool>,
     speaking: Arc<AtomicBool>,
@@ -1668,7 +1724,7 @@ fn run_live_worker(
             return;
         }
     };
-    let (mut stream, model, tools_enabled) = match connect_live(&key, &voice, &models) {
+    let (mut stream, model, tools_enabled) = match connect_live(&key, &voice, &models, speaker_name.as_deref()) {
         Ok(s) => s,
         Err(e) => {
             warn!(%e, "gemini-live connect failed");
@@ -1676,7 +1732,7 @@ fn run_live_worker(
             return;
         }
     };
-    info!(%model, whisper = initial_whisper, tools = tools_enabled, "gemini-live session ready (pure Rust)");
+    info!(%model, whisper = initial_whisper, tools = tools_enabled, ?speaker_name, "gemini-live session ready (pure Rust)");
     on_light(&["ring", "fill", "0", "210", "130"]);
     on_light(&["screen", "eyes", "listening"]);
 
@@ -1722,6 +1778,7 @@ fn run_live_worker(
     let mut pcm_acc: Vec<u8> = Vec::with_capacity(4096);
     let mut heard_speech = false;
     let mut silence_chunks = 0u32;
+    let mut barge_in_hits = 0u32;
     let mut turn_peak_raw_rms = 0.0f32;
     let mut whisper_locked: Option<bool> = None;
     let mut last_activity = Instant::now();
@@ -1744,11 +1801,23 @@ fn run_live_worker(
                         if speaking.load(Ordering::SeqCst)
                             || now_epoch_ms() < echo_guard_until_ms.load(Ordering::SeqCst)
                         {
+                            if speaking.load(Ordering::SeqCst) && chunk_rms(&chunk) > 0.16 {
+                                barge_in_hits += 1;
+                                if barge_in_hits >= 6 {
+                                    barge_in_hits = 0;
+                                    info!("gemini-live smart barge-in triggered");
+                                    let _ = tx_play.send(PlayCmd::Interrupt);
+                                    last_activity = Instant::now();
+                                }
+                            } else {
+                                barge_in_hits = 0;
+                            }
                             heard_speech = false;
                             silence_chunks = 0;
                             turn_peak_raw_rms = 0.0;
                             continue;
                         }
+                        barge_in_hits = 0;
                         let is_wh = whisper_mode.load(Ordering::Relaxed);
                         let raw_rms = chunk_rms(&chunk);
                         let speech_thr = if is_wh { 0.005 } else { 0.014 };
@@ -2021,6 +2090,7 @@ fn run_live_worker(
                     if let Some(action) = pending {
                         match action {
                             DeferredMusicAction::Wave(seed) => spawn_my_wave(seed.as_deref()),
+                            DeferredMusicAction::TrackId(id) => spawn_music_track_id(&id),
                             DeferredMusicAction::Search(q) => spawn_music_search(&q),
                             DeferredMusicAction::Likes => spawn_music_likes(),
                             DeferredMusicAction::Radio(st) => spawn_radio_station(&st),

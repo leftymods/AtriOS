@@ -634,6 +634,7 @@ pub(crate) fn write_status(st: &mut YMusicStatus) {
     let _ = atomic_write_bytes(Path::new("/var/run/atrios/ymusic-playing"), playing_flag, 0o644, false);
 }
 
+#[allow(dead_code)]
 pub fn is_active() -> bool {
     if !Path::new(YMUSIC_CMD_SOCK).exists() {
         return false;
@@ -1537,6 +1538,7 @@ pub fn search_catalog_json(query: &str) -> Result<(Vec<Json>, Vec<Json>), String
     Ok((tracks, albums))
 }
 
+#[allow(dead_code)]
 pub fn search_tracks_json(query: &str) -> Result<Vec<Json>, String> {
     Ok(search_catalog_json(query)?.0)
 }
@@ -2005,6 +2007,7 @@ fn is_track_liked_live(auth: &YMusicAuth, track_id: &str) -> Option<bool> {
     Some(found)
 }
 
+#[allow(dead_code)]
 fn invalidate_likes_cache() {
     // Handled via short 8s TTL + immediate local toggle
 }
@@ -2030,7 +2033,7 @@ fn api_like_track(auth: &YMusicAuth, track_id: &str, dislike: bool) -> Result<()
 
 use crate::music_radio::{sync_radio_neighbors, RADIO_PRESETS_MP3, RADIO_PRESET_IDX};
 use crate::audio_pipeline::{
-    bin_exists, first_mp3_frame, mp3_cache_get, mp3_cache_put, mp3_frame, mp3_seek_point,
+    bin_exists, mp3_cache_get, mp3_cache_put, mp3_seek_point,
     send_mp3dec_ctrl, ActivePipeline, FADE_OUT_FOR_SEQ, PENDING_FADE_IN,
 };
 
@@ -3717,6 +3720,40 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
+        "search-json" if args.len() >= 2 => {
+            let q = args[1..].join(" ");
+            match load_auth() {
+                Some(auth) => match fetch_search(&auth, &q) {
+                    Ok(tracks) => {
+                        if let Some(first) = tracks.first() {
+                            let j = obj(vec![
+                                ("ok", Json::Bool(true)),
+                                ("id", Json::Str(first.id.clone())),
+                                ("title", Json::Str(first.title.clone())),
+                                ("artist", Json::Str(first.artist.clone())),
+                            ]);
+                            println!("{}", j.to_string_pretty());
+                            0
+                        } else {
+                            println!(r#"{{"ok":false,"error":"empty"}}"#);
+                            1
+                        }
+                    }
+                    Err(e) => {
+                        let j = obj(vec![
+                            ("ok", Json::Bool(false)),
+                            ("error", Json::Str(e)),
+                        ]);
+                        println!("{}", j.to_string_pretty());
+                        1
+                    }
+                },
+                None => {
+                    println!(r#"{{"ok":false,"error":"not_logged_in"}}"#);
+                    1
+                }
+            }
+        }
         "play" | "pause" | "toggle" | "next" | "prev" | "like" | "dislike" | "repeat" | "stop" => {
             match trigger_control(cmd) {
                 Ok(st) => {
@@ -3743,6 +3780,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio_pipeline::{first_mp3_frame, mp3_frame};
 
     #[test]
     fn md5_known_vectors_and_ymusic_stream_sign() {

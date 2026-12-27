@@ -244,10 +244,10 @@ fn recent_command_matches(recent: &Option<(String, Instant)>, text: &str) -> boo
 
 const FAST_GRAMMAR: &str = r#"[
     "окей атри", "о кей атри", "ок атри", "окей а три", "окей отри", "окей атли",
-    "окей арти", "окей адри", "окей одри", "okay atri",
-    "атри", "а три", "atri", "алиса", "alice",
+    "окей арти", "окей одри",
+    "атри", "а три", "алиса",
     "атриум", "атри ум", "а три ум", "натрий", "астры", "утро", "отряд", "смотри",
-    "атли", "отли", "отри", "атре", "атрий", "атрия", "арти", "адри", "одри", "атры",
+    "атли", "отли", "отри", "атре", "атрий", "атрия", "арти", "одри",
     "стоп", "хватит", "замолчи", "отмена", "тише", "потише", "громче", "погромче",
     "дальше", "следующий", "назад", "пауза", "продолжи", "играй", "лайк", "лайкни",
     "дизлайк", "нравится", "не нравится", "включи блютуз", "выключи блютуз", "привет", "время", "[unk]"
@@ -921,6 +921,22 @@ fn is_realtime_mode_enabled() -> bool {
         .unwrap_or(false)
 }
 
+fn spawn_reaped(program: &str, args: &[&str]) {
+    let prog = program.to_string();
+    let argv: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+    std::thread::spawn(move || {
+        if let Ok(mut child) = Command::new(&prog)
+            .args(&argv)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            let _ = child.wait();
+        }
+    });
+}
+
 fn trigger_light(args: &[&str]) {
     let _ = std::fs::create_dir_all("/var/run/atrios");
     if args.first() == Some(&"ring") {
@@ -970,12 +986,7 @@ fn trigger_light(args: &[&str]) {
             .stderr(Stdio::null())
             .status();
     }
-    let _ = Command::new("/usr/lib/atrios/light")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    spawn_reaped("/usr/lib/atrios/light", args);
 }
 fn music_active() -> bool {
     if std::fs::read_to_string("/var/run/atrios/ymusic-playing")
@@ -1105,7 +1116,7 @@ fn spawn_audio_loop(
                 .unwrap_or(false);
 
             let norm_cfg_wake = normalize_wake_phrase(&custom_wake);
-            let use_vosk_takt_wake = matches!(norm_cfg_wake.as_str(), "атри" | "окей атри" | "астра" | "стелла");
+            let use_vosk_takt_wake = matches!(norm_cfg_wake.as_str(), "атри" | "окей атри");
             let wake_model_dir = if use_vosk_takt_wake {
                 info!(wake = %norm_cfg_wake, "wake engine: open-vocab Vosk (takt-speaker mode)");
                 None
@@ -1208,6 +1219,7 @@ fn spawn_audio_loop(
             let mut wake_pending_since: Option<Instant> = None;
             let mut wake_pending_word = String::new();
             let mut live_session: Option<LiveSession> = None;
+            let mut last_speaker_name: Option<String> = None;
             let mut last_cmd_hit_at: Option<Instant> = None;
             let mut capture_ready_sent = false;
             let capture_started_at = Instant::now();
@@ -1326,7 +1338,7 @@ fn spawn_audio_loop(
                             if let Some(ls) = live_session.take() {
                                 ls.stop();
                             }
-                            live_session = LiveSession::start("", false, Arc::clone(&tts_speaking), sender.clone(), trigger_light);
+                            live_session = LiveSession::start("", false, last_speaker_name.clone(), Arc::clone(&tts_speaking), sender.clone(), trigger_light);
                             active_until = None;
                             info!("atri-listener: started Gemini Live session (button)");
                         } else {
@@ -1604,7 +1616,7 @@ fn spawn_audio_loop(
                             let (endpointed, raw_live) = vosk_engine.feed_full_stream(&vqe_clean);
                             let norm = normalize_wake_phrase(&raw_live);
                             if !norm.is_empty() {
-                                let candidates: &[&str] = &[norm_cfg_wake.as_str(), "астра", "стелла"];
+                                let candidates: &[&str] = &[norm_cfg_wake.as_str()];
                                 let mut matched: Option<(&str, String)> = None;
                                 for &cand in candidates {
                                     if let Some(rest) = match_takt_wake(&norm, cand) {
@@ -1709,7 +1721,7 @@ fn spawn_audio_loop(
                                             if let Some(ls) = live_session.take() {
                                                 ls.stop();
                                             }
-                                            live_session = LiveSession::start(&trailing, is_wh, Arc::clone(&tts_speaking), sender.clone(), trigger_light);
+                                            live_session = LiveSession::start(&trailing, is_wh, last_speaker_name.clone(), Arc::clone(&tts_speaking), sender.clone(), trigger_light);
                                             active_until = None;
                                             info!(%hit_wake, %trailing, "atri-listener: started Gemini Live session");
                                         } else if direct_local {
@@ -2336,6 +2348,9 @@ fn spawn_audio_loop(
                         let _ = sender.emit(AtriMessage::speak("Хорошо, я удалила твой голосовой профиль.", "ru-ru", is_whisper));
                         utt.clear();
                         continue;
+                    }
+                    if !speaker_name.starts_with("Собеседник") && speaker_score >= 0.45 {
+                        last_speaker_name = Some(speaker_name.clone());
                     }
                     info!(text = %active_text, stt_ms, is_whisper, %speaker_id, %speaker_name, speaker_score, speaker_neural, "atri-listener: emitting active utterance");
                     let _ = sender.emit(AtriMessage::new(

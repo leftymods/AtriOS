@@ -217,12 +217,7 @@ fn play_internet_radio(id: &'static str, name: &'static str, url: &'static str) 
     // Single source of truth: hand off to /usr/lib/atrios/ymusic radio <url>
     // so app pill, audio-reactive blob, prev/next arrows, and Ynison headphone guard stay in sync!
     if std::path::Path::new("/usr/lib/atrios/ymusic").is_file() {
-        let _ = Command::new("/usr/lib/atrios/ymusic")
-            .args(["radio", url])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        spawn_reaped("/usr/lib/atrios/ymusic", &["radio", url]);
         return;
     }
     control_ymusic("pause");
@@ -239,66 +234,35 @@ fn play_internet_radio(id: &'static str, name: &'static str, url: &'static str) 
     });
     let _ = std::fs::create_dir_all("/var/run/atrios");
     let _ = std::fs::write(RADIO_STATUS_FILE, status.to_string());
-    // Use native speaker stack (python3 HTTP stream -> /usr/bin/atri-mp3dec -> /usr/bin/aplay)
-    // because ffmpeg/mpg123 are not installed on the AtriOS rootfs.
-    let child = if std::path::Path::new("/usr/bin/ffmpeg").is_file() {
-        Command::new("/usr/bin/ffmpeg")
-            .args(["-nostdin", "-loglevel", "quiet", "-i", url, "-f", "alsa", "default"])
+}
+
+fn spawn_reaped(program: &str, args: &[&str]) {
+    let prog = program.to_string();
+    let argv: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+    std::thread::spawn(move || {
+        if let Ok(mut child) = Command::new(&prog)
+            .args(&argv)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-    } else if std::path::Path::new("/usr/bin/atri-mp3dec").is_file()
-        && std::path::Path::new("/usr/bin/python3").is_file()
-    {
-        let script = format!(
-            "import ssl, subprocess, urllib.request\nctx=ssl.create_default_context()\nctx.check_hostname=False\nctx.verify_mode=ssl.CERT_NONE\nreq=urllib.request.Request({url:?}, headers={{'User-Agent':'AtriOS-Radio/1.0','Icy-MetaData':'0'}})\nr=urllib.request.urlopen(req, timeout=15, context=ctx)\nd=subprocess.Popen(['/usr/bin/atri-mp3dec'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)\na=subprocess.Popen(['/usr/bin/aplay','-q','-t','raw','-f','S16_LE','-r','44100','-c','2'], stdin=d.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nd.stdout.close()\nwhile True:\n    b=r.read(16384)\n    if not b: break\n    d.stdin.write(b)\n"
-        );
-        Command::new("/usr/bin/python3")
-            .args(["-u", "-c", &script])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-    } else {
-        Command::new("mpg123")
-            .args(["-q", url])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-    };
-    if let Ok(c) = child {
-        let _ = std::fs::write(RADIO_PID_FILE, format!("{}\n", c.id()));
-    }
+        {
+            let _ = child.wait();
+        }
+    });
 }
 
 fn control_ymusic(arg: &str) {
-    let _ = Command::new("/usr/lib/atrios/ymusic")
-        .arg(arg)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    spawn_reaped("/usr/lib/atrios/ymusic", &[arg]);
 }
 
 fn control_ymusic_args(args: &[&str]) {
-    let _ = Command::new("/usr/lib/atrios/ymusic")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    spawn_reaped("/usr/lib/atrios/ymusic", args);
 }
 
 fn set_volume_exact(pct: i32) {
-    let clamped = pct.clamp(0, 100);
-    let _ = Command::new("/usr/lib/atrios/audio")
-        .args(["volume", &clamped.to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    let clamped = pct.clamp(0, 100).to_string();
+    spawn_reaped("/usr/lib/atrios/audio", &["volume", &clamped]);
 }
 
 fn control_bluetooth(enable: bool) {

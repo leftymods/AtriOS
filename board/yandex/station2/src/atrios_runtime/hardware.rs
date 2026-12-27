@@ -180,10 +180,12 @@ impl HardwareManifest {
         Ok(m)
     }
 
+#[allow(dead_code)]
     pub fn has_display(&self) -> bool {
         self.display_type != "none" && self.display_width > 0 && self.display_height > 0
     }
 
+#[allow(dead_code)]
     pub fn has_ring(&self) -> bool {
         self.ring_leds > 0
     }
