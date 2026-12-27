@@ -50,8 +50,25 @@ fun FirmwareOtaCard(
     var showChangelog by remember { mutableStateOf(false) }
     var showErrorDetails by remember { mutableStateOf(false) }
     var localCheckingOta by remember { mutableStateOf(false) }
+    var localStartingOta by remember { mutableStateOf(false) }
+    var maxDownloadedBytes by remember(ota.latestVersion) { mutableLongStateOf(0L) }
+    var maxProgressPct by remember(ota.latestVersion) { mutableIntStateOf(0) }
 
     val reducedMotion = rememberReducedMotion()
+
+    LaunchedEffect(ota.state, ota.stage, ota.downloadedBytes, ota.progress, ota.error, ota.rebootRequired) {
+        if (ota.isBusy || !ota.error.isNullOrBlank() || ota.rebootRequired) {
+            localStartingOta = false
+        }
+        val activeTransfer = ota.stage == "downloading" || ota.state == "downloading"
+        if (activeTransfer) {
+            if (ota.downloadedBytes > maxDownloadedBytes) maxDownloadedBytes = ota.downloadedBytes
+            if (ota.progress > maxProgressPct) maxProgressPct = ota.progress
+        } else if (ota.state in setOf("idle", "available", "up_to_date", "error", "rolled_back")) {
+            maxDownloadedBytes = 0L
+            maxProgressPct = 0
+        }
+    }
 
     LaunchedEffect(ota.state, ota.updateAvailable, ota.lastCheckTs) {
         if (ota.state != "checking" &&
@@ -66,7 +83,7 @@ fun FirmwareOtaCard(
     }
 
     val isCheckingOtaNow = localCheckingOta || ota.state == "checking"
-    LaunchedEffect(ota.state, localCheckingOta) {
+    LaunchedEffect(ota.state, localCheckingOta, localStartingOta) {
         if (isCheckingOtaNow && !ota.updateAvailable) {
             repeat(12) {
                 kotlinx.coroutines.delay(2500L)
@@ -74,6 +91,16 @@ fun FirmwareOtaCard(
                 onRefreshOtaStatus()
             }
             localCheckingOta = false
+        } else if (localStartingOta) {
+            repeat(30) {
+                onRefreshOtaStatus()
+                kotlinx.coroutines.delay(1500L)
+                if (ota.isBusy || !ota.error.isNullOrBlank() || ota.rebootRequired) {
+                    localStartingOta = false
+                    return@LaunchedEffect
+                }
+            }
+            localStartingOta = false
         } else if (ota.isBusy && ota.state != "checking") {
             repeat(144) {
                 kotlinx.coroutines.delay(2500L)
@@ -95,7 +122,7 @@ fun FirmwareOtaCard(
         ota.stage == "backing_up" -> "backing_up"
         ota.stage == "verifying" || ota.state == "verifying" -> "verifying"
         ota.stage == "rolling_back" || ota.state == "rolling_back" -> "rolling_back"
-        ota.stage == "downloading" || ota.state == "downloading" -> "downloading"
+        localStartingOta || ota.stage == "downloading" || ota.state == "downloading" -> "downloading"
         ota.stage == "installing" || ota.state == "installing" -> "installing"
         ota.rebootRequired -> "reboot_required"
         ota.updateAvailable && !ota.latestVersion.isNullOrBlank() -> "available"
@@ -104,11 +131,13 @@ fun FirmwareOtaCard(
         else -> "idle"
     }
 
-    val downloadFraction = remember(ota.downloadedBytes, ota.assetSize, ota.progress) {
+    val stableDownloadedBytes = maxOf(ota.downloadedBytes, maxDownloadedBytes)
+    val stableProgressPct = maxOf(ota.progress, maxProgressPct)
+    val downloadFraction = remember(stableDownloadedBytes, ota.assetSize, stableProgressPct) {
         when {
-            ota.assetSize > 0L && ota.downloadedBytes > 0L ->
-                (ota.downloadedBytes.toFloat() / ota.assetSize.toFloat()).coerceIn(0f, 1f)
-            else -> ((ota.progress - 5f) / 70f).coerceIn(0f, 1f)
+            ota.assetSize > 0L && stableDownloadedBytes > 0L ->
+                (stableDownloadedBytes.toFloat() / ota.assetSize.toFloat()).coerceIn(0f, 1f)
+            else -> ((stableProgressPct - 5f) / 70f).coerceIn(0f, 1f)
         }
     }
     val backupFraction = ((ota.progress - 80f) / 5f).coerceIn(0.15f, 1f)
@@ -265,8 +294,9 @@ fun FirmwareOtaCard(
                         else -> "Установка обновления"
                     }
                     val stageMeta = when {
-                        effectiveStage == "downloading" && ota.downloadedBytes > 0L && ota.assetSize > 0L ->
-                            "${formatMbRu(ota.downloadedBytes)} / ${formatMbRu(ota.assetSize)}"
+                        effectiveStage == "downloading" && stableDownloadedBytes > 0L && ota.assetSize > 0L ->
+                            "${formatMbRu(stableDownloadedBytes)} / ${formatMbRu(ota.assetSize)}"
+                        effectiveStage == "downloading" && localStartingOta -> "Подготовка…"
                         effectiveStage == "downloading" -> "$dlPct%"
                         effectiveStage == "installing" -> "$instPct%"
                         else -> null
@@ -542,6 +572,9 @@ fun FirmwareOtaCard(
                 Button(
                     onClick = {
                         showApplyDialog = false
+                        localStartingOta = true
+                        maxDownloadedBytes = 0L
+                        maxProgressPct = 0
                         onApplyOta(autoReboot)
                     },
                     shape = RoundedCornerShape(TypeUI.RadiusPill),

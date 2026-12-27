@@ -236,7 +236,7 @@ fun AtriHomeHubScreen(
         connectedMac != null ->
             activeSpeakerName.ifBlank { "AtriStation" }
         isConnecting ->
-            "Поиск колонки…"
+            "Подключение…"
         totalCount > 0 ->
             "Умный дом · $totalCount ${pluralizeDevice(totalCount)}"
         else ->
@@ -341,7 +341,7 @@ fun AtriHomeHubScreen(
                                     icon = null,
                                     iconTint = palette.accent,
                                     title = "Подключение…",
-                                    subtitle = "Поиск колонки",
+                                    subtitle = "Подключение",
                                     palette = palette,
                                     showSpinner = true
                                 )
