@@ -1541,7 +1541,7 @@ fn spawn_audio_loop(
                     }
                 }
 
-                if use_vosk_takt_wake && active_until.is_none() && !speaking {
+                if use_vosk_takt_wake && active_until.is_none() {
                     let in_tts_tail = is_tts
                         || last_tts_ended_at.is_some_and(|t| t.elapsed() < Duration::from_millis(550));
                     let in_cooldown = last_vosk_wake_at
@@ -1599,6 +1599,7 @@ fn spawn_audio_loop(
                                         })));
                                     }
                                 } else if endpointed {
+                                    info!(%raw_live, %norm, "Vosk idle heard (no wake match)");
                                     if norm.split_whitespace().count() <= 3 {
                                         wake_prev_norm = norm;
                                         wake_prev_at = Some(Instant::now());
@@ -1931,8 +1932,10 @@ fn spawn_audio_loop(
                 let dur_ms = (utt.len() * 1000) / (SR * 2);
                 if dur_ms < 320 {
                     utt.clear();
-                    if let Some(vosk_engine) = vosk.as_mut() {
-                        vosk_engine.reset_full_stream();
+                    if is_active {
+                        if let Some(vosk_engine) = vosk.as_mut() {
+                            vosk_engine.reset_full_stream();
+                        }
                     }
                     continue;
                 }
