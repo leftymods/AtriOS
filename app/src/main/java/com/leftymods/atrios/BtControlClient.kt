@@ -539,7 +539,7 @@ private fun relayDiagnostic(error: Exception): String {
         message.startsWith("HTTP 404") ->
             "RELAY route/device not found (HTTP 404). Check gateway URL, device id, and relay registration. $message"
         message.startsWith("HTTP 504") || message.startsWith("HTTP 503") || message.startsWith("HTTP 502") ->
-            "RELAY upstream unavailable. Check relay server, speaker relay connection, and VPN route. $message"
+            "Шлюз Relay недоступен. Проверьте сервер, подключение колонки и VPN. $message"
         message.startsWith("HTTP ") ->
             "RELAY HTTP error. Check relay logs, device id, token, and route. $message"
         else ->

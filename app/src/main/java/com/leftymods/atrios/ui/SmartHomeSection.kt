@@ -1,5 +1,11 @@
 package com.leftymods.atrios.ui
 
+import androidx.compose.material3.MaterialTheme
+
+import com.leftymods.atrios.ui.theme.TypeUI
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,13 +65,13 @@ data class SmartHomeScenarioUi(
  */
 @Composable
 fun SmartHomeSection(
-    zigbeeChip: String = "Telink NCP (/dev/ttyAML2)",
+    zigbeeChip: String = "Координатор Zigbee",
     zigbeeReady: Boolean = false,
     haConnected: Boolean = false,
     permitJoinActive: Boolean = false,
     devices: List<SmartHomeDeviceItem> = emptyList(),
     scenarios: List<SmartHomeScenarioUi> = listOf(
-        SmartHomeScenarioUi("night_motion_ring", "Ночная подсветка по движению", "Датчик движения", "Мягкий свет кольца /dev/fb2", "offline", false),
+        SmartHomeScenarioUi("night_motion_ring", "Ночная подсветка по движению", "Датчик движения", "Мягкий свет кольца", "offline", false),
         SmartHomeScenarioUi("door_voice_alert", "Оповещение об открытии двери", "Дверь/окно открыты", "Голос + пауза музыки", "offline", false),
         SmartHomeScenarioUi("zigbee_knob_control", "Кнопка / крутилка Zigbee", "Нажатие / поворот", "Громкость, пауза, «Моя волна»", "offline", false),
         SmartHomeScenarioUi("ha_evening_scene", "Вечерняя сцена HA", "По времени 21:00", "Включить сцену HA + тихий режим", "online", false)
@@ -88,18 +94,18 @@ fun SmartHomeSection(
         AtriSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Router, contentDescription = null, tint = Color(0xFF3B82F6))
+                    Icon(Icons.Rounded.Router, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text("Умный дом · Zigbee ↔ HA", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text("Умный дом · Zigbee ↔ HA", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 }
                 Text(
                     text = "Чип: $zigbeeChip · ${if (zigbeeReady) "готов" else "загрузчик / ожидание"}",
-                    color = Color(0xFFB0B8C5),
+                    color = TypeUI.TextSecondary,
                     fontSize = 13.sp
                 )
                 Text(
                     text = "Home Assistant: ${if (haConnected) "синхронизация активна (двусторонняя)" else "не подключён"}",
-                    color = if (haConnected) Color(0xFF4ADE80) else Color(0xFFB0B8C5),
+                    color = if (haConnected) TypeUI.Success else TypeUI.TextSecondary,
                     fontSize = 13.sp
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -109,11 +115,12 @@ fun SmartHomeSection(
                     OutlinedButton(onClick = onSyncNow) {
                         Icon(Icons.Rounded.Sync, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
-                        Text("Синхро")
+                        Text("Синхронизация")
                     }
                 }
-                OutlinedButton(onClick = onCheckNcpFirmware, modifier = Modifier.fillMaxWidth()) {
-                    Text("Проверить gateway.ybl (SHA-256)")
+                OutlinedButton(onClick = onCheckNcpFirmware, modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(TypeUI.RadiusPill)) {
+                    Text("Проверить прошивку Zigbee")
                 }
             }
         }
@@ -122,14 +129,14 @@ fun SmartHomeSection(
         AtriSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Home, contentDescription = null, tint = Color(0xFF3B82F6))
+                    Icon(Icons.Rounded.Home, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text("Устройства (${devices.size})", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text("Устройства (${devices.size})", color = TypeUI.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 }
                 if (devices.isEmpty()) {
                     Text(
                         "Устройств пока нет. Сопряжённые с колонкой Zigbee-датчики появятся здесь и в Home Assistant автоматически.",
-                        color = Color(0xFF9AA3B2),
+                        color = TypeUI.TextSecondary,
                         fontSize = 13.sp
                     )
                 } else {
@@ -141,10 +148,10 @@ fun SmartHomeSection(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(d.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                Text("$src · ${d.id}", color = Color(0xFF8C96A6), fontSize = 11.sp)
+                                Text(d.name, color = TypeUI.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text("$src · ${d.id}", color = TypeUI.TextSecondary, fontSize = 11.sp)
                             }
-                            Text(d.state, color = Color(0xFF3B82F6), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(d.state, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

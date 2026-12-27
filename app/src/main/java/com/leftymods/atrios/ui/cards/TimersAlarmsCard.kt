@@ -112,7 +112,7 @@ fun TimersAndAlarmsCard(
                         Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = label,
-                                color = if (active) Color.White else TypeUI.TextSecondary,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else TypeUI.TextSecondary,
                                 fontSize = 14.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                             )

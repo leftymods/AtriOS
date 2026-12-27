@@ -249,7 +249,7 @@ object AppUpdater {
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val outFile = cachedApkFile(context, release)
-            val dir = outFile.parentFile ?: error("Updates directory unavailable")
+            val dir = outFile.parentFile ?: error("Папка обновлений недоступна")
             if (isValidApkFile(outFile, release.apkSize, release.apkSha256) &&
                 verifyApkSignature(context, outFile)
             ) {

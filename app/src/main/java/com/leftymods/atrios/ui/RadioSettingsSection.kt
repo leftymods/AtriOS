@@ -120,7 +120,7 @@ fun RadioSettingsSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(TypeUI.RadiusSm))
                     .clickable(enabled = !inSheet) { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -143,7 +143,7 @@ fun RadioSettingsSection(
                         text = if (isRadioPlaying) {
                             "Играет: ${ymStatus.title.ifBlank { "радиопоток" }}"
                         } else {
-                            "24 бесплатные станции + свой URL потока"
+                            "${BUILTIN_RADIO_PRESETS_UI.size} бесплатных станций + свой URL потока"
                         },
                         color = if (isRadioPlaying) TypeUI.Success else TypeUI.TextSecondary,
                         fontSize = 12.sp,
@@ -181,7 +181,7 @@ fun RadioSettingsSection(
                         OutlinedButton(
                             onClick = onStopRadio,
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(TypeUI.RadiusPill)
                         ) {
                             Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -214,10 +214,10 @@ fun RadioSettingsSection(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(TypeUI.RadiusSm))
                                     .background(
                                         if (active) Color(0xFF4DA3FF).copy(alpha = 0.14f)
-                                        else Color.White.copy(alpha = 0.04f)
+                                        else TypeUI.SurfaceInteractive
                                     )
                                     .clickable { onPlayRadio(st.name, st.url) }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -296,7 +296,7 @@ fun RadioSettingsSection(
                             },
                             enabled = customUrl.trim().startsWith("http://") || customUrl.trim().startsWith("https://"),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4DA3FF)),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(TypeUI.RadiusPill)
                         ) {
                             Text("Вкл", color = Color.White)
                         }

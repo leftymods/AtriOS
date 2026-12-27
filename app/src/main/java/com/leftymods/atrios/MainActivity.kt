@@ -296,7 +296,7 @@ private fun AtriPluginSetting(
                                 modifier = Modifier.weight(1f)
                             )
                             Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                 contentDescription = null,
                                 tint = TypeUI.TextSecondary,
                                 modifier = Modifier.size(20.dp)
@@ -1175,8 +1175,8 @@ fun AtriOSApp(
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 6.dp),
                                 shape = RoundedCornerShape(16.dp),
-                                color = Color(0xFF281A20),
-                                border = BorderStroke(1.dp, Color(0x44EF6565)),
+                                color = TypeUI.Destructive.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, TypeUI.Destructive.copy(alpha = 0.35f)),
                                 shadowElevation = 10.dp
                             ) {
                                 Row(
@@ -1189,12 +1189,12 @@ fun AtriOSApp(
                                     Icon(
                                         imageVector = Icons.Rounded.Info,
                                         contentDescription = null,
-                                        tint = Color(0xFFFFB4BE),
+                                        tint = TypeUI.Destructive,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
                                         text = data.visuals.message,
-                                        color = Color(0xFFFFF2F4),
+                                        color = TypeUI.TextPrimary,
                                         fontSize = 13.sp,
                                         lineHeight = 18.sp,
                                         modifier = Modifier.weight(1f)
@@ -1206,7 +1206,7 @@ fun AtriOSApp(
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
                                             contentDescription = "Закрыть",
-                                            tint = Color(0xFFFFB4BE),
+                                            tint = TypeUI.Destructive,
                                             modifier = Modifier.size(17.dp)
                                         )
                                     }
@@ -1765,7 +1765,7 @@ fun AtriOSApp(
                                 val openedSpeakerTitle = when {
                                     isOpenedSpeakerConnected -> currentSpeakerName
                                     openedSavedSpeaker != null && openedSavedSpeaker.name.isNotBlank() -> openedSavedSpeaker.name
-                                    else -> "Яндекс Станция"
+                                    else -> "AtriStation"
                                 }
 
                                 AnimatedContent(
@@ -1989,7 +1989,7 @@ fun AtriOSApp(
                                                         ) {
                                                             Icon(
                                                                 imageVector = Icons.Rounded.Refresh,
-                                                                contentDescription = "Подключить",
+                                                                contentDescription = "Войти в аккаунт",
                                                                 tint = palette.accent,
                                                                 modifier = Modifier.size(14.dp)
                                                             )
@@ -2160,7 +2160,7 @@ fun AtriOSApp(
                                                                 icon = Icons.Rounded.Extension,
                                                                 title = "Интеграции и сервисы",
                                                                 subtitle = when {
-                                                                    status.ymusic.loggedIn -> "Яндекс Музыка подключена • Spotify (скоро)"
+                                                                    status.ymusic.loggedIn -> "Яндекс Музыка подключена • Spotify, SoundCloud"
                                                                     accountState.loggedIn -> "AtriOS ID подключён • Музыка"
                                                                     else -> "Яндекс Музыка, Spotify, AtriOS ID"
                                                                 },
@@ -2448,7 +2448,7 @@ fun AtriOSApp(
                                                                         AtriSurfaceCard(containerColor = palette.cardBg) {
                                                                             AtriSectionTitle(
                                                                                 text = "Службы пока не установлены",
-                                                                                subtitle = "Здесь отображаются нативные сервисы Atri: службы активации, VAD, STT, TTS и обработки намерений."
+                                                                                subtitle = "Здесь отображаются службы Атри: активация, распознавание речи, озвучка и команды."
                                                                             )
                                                                         }
                                                                     }
@@ -2465,7 +2465,7 @@ fun AtriOSApp(
                                                                         }
                                                                         val isHealthy = plugin.enabled && plugin.running && plugin.ready && plugin.lastError.isEmpty()
                                                                         val statusPillText = when {
-                                                                            !plugin.enabled -> "Отключён"
+                                                                            !plugin.enabled -> "Отключена"
                                                                             plugin.lastError.isNotEmpty() -> "Ошибка"
                                                                             !plugin.running -> "Ожидает"
                                                                             !plugin.ready -> "Запуск…"
@@ -2572,7 +2572,7 @@ fun AtriOSApp(
                                                                                         horizontalArrangement = Arrangement.SpaceBetween
                                                                                     ) {
                                                                                         Text(
-                                                                                            text = if (expanded) "Скрыть настройки" else "Настройки модуля (${plugin.settingSchema.size})",
+                                                                                            text = if (expanded) "Скрыть настройки" else "Настройки службы (${plugin.settingSchema.size})",
                                                                                             color = palette.accent,
                                                                                             fontSize = 13.sp,
                                                                                             fontWeight = FontWeight.Medium
@@ -2638,7 +2638,7 @@ fun AtriOSApp(
                                                                                 iconSize = 18.dp
                                                                             )
                                                                             Column(modifier = Modifier.weight(1f)) {
-                                                                                Text("Атри Команд", color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                                                                Text("Команды Атри", color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                                                                 Text("Голосовые команды и сценарии", color = TypeUI.TextSecondary, fontSize = 12.sp)
                                                                             }
                                                                             Icon(
@@ -3744,7 +3744,8 @@ fun AtriOSApp(
         if (showVolumeSheet) {
             ModalBottomSheet(
                 onDismissRequest = { showVolumeSheet = false },
-                containerColor = palette.surfaceBg
+                containerColor = palette.surfaceBg,
+                shape = RoundedCornerShape(topStart = TypeUI.RadiusSheet, topEnd = TypeUI.RadiusSheet)
             ) {
                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).padding(bottom = 24.dp)) {
                     AudioCard(
@@ -3767,7 +3768,8 @@ fun AtriOSApp(
             ModalBottomSheet(
                 onDismissRequest = { showEqSheet = false },
                 sheetState = eqSheetState,
-                containerColor = palette.surfaceBg
+                containerColor = palette.surfaceBg,
+                shape = RoundedCornerShape(topStart = TypeUI.RadiusSheet, topEnd = TypeUI.RadiusSheet)
             ) {
                 EqualizerPanel(
                     eq = status.eq,

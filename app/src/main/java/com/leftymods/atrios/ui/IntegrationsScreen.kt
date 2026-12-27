@@ -589,15 +589,15 @@ fun IntegrationsScreen(
                         Text(
                             text = when {
                                 spotifyEnabled && spotifyToken.isNotBlank() ->
-                                    "Подключён · приёмник librespot (AtriStation)"
+                                    "Настройки сохранены в AtriOS ID (статус не проверяется)"
                                 spotifyEnabled ->
-                                    "Включён · приёмник librespot (AtriStation)"
+                                    "Настройки сохранены в AtriOS ID (статус не проверяется)"
                                 spotifyToken.isNotBlank() ->
                                     "Токен сохранён · приёмник выключен"
                                 spotifyClientId.isNotBlank() ->
                                     "Client ID сохранён · синхронизируется с AtriOS ID"
                                 else ->
-                                    "Spotify Connect (librespot) + Web API PKCE"
+                                    "Приёмник librespot · Client ID и OAuth токен"
                             },
                             color = if (spotifyEnabled || spotifyToken.isNotBlank()) Color(0xFF1DB954) else TypeUI.TextSecondary,
                             fontSize = 13.sp
@@ -618,7 +618,8 @@ fun IntegrationsScreen(
             var showToken by remember { mutableStateOf(false) }
             AlertDialog(
                 onDismissRequest = { showSpotifyDialog = false },
-                containerColor = Color(0xFF1A1B20),
+                containerColor = palette.surfaceBg,
+                shape = RoundedCornerShape(TypeUI.RadiusCard),
                 title = {
                     Text(
                         text = "Spotify Connect",
@@ -632,7 +633,7 @@ fun IntegrationsScreen(
                         Text(
                             text = "Приёмник librespot + Spotify Web API (PKCE). " +
                                 "Укажите Client ID и/или OAuth токен — данные синхронизируются через AtriOS ID.",
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = TypeUI.TextSecondary,
                             fontSize = 13.sp
                         )
                         val spCtx = androidx.compose.ui.platform.LocalContext.current
@@ -645,7 +646,7 @@ fun IntegrationsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(TypeUI.RadiusPill)
                         ) {
-                            Text("Войти через аккаунт Spotify", color = Color(0xFF1DB954), fontWeight = FontWeight.SemiBold)
+                            Text("Открыть spotify.com (получить токен)", color = Color(0xFF1DB954), fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedTextField(
                             value = draftClientId,
@@ -666,7 +667,7 @@ fun IntegrationsScreen(
                                     Icon(
                                         imageVector = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                         contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.7f)
+                                        tint = TypeUI.TextSecondary
                                     )
                                 }
                             },
@@ -697,7 +698,7 @@ fun IntegrationsScreen(
                             }
                         }
                         TextButton(onClick = { showSpotifyDialog = false }) {
-                            Text("Отмена", color = Color.White.copy(alpha = 0.7f))
+                            Text("Отмена", color = TypeUI.TextSecondary)
                         }
                     }
                 },
@@ -740,9 +741,9 @@ fun IntegrationsScreen(
                     )
                     Text(
                         text = if (soundCloudLoggedIn) {
-                            "Подключён · OAuth токен сохранён в AtriOS ID"
+                            "OAuth токен сохранён в AtriOS ID"
                         } else {
-                            "Поиск и тренды без входа · войдите для библиотеки"
+                            "Токен сохраняется в AtriOS ID"
                         },
                         color = if (soundCloudLoggedIn) Color(0xFFFF5500) else TypeUI.TextSecondary,
                         fontSize = 13.sp
@@ -760,7 +761,8 @@ fun IntegrationsScreen(
             var showScToken by remember { mutableStateOf(false) }
             AlertDialog(
                 onDismissRequest = { showSoundCloudDialog = false },
-                containerColor = Color(0xFF1A1B20),
+                containerColor = palette.surfaceBg,
+                shape = RoundedCornerShape(TypeUI.RadiusCard),
                 title = {
                     Text(
                         text = "SoundCloud",
@@ -775,7 +777,7 @@ fun IntegrationsScreen(
                             text = "Поиск и тренды работают без входа. " +
                                 "Укажите OAuth токен SoundCloud для доступа к лайкам и плейлистам — " +
                                 "он автоматически синхронизируется через AtriOS ID.",
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = TypeUI.TextSecondary,
                             fontSize = 13.sp
                         )
                         OutlinedTextField(
@@ -790,7 +792,7 @@ fun IntegrationsScreen(
                                     Icon(
                                         imageVector = if (showScToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                         contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.7f)
+                                        tint = TypeUI.TextSecondary
                                     )
                                 }
                             },
@@ -809,7 +811,7 @@ fun IntegrationsScreen(
                             }
                         }
                         TextButton(onClick = { showSoundCloudDialog = false }) {
-                            Text("Отмена", color = Color.White.copy(alpha = 0.7f))
+                            Text("Отмена", color = TypeUI.TextSecondary)
                         }
                     }
                 },
@@ -911,7 +913,7 @@ fun IntegrationsScreen(
 
     if (confirmYandexLogout) {
         ConfirmDestructiveDialog(
-            title = "Отключить Яндекс Музыку?",
+            title = "Выйти из Яндекс Музыки?",
             message = "Сохранённый токен Яндекс Музыки будет удалён.",
             confirmText = "Отключить",
             onConfirm = {

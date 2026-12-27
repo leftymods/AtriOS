@@ -166,7 +166,8 @@ internal fun YandexDeviceCodeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1A1B20),
+        containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
         title = {
             Text(
                 text = "Вход в Яндекс Музыку",
@@ -179,12 +180,12 @@ internal fun YandexDeviceCodeDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = errorText ?: statusText,
-                    color = if (errorText != null) Color(0xFFFF6B6B) else Color.White.copy(alpha = 0.78f),
+                    color = if (errorText != null) TypeUI.Destructive else TypeUI.TextSecondary,
                     fontSize = 14.sp
                 )
                 session?.let { s ->
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(TypeUI.RadiusSm),
                         color = Color(0xFFFFCC00).copy(alpha = 0.14f)
                     ) {
                         Text(
@@ -210,7 +211,7 @@ internal fun YandexDeviceCodeDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Закрыть", color = Color.White.copy(alpha = 0.8f))
+                Text("Закрыть", color = TypeUI.TextSecondary)
             }
         }
     )

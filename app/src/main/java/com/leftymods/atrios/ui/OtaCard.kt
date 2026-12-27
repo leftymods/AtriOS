@@ -6,8 +6,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -15,7 +19,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.leftymods.atrios.AppReleaseInfo
@@ -23,6 +29,9 @@ import com.leftymods.atrios.model.OtaStatus
 import com.leftymods.atrios.ui.theme.AppPalette
 import com.leftymods.atrios.ui.theme.TypeUI
 import java.util.Locale
+
+private val FIRMWARE_STEPS = listOf("Скачивание", "Проверка", "Бэкап", "Установка")
+private val APP_STEPS = listOf("Загрузка", "Проверка", "Установка")
 
 @Composable
 fun FirmwareOtaCard(
@@ -39,32 +48,34 @@ fun FirmwareOtaCard(
     var showRollbackDialog by remember { mutableStateOf(false) }
     var autoReboot by remember { mutableStateOf(true) }
     var showChangelog by remember { mutableStateOf(false) }
+    var showErrorDetails by remember { mutableStateOf(false) }
     var localCheckingOta by remember { mutableStateOf(false) }
 
     val reducedMotion = rememberReducedMotion()
-    val animatedOtaProgress by animateFloatAsState(
-        targetValue = (ota.progress / 100f).coerceIn(0f, 1f),
-        animationSpec = if (reducedMotion) snap() else tween(320, easing = FastOutSlowInEasing),
-        label = "otaProgress"
-    )
 
     LaunchedEffect(ota.state, ota.updateAvailable, ota.lastCheckTs) {
-        if (ota.state != "checking" && (ota.updateAvailable || ota.state in setOf("up_to_date", "available", "error", "installed", "rolled_back"))) {
+        if (ota.state != "checking" &&
+            (ota.updateAvailable || ota.state in setOf("up_to_date", "available", "error", "installed", "rolled_back"))
+        ) {
             localCheckingOta = false
         }
+    }
+
+    LaunchedEffect(ota.error) {
+        if (ota.error.isNullOrBlank()) showErrorDetails = false
     }
 
     val isCheckingOtaNow = localCheckingOta || ota.state == "checking"
     LaunchedEffect(ota.state, localCheckingOta) {
         if (isCheckingOtaNow && !ota.updateAvailable) {
-            repeat(6) {
+            repeat(12) {
                 kotlinx.coroutines.delay(2500L)
                 if (ota.updateAvailable || (ota.state != "checking" && !localCheckingOta)) return@LaunchedEffect
                 onRefreshOtaStatus()
             }
             localCheckingOta = false
         } else if (ota.isBusy && ota.state != "checking") {
-            repeat(60) {
+            repeat(144) {
                 kotlinx.coroutines.delay(2500L)
                 if (!ota.isBusy) return@LaunchedEffect
                 onRefreshOtaStatus()
@@ -73,33 +84,81 @@ fun FirmwareOtaCard(
     }
 
     val displayFw = ota.currentVersion.ifBlank { fwVersion.ifBlank { "—" } }
-    val otaStatusText = when {
-        !ota.error.isNullOrBlank() -> "Ошибка: ${ota.error}"
-        ota.state == "checking" || localCheckingOta -> "Проверка обновлений..."
-        ota.state == "downloading" -> {
-            val mb = if (ota.downloadedBytes > 0L && ota.assetSize > 0L) {
-                " (${formatMb(ota.downloadedBytes)} / ${formatMb(ota.assetSize)})"
-            } else ""
-            "Загрузка прошивки: ${ota.progress}%$mb"
+    val isAutoRebooting = ota.state == "installed" &&
+        !ota.rebootRequired &&
+        ota.message.contains("rebooting", ignoreCase = true)
+
+    val effectiveStage = when {
+        !ota.error.isNullOrBlank() -> "error"
+        isAutoRebooting -> "rebooting"
+        isCheckingOtaNow -> "checking"
+        ota.stage == "backing_up" -> "backing_up"
+        ota.stage == "verifying" || ota.state == "verifying" -> "verifying"
+        ota.stage == "rolling_back" || ota.state == "rolling_back" -> "rolling_back"
+        ota.stage == "downloading" || ota.state == "downloading" -> "downloading"
+        ota.stage == "installing" || ota.state == "installing" -> "installing"
+        ota.rebootRequired -> "reboot_required"
+        ota.updateAvailable && !ota.latestVersion.isNullOrBlank() -> "available"
+        ota.state == "up_to_date" || ota.state == "installed" -> "up_to_date"
+        ota.state == "rolled_back" -> "rolled_back"
+        else -> "idle"
+    }
+
+    val downloadFraction = remember(ota.downloadedBytes, ota.assetSize, ota.progress) {
+        when {
+            ota.assetSize > 0L && ota.downloadedBytes > 0L ->
+                (ota.downloadedBytes.toFloat() / ota.assetSize.toFloat()).coerceIn(0f, 1f)
+            else -> ((ota.progress - 5f) / 70f).coerceIn(0f, 1f)
         }
-        ota.state == "verifying" -> "Проверка целостности..."
-        ota.state == "installing" -> "Установка прошивки: ${ota.progress}%"
-        ota.state == "rolling_back" -> "Откат прошивки..."
-        ota.rebootRequired -> "Обновление установлено. Требуется перезагрузка."
-        ota.updateAvailable && !ota.latestVersion.isNullOrBlank() -> {
-            val sz = if (ota.assetSize > 0L) " (${formatMb(ota.assetSize)})" else ""
-            "Доступна новая версия v${ota.latestVersion}$sz"
-        }
-        ota.state == "up_to_date" || ota.state == "installed" -> "Установлена актуальная версия v$displayFw"
-        ota.state == "rolled_back" -> "Выполнен откат до версии v$displayFw"
-        ota.message.isNotBlank() -> ota.message
-        else -> null
+    }
+    val backupFraction = ((ota.progress - 80f) / 5f).coerceIn(0.15f, 1f)
+    val installFraction = ((ota.progress - 85f) / 13f).coerceIn(0.08f, 1f)
+
+    val barTarget = when (effectiveStage) {
+        "downloading" -> downloadFraction
+        "backing_up" -> backupFraction
+        "installing" -> installFraction
+        "reboot_required" -> 1f
+        else -> (ota.progress / 100f).coerceIn(0f, 1f)
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = barTarget,
+        animationSpec = if (reducedMotion) snap() else tween(320, easing = FastOutSlowInEasing),
+        label = "otaProgress"
+    )
+
+    val dlPct = (downloadFraction * 100).toInt().coerceIn(0, 100)
+    val instPct = (installFraction * 100).toInt().coerceIn(0, 100)
+
+    val (badgeLabel, badgeColor, badgeSpinner) = when (effectiveStage) {
+        "error" -> Triple("Ошибка", TypeUI.Destructive, false)
+        "checking" -> Triple("Проверка", palette.accent, true)
+        "downloading" -> Triple("$dlPct%", palette.accent, false)
+        "verifying" -> Triple("Проверка", palette.accent, true)
+        "backing_up" -> Triple("Бэкап", palette.accent, false)
+        "installing" -> Triple("$instPct%", palette.accent, false)
+        "rolling_back" -> Triple("Откат", TypeUI.Warning, true)
+        "reboot_required" -> Triple("Перезагрузка", TypeUI.Warning, false)
+        "rebooting" -> Triple("Перезагрузка", palette.accent, true)
+        "available" -> Triple("v${ota.latestVersion}", palette.accent, false)
+        "up_to_date" -> Triple("Актуально", TypeUI.Success, false)
+        "rolled_back" -> Triple("Откат", TypeUI.Warning, false)
+        else -> Triple(null, TypeUI.TextSecondary, false)
+    }
+
+    val isBusyStage = effectiveStage in setOf("downloading", "verifying", "backing_up", "installing", "rolling_back", "rebooting")
+    val activeStepIndex = when (effectiveStage) {
+        "downloading" -> 0
+        "verifying" -> 1
+        "backing_up" -> 2
+        "installing" -> 3
+        else -> -1
     }
 
     AtriSurfaceCard(
         shape = RoundedCornerShape(TypeUI.RadiusCard),
         containerColor = palette.cardBg,
-        contentPadding = PaddingValues(18.dp)
+        contentPadding = PaddingValues(TypeUI.SpaceMd)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -118,168 +177,317 @@ fun FirmwareOtaCard(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Прошивка колонки (OTA)",
+                        text = "Прошивка колонки",
                         color = TypeUI.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Текущая версия v$displayFw",
+                        text = "Версия v$displayFw",
                         color = TypeUI.TextSecondary,
                         fontWeight = FontWeight.Medium,
                         fontSize = 13.sp
                     )
                 }
-                val (badgeText, badgeColor) = when {
-                    !ota.error.isNullOrBlank() -> "Ошибка" to TypeUI.Destructive
-                    ota.isBusy && ota.state != "checking" -> "${ota.progress}%" to palette.accent
-                    ota.rebootRequired -> "Ребут" to TypeUI.Warning
-                    ota.updateAvailable && !ota.latestVersion.isNullOrBlank() -> "v${ota.latestVersion}" to palette.accent
-                    ota.state == "up_to_date" || ota.state == "installed" -> "Актуально" to TypeUI.Success
-                    else -> null to TypeUI.TextSecondary
+                if (badgeLabel != null) {
+                    OtaStatusPill(
+                        label = badgeLabel,
+                        color = badgeColor,
+                        showSpinner = badgeSpinner
+                    )
                 }
-                if (badgeText != null) {
-                    Surface(
-                        shape = RoundedCornerShape(TypeUI.RadiusPill),
-                        color = badgeColor.copy(alpha = 0.15f)
-                    ) {
-                        Text(
-                            text = badgeText,
-                            color = badgeColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
+            }
+
+            HorizontalDivider(color = TypeUI.Hairline)
+
+            when (effectiveStage) {
+                "error" -> {
+                    OtaErrorBox(
+                        rawError = ota.error.orEmpty(),
+                        expanded = showErrorDetails,
+                        onToggleExpand = { showErrorDetails = !showErrorDetails }
+                    )
+                }
+                "checking" -> {
+                    Text(
+                        text = "Ищем новую версию прошивки...",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+                "available" -> {
+                    val sz = if (ota.assetSize > 0L) " · ${formatMbRu(ota.assetSize)}" else ""
+                    Text(
+                        text = "Доступна версия v${ota.latestVersion}$sz",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (ota.changelog.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(TypeUI.RadiusSm))
+                                .clickable { showChangelog = !showChangelog }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (showChangelog) "Скрыть изменения" else "Что нового",
+                                color = palette.accent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Icon(
+                                imageVector = if (showChangelog) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = showChangelog,
+                            enter = atriExpandIn(reducedMotion),
+                            exit = atriExpandOut(reducedMotion)
+                        ) {
+                            OtaChangelogBox(text = ota.changelog.trim())
+                        }
                     }
                 }
-            }
-
-            if (otaStatusText != null) {
-                Text(
-                    text = otaStatusText,
-                    color = if (!ota.error.isNullOrBlank()) TypeUI.Destructive else TypeUI.TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-            }
-
-            if (ota.updateAvailable && !ota.changelog.isNullOrBlank()) {
-                TextButton(
-                    onClick = { showChangelog = !showChangelog },
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                ) {
+                "downloading", "verifying", "backing_up", "installing" -> {
+                    val stageTitle = when (effectiveStage) {
+                        "downloading" -> "Скачивание прошивки"
+                        "verifying" -> "Проверка контрольной суммы"
+                        "backing_up" -> "Резервная копия текущей системы"
+                        else -> "Установка обновления"
+                    }
+                    val stageMeta = when {
+                        effectiveStage == "downloading" && ota.downloadedBytes > 0L && ota.assetSize > 0L ->
+                            "${formatMbRu(ota.downloadedBytes)} / ${formatMbRu(ota.assetSize)}"
+                        effectiveStage == "downloading" -> "$dlPct%"
+                        effectiveStage == "installing" -> "$instPct%"
+                        else -> null
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stageTitle,
+                            color = TypeUI.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (stageMeta != null) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stageMeta,
+                                color = TypeUI.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    OtaStageStepper(
+                        steps = FIRMWARE_STEPS,
+                        activeIndex = activeStepIndex,
+                        isError = false,
+                        accent = palette.accent
+                    )
+                }
+                "rolling_back" -> {
                     Text(
-                        text = if (showChangelog) "Скрыть список изменений" else "Что нового",
-                        color = palette.accent,
+                        text = "Восстановление предыдущей версии прошивки...",
+                        color = TypeUI.Warning,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
-                AnimatedVisibility(
-                    visible = showChangelog,
-                    enter = atriExpandIn(reducedMotion),
-                    exit = atriExpandOut(reducedMotion)
-                ) {
+                "reboot_required" -> {
                     Text(
-                        text = ota.changelog.trim(),
+                        text = "Обновление установлено. Перезагрузите колонку для применения.",
                         color = TypeUI.TextSecondary,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+                "rebooting" -> {
+                    Text(
+                        text = "Колонка перезагружается. Это займёт около минуты.",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+                "up_to_date" -> {
+                    Text(
+                        text = "Установлена последняя версия v$displayFw",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+                "rolled_back" -> {
+                    Text(
+                        text = "Возвращена предыдущая версия v$displayFw",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+                else -> {
+                    Text(
+                        text = "Проверьте наличие новых версий прошивки.",
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp
                     )
                 }
             }
 
-            when {
-                ota.isBusy && ota.state != "checking" -> {
-                    val barMod = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(TypeUI.RadiusPill))
-                    if (ota.progress <= 0 || ota.state == "verifying" || ota.state == "rolling_back") {
-                        LinearProgressIndicator(
-                            modifier = barMod,
-                            color = palette.accent,
-                            trackColor = TypeUI.SwitchTrackOff
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            progress = { animatedOtaProgress },
-                            modifier = barMod,
-                            color = palette.accent,
-                            trackColor = TypeUI.SwitchTrackOff
-                        )
-                    }
-                }
-                ota.updateAvailable -> {
-                    Button(
-                        onClick = { showApplyDialog = true },
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
-                        shape = RoundedCornerShape(TypeUI.RadiusPill),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Обновить до v${ota.latestVersion ?: "новой"}", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                ota.rebootRequired -> {
-                    Button(
-                        onClick = onRebootNow,
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
-                        shape = RoundedCornerShape(TypeUI.RadiusPill),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent
-                        )
-                    ) {
-                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Перезагрузить колонку", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                else -> {
-                    FilledTonalButton(
-                        enabled = !isCheckingOtaNow && !ota.isBusy,
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
-                        onClick = {
-                            if (!localCheckingOta && !ota.isBusy) {
-                                localCheckingOta = true
-                                onCheckOta()
+            OtaActionSlot {
+                when {
+                    isBusyStage -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val barMod = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(TypeUI.RadiusPill))
+                            val barColor = if (effectiveStage == "rolling_back") TypeUI.Warning else palette.accent
+                            if (effectiveStage in setOf("verifying", "rolling_back", "rebooting") ||
+                                (effectiveStage == "downloading" && downloadFraction <= 0f)
+                            ) {
+                                LinearProgressIndicator(
+                                    modifier = barMod,
+                                    color = barColor,
+                                    trackColor = TypeUI.SwitchTrackOff
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { animatedProgress },
+                                    modifier = barMod,
+                                    color = barColor,
+                                    trackColor = TypeUI.SwitchTrackOff
+                                )
                             }
-                        },
-                        shape = RoundedCornerShape(TypeUI.RadiusPill),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = palette.accent.copy(alpha = 0.16f),
-                            contentColor = palette.accent
-                        )
-                    ) {
-                        if (isCheckingOtaNow) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = palette.accent
+                            Text(
+                                text = if (effectiveStage == "rebooting") {
+                                    "Ожидание запуска колонки..."
+                                } else {
+                                    "Не отключайте питание колонки"
+                                },
+                                color = TypeUI.TextSecondary,
+                                fontSize = 12.sp
                             )
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text("Проверить обновления колонки", fontWeight = FontWeight.SemiBold)
+                    }
+                    effectiveStage == "available" -> {
+                        Button(
+                            onClick = { showApplyDialog = true },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accent,
+                                contentColor = palette.onAccent
+                            )
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Обновить до v${ota.latestVersion}", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    effectiveStage == "reboot_required" -> {
+                        Button(
+                            onClick = onRebootNow,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accent,
+                                contentColor = palette.onAccent
+                            )
+                        ) {
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Перезагрузить сейчас", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    effectiveStage == "error" -> {
+                        Button(
+                            onClick = {
+                                if (ota.updateAvailable && !ota.latestVersion.isNullOrBlank()) {
+                                    showApplyDialog = true
+                                } else {
+                                    localCheckingOta = true
+                                    onCheckOta()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accent,
+                                contentColor = palette.onAccent
+                            )
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Повторить", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    else -> {
+                        FilledTonalButton(
+                            enabled = !isCheckingOtaNow && !ota.isBusy,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            onClick = {
+                                if (!localCheckingOta && !ota.isBusy) {
+                                    localCheckingOta = true
+                                    onCheckOta()
+                                }
+                            },
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = palette.accent.copy(alpha = 0.16f),
+                                contentColor = palette.accent
+                            )
+                        ) {
+                            if (isCheckingOtaNow) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.accent
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (effectiveStage == "up_to_date") "Проверить снова" else "Проверить обновления",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
 
-            if (ota.rollbackAvailable && !ota.isBusy) {
+            if (ota.rollbackAvailable && !ota.isBusy && !isAutoRebooting) {
                 OutlinedButton(
                     onClick = { showRollbackDialog = true },
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
                     shape = RoundedCornerShape(TypeUI.RadiusPill),
                     border = BorderStroke(1.dp, TypeUI.Hairline)
                 ) {
-                    Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Откат на прошлую версию", color = TypeUI.TextPrimary)
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = TypeUI.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Откатить на прошлую версию", color = TypeUI.TextSecondary, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -289,16 +497,44 @@ fun FirmwareOtaCard(
         AlertDialog(
             onDismissRequest = { showApplyDialog = false },
             containerColor = palette.surfaceBg,
-            title = { Text("Установить обновление ${ota.latestVersion ?: ""}?", color = TypeUI.TextPrimary) },
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            title = {
+                Text(
+                    "Установить обновление v${ota.latestVersion ?: ""}?",
+                    color = TypeUI.TextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         "Колонка загрузит образ, проверит контрольную сумму и создаст резервную копию текущей прошивки для автоматического отката при сбое.",
-                        color = TypeUI.TextSecondary
+                        color = TypeUI.TextSecondary,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = autoReboot, onCheckedChange = { autoReboot = it })
-                        Text("Перезагрузить автоматически после установки", color = TypeUI.TextPrimary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(TypeUI.RadiusSm))
+                            .clickable { autoReboot = !autoReboot }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = autoReboot,
+                            onCheckedChange = { autoReboot = it },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = palette.accent,
+                                checkmarkColor = palette.onAccent,
+                                uncheckedColor = TypeUI.TextSecondary
+                            )
+                        )
+                        Text(
+                            "Перезагрузить автоматически после установки",
+                            color = TypeUI.TextPrimary,
+                            fontSize = 14.sp
+                        )
                     }
                 }
             },
@@ -308,11 +544,17 @@ fun FirmwareOtaCard(
                         showApplyDialog = false
                         onApplyOta(autoReboot)
                     },
-                    shape = RoundedCornerShape(TypeUI.RadiusPill)
-                ) { Text("Установить") }
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent
+                    )
+                ) { Text("Установить", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { showApplyDialog = false }) { Text("Отмена") }
+                TextButton(onClick = { showApplyDialog = false }) {
+                    Text("Отмена", color = TypeUI.TextSecondary)
+                }
             }
         )
     }
@@ -321,11 +563,20 @@ fun FirmwareOtaCard(
         AlertDialog(
             onDismissRequest = { showRollbackDialog = false },
             containerColor = palette.surfaceBg,
-            title = { Text("Откатить прошивку?", color = TypeUI.TextPrimary) },
+            shape = RoundedCornerShape(TypeUI.RadiusCard),
+            title = {
+                Text(
+                    "Откатить прошивку?",
+                    color = TypeUI.TextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
             text = {
                 Text(
                     "Будут восстановлены резервные копии предыдущей версии прошивки. После отката колонка перезагрузится.",
-                    color = TypeUI.TextSecondary
+                    color = TypeUI.TextSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
                 )
             },
             confirmButton = {
@@ -334,11 +585,17 @@ fun FirmwareOtaCard(
                         showRollbackDialog = false
                         onRollbackOta(true)
                     },
-                    shape = RoundedCornerShape(TypeUI.RadiusPill)
-                ) { Text("Откатить и перезагрузить") }
+                    shape = RoundedCornerShape(TypeUI.RadiusPill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TypeUI.Destructive,
+                        contentColor = Color.White
+                    )
+                ) { Text("Откатить и перезагрузить", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { showRollbackDialog = false }) { Text("Отмена") }
+                TextButton(onClick = { showRollbackDialog = false }) {
+                    Text("Отмена", color = TypeUI.TextSecondary)
+                }
             }
         )
     }
@@ -355,10 +612,39 @@ fun AppUpdateCard(
     onCheckAppUpdate: () -> Unit,
     onDownloadAndInstallApp: (AppReleaseInfo) -> Unit
 ) {
+    var showErrorDetails by remember { mutableStateOf(false) }
+    val reducedMotion = rememberReducedMotion()
+
+    val isErrorMsg = appUpdateStatusMsg != null &&
+        (appUpdateStatusMsg.contains("Ошибка", ignoreCase = true) ||
+            appUpdateStatusMsg.contains("Не удалось", ignoreCase = true))
+
+    val isDownloading = availableAppUpdate != null && appUpdateProgress != null
+    val isVerifying = isDownloading && (appUpdateProgress ?: 0f) >= 0.99f
+    val dlFraction = (appUpdateProgress ?: 0f).coerceIn(0f, 1f)
+    val dlPct = (dlFraction * 100).toInt().coerceIn(0, 100)
+
+    val animatedProgress by animateFloatAsState(
+        targetValue = dlFraction,
+        animationSpec = if (reducedMotion) snap() else tween(260, easing = FastOutSlowInEasing),
+        label = "appUpdateProgress"
+    )
+
+    val (badgeLabel, badgeColor, badgeSpinner) = when {
+        checkingAppUpdate -> Triple("Проверка", palette.accent, true)
+        isVerifying -> Triple("Проверка", palette.accent, true)
+        isDownloading -> Triple("$dlPct%", palette.accent, false)
+        isErrorMsg -> Triple("Ошибка", TypeUI.Destructive, false)
+        availableAppUpdate != null -> Triple("v${availableAppUpdate.version}", palette.accent, false)
+        appUpdateStatusMsg != null && appUpdateStatusMsg.contains("актуальн", ignoreCase = true) ->
+            Triple("Актуально", TypeUI.Success, false)
+        else -> Triple(null, TypeUI.TextSecondary, false)
+    }
+
     AtriSurfaceCard(
         shape = RoundedCornerShape(TypeUI.RadiusCard),
         containerColor = palette.cardBg,
-        contentPadding = PaddingValues(18.dp)
+        contentPadding = PaddingValues(TypeUI.SpaceMd)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -380,85 +666,390 @@ fun AppUpdateCard(
                         text = "Приложение AtriOS Control",
                         color = TypeUI.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Версия v$curAppVer",
-                        color = palette.accent,
+                        color = TypeUI.TextSecondary,
                         fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp
+                    )
+                }
+                if (badgeLabel != null) {
+                    OtaStatusPill(
+                        label = badgeLabel,
+                        color = badgeColor,
+                        showSpinner = badgeSpinner
+                    )
+                }
+            }
+
+            HorizontalDivider(color = TypeUI.Hairline)
+
+            when {
+                isDownloading && availableAppUpdate != null -> {
+                    val totalSize = availableAppUpdate.apkSize
+                    val meta = when {
+                        isVerifying -> "SHA-256 и подпись"
+                        totalSize > 0L -> "${formatMbRu((totalSize * dlFraction).toLong())} / ${formatMbRu(totalSize)}"
+                        else -> "$dlPct%"
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isVerifying) "Проверка файла обновления" else "Загрузка обновления",
+                            color = TypeUI.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = meta,
+                            color = TypeUI.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    OtaStageStepper(
+                        steps = APP_STEPS,
+                        activeIndex = if (isVerifying) 1 else 0,
+                        isError = false,
+                        accent = palette.accent
+                    )
+                }
+                isErrorMsg && appUpdateStatusMsg != null -> {
+                    OtaErrorBox(
+                        rawError = appUpdateStatusMsg,
+                        expanded = showErrorDetails,
+                        onToggleExpand = { showErrorDetails = !showErrorDetails }
+                    )
+                }
+                availableAppUpdate != null -> {
+                    val sz = if (availableAppUpdate.apkSize > 0L) " · ${formatMbRu(availableAppUpdate.apkSize)}" else ""
+                    Text(
+                        text = "Доступна версия v${availableAppUpdate.version}$sz",
+                        color = TypeUI.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                appUpdateStatusMsg != null -> {
+                    Text(
+                        text = appUpdateStatusMsg,
+                        color = TypeUI.TextSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+                else -> {
+                    Text(
+                        text = "Проверьте наличие новых версий приложения.",
+                        color = TypeUI.TextSecondary,
                         fontSize = 13.sp
                     )
                 }
             }
 
-            if (appUpdateStatusMsg != null) {
-                Text(
-                    text = appUpdateStatusMsg,
-                    color = TypeUI.TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-            }
-
-            if (availableAppUpdate != null) {
-                if (appUpdateProgress != null) {
-                    LinearProgressIndicator(
-                        progress = { appUpdateProgress.coerceIn(0f, 1f) },
-                        modifier = Modifier
+            OtaActionSlot {
+                when {
+                    isDownloading -> {
+                        val barMod = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
-                            .clip(RoundedCornerShape(TypeUI.RadiusPill)),
-                        color = palette.accent,
-                        trackColor = TypeUI.SwitchTrackOff
-                    )
-                    Text(
-                        text = "Загрузка APK: ${(appUpdateProgress * 100).toInt()}%",
-                        color = TypeUI.TextSecondary,
-                        fontSize = 12.sp
-                    )
-                } else {
-                    Button(
-                        onClick = { onDownloadAndInstallApp(availableAppUpdate) },
-                        shape = RoundedCornerShape(TypeUI.RadiusPill),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Обновить до v${availableAppUpdate.version}", fontWeight = FontWeight.SemiBold)
+                            .clip(RoundedCornerShape(TypeUI.RadiusPill))
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (isVerifying || dlFraction <= 0f) {
+                                LinearProgressIndicator(
+                                    modifier = barMod,
+                                    color = palette.accent,
+                                    trackColor = TypeUI.SwitchTrackOff
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { animatedProgress },
+                                    modifier = barMod,
+                                    color = palette.accent,
+                                    trackColor = TypeUI.SwitchTrackOff
+                                )
+                            }
+                            Text(
+                                text = if (isVerifying) {
+                                    "После проверки откроется установщик"
+                                } else {
+                                    "Не закрывайте приложение до окончания загрузки"
+                                },
+                                color = TypeUI.TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
-                }
-            } else {
-                FilledTonalButton(
-                    enabled = !checkingAppUpdate,
-                    onClick = onCheckAppUpdate,
-                    shape = RoundedCornerShape(TypeUI.RadiusPill),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = palette.accent.copy(alpha = 0.16f),
-                        contentColor = palette.accent
-                    )
-                ) {
-                    if (checkingAppUpdate) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = palette.accent
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    availableAppUpdate != null -> {
+                        Button(
+                            onClick = { onDownloadAndInstallApp(availableAppUpdate) },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accent,
+                                contentColor = palette.onAccent
+                            )
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Обновить до v${availableAppUpdate.version}", fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text("Проверить обновления приложения", fontWeight = FontWeight.SemiBold)
+                    else -> {
+                        FilledTonalButton(
+                            enabled = !checkingAppUpdate,
+                            onClick = onCheckAppUpdate,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(TypeUI.RadiusPill),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = palette.accent.copy(alpha = 0.16f),
+                                contentColor = palette.accent
+                            )
+                        ) {
+                            if (checkingAppUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.accent
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isErrorMsg) "Повторить проверку" else "Проверить обновления",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-private fun formatMb(bytes: Long): String {
+@Composable
+private fun OtaStatusPill(
+    label: String,
+    color: Color,
+    showSpinner: Boolean = false
+) {
+    Surface(
+        shape = RoundedCornerShape(TypeUI.RadiusPill),
+        color = color.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.28f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (showSpinner) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(11.dp),
+                    strokeWidth = 1.6.dp,
+                    color = color
+                )
+            }
+            Text(
+                text = label,
+                color = color,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun OtaStageStepper(
+    steps: List<String>,
+    activeIndex: Int,
+    isError: Boolean,
+    accent: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        steps.forEachIndexed { idx, label ->
+            val barColor = when {
+                idx < activeIndex -> TypeUI.Success
+                idx == activeIndex && isError -> TypeUI.Destructive
+                idx == activeIndex -> accent
+                else -> TypeUI.SwitchTrackOff
+            }
+            val textColor = when {
+                idx < activeIndex -> TypeUI.Success
+                idx == activeIndex && isError -> TypeUI.Destructive
+                idx == activeIndex -> TypeUI.TextPrimary
+                else -> TypeUI.TextSecondary.copy(alpha = 0.7f)
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(TypeUI.RadiusPill))
+                        .background(barColor)
+                )
+                Text(
+                    text = label,
+                    color = textColor,
+                    fontSize = 10.sp,
+                    fontWeight = if (idx == activeIndex) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OtaActionSlot(content: @Composable BoxScope.() -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+        contentAlignment = Alignment.Center,
+        content = content
+    )
+}
+
+@Composable
+private fun OtaChangelogBox(text: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(TypeUI.RadiusSm),
+        color = TypeUI.SurfaceElevated,
+        border = BorderStroke(1.dp, TypeUI.Hairline)
+    ) {
+        Text(
+            text = text,
+            color = TypeUI.TextSecondary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 160.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp)
+        )
+    }
+}
+
+@Composable
+private fun OtaErrorBox(
+    rawError: String,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit
+) {
+    val friendly = mapOtaErrorRu(rawError)
+    val showRawToggle = rawError.isNotBlank() && rawError != friendly
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(TypeUI.RadiusSm),
+        color = TypeUI.Destructive.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, TypeUI.Destructive.copy(alpha = 0.28f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = TypeUI.Destructive,
+                    modifier = Modifier.size(18.dp).padding(top = 1.dp)
+                )
+                Text(
+                    text = friendly,
+                    color = TypeUI.TextPrimary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (showRawToggle) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(TypeUI.RadiusSm))
+                        .clickable(onClick = onToggleExpand)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = if (expanded) "Скрыть детали" else "Подробнее",
+                        color = TypeUI.Destructive,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = TypeUI.Destructive,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                if (expanded) {
+                    Text(
+                        text = rawError,
+                        color = TypeUI.TextSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun mapOtaErrorRu(raw: String): String {
+    val low = raw.lowercase(Locale.ROOT)
+    return when {
+        "enospc" in low || "insufficient" in low || "space" in low || "storage" in low ->
+            "Недостаточно свободного места для обновления."
+        "automatically rolled back" in low ->
+            "Установка не удалась. Выполнен автоматический откат."
+        "sha-256" in low || "sha256" in low || "checksum" in low || "mismatch" in low || "integrity" in low ->
+            "Файл обновления повреждён при загрузке. Попробуйте снова."
+        "signature" in low || "signed" in low ->
+            "Подпись файла обновления не совпадает с установленной версией."
+        "interrupted" in low ->
+            "Предыдущее обновление было прервано."
+        "timeout" in low || "timed out" in low || "connect" in low || "dns" in low || "resolve" in low || "network" in low || "http" in low ->
+            "Нет связи с сервером обновлений. Проверьте интернет."
+        else -> "Не удалось выполнить обновление."
+    }
+}
+
+private fun formatMbRu(bytes: Long): String {
     if (bytes <= 0L) return "0 МБ"
+    if (bytes < 102_400L) return "< 0,1 МБ"
     val mb = bytes / (1024.0 * 1024.0)
-    return String.format(Locale.US, "%.1f МБ", mb)
+    return String.format(Locale.US, "%.1f МБ", mb).replace('.', ',')
 }

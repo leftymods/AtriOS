@@ -224,7 +224,7 @@ fun EqualizerPanel(
         }
 
         // OpenStation Independent Amp Trims + Quiet Low End (night bass)
-        HorizontalDivider(color = TypeUI.TextSecondary.copy(alpha = 0.14f))
+        HorizontalDivider(color = TypeUI.Hairline)
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

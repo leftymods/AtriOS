@@ -154,7 +154,7 @@ fun SkillsAndRelationsSection(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Эмоции и память голосов", color = TypeUI.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Шёпот, интонации и отношения CAM++", color = TypeUI.TextSecondary, fontSize = 12.sp)
+                        Text("Предпросмотр · не сохраняется на колонке", color = TypeUI.TextSecondary, fontSize = 12.sp)
                     }
                     Icon(
                         imageVector = if (voiceRelExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,

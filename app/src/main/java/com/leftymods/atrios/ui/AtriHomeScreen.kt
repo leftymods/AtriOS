@@ -528,7 +528,7 @@ fun AtriHomeScreen(
                         }
                     }
 
-                    HorizontalDivider(color = onSurface.copy(alpha = 0.08f))
+                    HorizontalDivider(color = TypeUI.Hairline)
                 }
 
                 // Inline 3-Pill Control Strip
@@ -576,7 +576,8 @@ fun AtriHomeScreen(
         ModalBottomSheet(
             onDismissRequest = { showRadioSheet = false },
             sheetState = radioSheetState,
-            containerColor = palette.surfaceBg
+            containerColor = palette.surfaceBg,
+            shape = RoundedCornerShape(topStart = TypeUI.RadiusSheet, topEnd = TypeUI.RadiusSheet)
         ) {
             Column(
                 modifier = Modifier
@@ -630,7 +631,7 @@ fun AtriHomeScreen(
         }
         ModalBottomSheet(
             onDismissRequest = { showWaveSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = palette.surfaceBg,
             contentColor = onSurface,
             shape = RoundedCornerShape(topStart = TypeUI.RadiusSheet, topEnd = TypeUI.RadiusSheet)
         ) {
